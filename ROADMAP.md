@@ -149,6 +149,12 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       of 30 pages, with a server that takes half a second a page, went from 79-83 to 58-59 MiB with 3 requests at once and
       from 46-48 to 36-37 MiB with one; 300 pages with 32 at once went from 620 to 223 MiB. With 3 at once the 30 pages took
       5.7 s in place of 6.1
+- [x] An OCR server gets more pages at once while it keeps up, where no `--num-workers` is given, with the output unchanged and
+      no more memory than before (`request_pace.blood`; [DIFFERENCES.md](DIFFERENCES.md) has the rules). On Linux the large
+      blocks of such a run also go back to the system as they are freed. With a server that takes half a second a page: a
+      made-up dense scan of 300 pages took 43 s in place of 60, with 56 MiB in place of 83; on one core 100 pages took 37 s in
+      place of 58, with 44 MiB in place of 48; 100 pages with little on them took 6 s in place of 18, with 32 MiB in place
+      of 50. A server that reads one page after the other, or refuses more than a few, took no longer than before
 - [x] A run no longer waits for hours for an OCR server that is down: once the server has refused every connection for five
       minutes, the pages left are sent once instead of ten times. A scan of 100 pages fails after 312 seconds, not 2,291;
       one of 12 pages takes the same 270 as before. Any answer, error or dropped connection in the run turns this off;

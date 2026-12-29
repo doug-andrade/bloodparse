@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
+### Different from LiteParse
+- An OCR server gets more pages at once than LiteParse sends, while it answers as fast as before and no more memory is needed
+  than for LiteParse's number. `--num-workers` keeps a number fixed
+
 ### Speed
 - Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
   page is drawn while the server reads
