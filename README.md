@@ -142,6 +142,8 @@ It started as a port, so its output was checked against LiteParse's, byte for by
   [Use a tunnel instead](docs/usage.md#with-a-server).
 - **Limit time and memory for strangers' files.** A made-up PDF of 2 KB, or an SVG file, can fill the memory or never finish.
   [How to run it safely](SECURITY.md#if-you-read-files-from-strangers).
+- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV, or a
+  large Excel file as JSON, reaches it too, as LibreOffice makes pages of it first.
 - **There is no Windows version,** and the Mac one was tested on [one Mac](docs/usage.md#on-a-mac).
 
 ## give blood

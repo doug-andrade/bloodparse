@@ -123,6 +123,25 @@ def test_a_damaged_file_has_warnings(pdfs):
     assert [batch.result.warnings for batch in batches] == [[], result.warnings]
 
 
+def test_a_document_longer_than_the_limit_has_a_warning():
+    pages = 1002
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+               f"<< /Type /Pages /Kids [{' '.join(f'{n + 3} 0 R' for n in range(pages))}] /Count {pages} >>"]
+    objects += ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>"] * pages
+    data, places = b"%PDF-1.7\n", []
+    for number, text in enumerate(objects, 1):
+        places.append(len(data))
+        data += f"{number} 0 obj\n{text}\nendobj\n".encode()
+    table = "".join(f"{place:010} 00000 n \n" for place in places)
+    data += (f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}"
+             f"trailer\n<< /Root 1 0 R /Size {len(objects) + 1} >>\nstartxref\n{len(data)}\n%%EOF\n").encode()
+    result = LiteParse(**QUIET).parse(data)
+    assert (len(result.pages), result.total_pages) == (1000, pages)
+    assert [warning.page_num for warning in result.warnings] == [None]
+    assert result.warnings[0].message.startswith("only the first 1000 of 1002 pages were read. --max-pages 1002 ")
+    assert LiteParse(**QUIET, max_pages=pages).parse(data).warnings == []
+
+
 def test_batches_report_errors_when_called(sample_pdf):
     with pytest.raises(ParseError, match="cannot be combined with target_pages"):
         LiteParse(**QUIET, target_pages="1").parse_batches(sample_pdf)

@@ -12,7 +12,7 @@ pub struct OfficeOptions {
     images: bool = true
     /// Read hidden sheets, rows and columns too.
     hidden: bool = false
-    max_pages: u64 = 1000
+    max_pages: u64 = DEFAULT_MAX_PAGES
 }
 
 /// A sheet, a slide, or the whole of a text document.

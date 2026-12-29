@@ -537,7 +537,7 @@ export interface ParseResult {
   outline: OutlineTarget[];
   /** Page-level PDFium extraction failures when tolerance is enabled. */
   pageErrors: Array<{ pageNum: number; message: string }>;
-  /** What may be missing because the PDF is damaged; without `pageNum` for the whole document. Empty for a sound file. */
+  /** What may be missing, as the PDF is damaged or the document longer than `maxPages`; without `pageNum` for the whole document. */
   warnings: Array<{ pageNum?: number; message: string }>;
   text: string;
   /** Populated only when `extractImages` is true. */

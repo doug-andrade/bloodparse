@@ -3,6 +3,12 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+- A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
+  JSON output and in the packages. Before, the rest was left out without a word
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

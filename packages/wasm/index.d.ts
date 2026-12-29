@@ -335,7 +335,7 @@ export interface ParseResult {
   screenshots: ScreenshotResult[];
   imageErrorCount: number;
   pageErrors: PageError[];
-  /** What may be missing because the PDF is damaged. Empty for a sound file. */
+  /** What may be missing, as the PDF is damaged or longer than `maxPages`. */
   warnings: ParseWarning[];
   formType?: number;
   creator?: string;

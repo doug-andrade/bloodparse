@@ -273,6 +273,9 @@ test "slides beyond the most pages are counted but not read" {
     let three = made_slides([slide_with(""), slide_with(""), slide_with("")], [])
     let doc = read_slides(three, OfficeOptions { max_pages: 2 })
     assert doc.pages.len() == 2 && doc.total_pages == 3
+    let hidden = slide_with("").replace("<p:sld>", "<p:sld show='0'>")
+    let two = read_slides(made_slides([slide_with(""), slide_with(""), hidden], []), OfficeOptions { max_pages: 2 })
+    assert two.pages.len() == 2 && two.total_pages == 2 && two.notes.len() == 1
 }
 
 test "signs of fonts on slides" {

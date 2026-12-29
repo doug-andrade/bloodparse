@@ -13,7 +13,7 @@ pub struct ParseResult {
     markdown: str = ""
     /// Pages that failed, when the configuration says to go on after one.
     page_errors: Vec<PageError> = []
-    /// What may be missing from the result because the PDF is damaged.
+    /// What may be missing from the result, because the PDF is damaged or longer than what is read.
     warnings: Vec<ParseWarning> = []
     outline: Vec<OutlineTarget> = []
     images: Vec<ExtractedImage> = []
@@ -367,6 +367,9 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         turn_page_back(mut page)
         undo_deskew(mut page)
     }
+    // of batches, the last one says it
+    let is_last = if range is .Some(r) { r.last.to_u64() == config.max_pages } else { true }
+    if is_last && pdf_limit_warning(config.max_pages, document.total_pages, target_pages(config)?) is .Some(w) { report.warnings.push(w) }
     log_time(config, "total", std.sys.Clock.now() - start, "")
     ParseResult {
         total_pages: document.total_pages
@@ -444,9 +447,10 @@ priv fn read_complexity(input: PdfInput, repaired: bool, config: LiteParseConfig
     let own = own_parts(input, repaired, c, false, targets, c.max_pages, mut open)?
     let took = std.sys.Clock.now() - begin
     let read = ReadPages {}
+    let total_pages = if own is .Some(o) { o.total_pages } else { 0 }
     if !(own is .Some(o) && o.left.is_empty()) {
         let doc = open_document(input, c)?
-        let total_pages = std.num.max(Pdfium.page_count(doc), 0).to_u32()
+        total_pages = std.num.max(Pdfium.page_count(doc), 0).to_u32()
         let groups = page_groups(input.len(), total_pages, targets, c.max_pages, false, c.extract_screenshots)
         if own is .Some(o) { leave_out_own_pages(mut groups, o.pages) }
         read = read_page_groups(doc, input, groups, c, false, false, false)?
@@ -466,6 +470,8 @@ priv fn read_complexity(input: PdfInput, repaired: bool, config: LiteParseConfig
         if p.complexity is .Some(stats) { out.push(stats.clone()) }
     }
     log_time(c, "layout", std.sys.Clock.now() - start, "")
+    // what this gives has no place for warnings
+    if pdf_limit_warning(c.max_pages, total_pages, targets) is .Some(w) { std.sys.Stdio.eprintln("$LOG_PREFIX warning: ${w.message}") }
     out
 }
 

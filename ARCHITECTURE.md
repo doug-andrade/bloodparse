@@ -153,7 +153,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 
 | For | Files |
 |:---|:---|
-| Types and options | `types.blood`, `config.blood`, `errors.blood` |
+| Types and options | `types.blood`, `config.blood`, `errors.blood`, `page_limit.blood` |
 | The command line | `program/main.blood`, `program/commands.blood`, `program/arguments.blood`, `batch_output.blood`, `program/batch_jobs.blood` for `--jobs` |
 | Opening a PDF with PDFium | `pdf_input.blood`, `pdf_page.blood`, `page.blood`, `page_tree.blood`. `pdf_save.blood` and `acroform_repair.blood` make copies in memory of files that are encrypted or whose form is broken |
 | Our own PDF reader | `own_parse.blood` and `own_reader.blood` run it. `program/page_order_dump.blood` checks that the order of the pages doesn't matter. `pdf_file.blood` finds the objects and pages of a file, with `pdf_objects.blood` for values, `long_dictionaries.blood` for those with thousands of names, `pdf_streams.blood` for packed streams and `decryption.blood` for encrypted files, `page_commands.blood` runs a page's commands, with `page_forms.blood`, `inline_images.blood`, `inline_fax.blood`, `drawn_paths.blood`, `drawn_colors.blood`, and its table `cmyk_colors.blood`. `shadings.blood` says which shadings PDFium draws, and `mesh_shading.blood` how large those are whose colours lie on a mesh. `file_spaces.blood` has the colour spaces that a file describes, with `color_functions.blood` for inks and `icc_profiles.blood`, which makes sRGB of the colours of a profile as Little CMS does in PDFium. `document_fonts.blood` opens the fonts, and `reader_types.blood` has what goes from one to the next |
