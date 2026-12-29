@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+- `brew install` no longer asks for a current Xcode on a Mac
+- `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+
 ### Speed
 - Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from
   6.9 to 3.3, with the same output. Long scans with stored text take 10 to 15% less with PDFium
