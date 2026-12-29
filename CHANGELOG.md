@@ -4,9 +4,14 @@ What a user would notice, newest first. Before 1.0, names and options can still 
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
+
 ### Added
 - `BloodParse` is the main name of the class in the Python, Node and browser packages. `LiteParse` keeps working: it is the same
   class
+
+### Fixed
+- `brew install` no longer asks for a current Xcode on a Mac
+- `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.

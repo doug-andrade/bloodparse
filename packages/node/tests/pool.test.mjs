@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync, statSync } from "node:fs";
 import { LiteParse, ParseTimeoutError } from "bloodparse";
-import { neverAnswers, noProgramLeft, pdf, programs, QUIET } from "./support/shared.mjs";
+import { neverAnswers, noProgramLeft, pdf, programs, programsLeft, QUIET } from "./support/shared.mjs";
 
 const SAMPLE = pdf("sample");
 
@@ -56,6 +56,7 @@ for (const asBytes of [true, false]) {
     });
     // the replacement serves what comes after
     assert.ok((await pooled.parse(SAMPLE)).text.length > 0);
+    await programsLeft(1);
     assert.equal(programs().length, 1);
     assert.notDeepEqual(programs(), before);
   });
