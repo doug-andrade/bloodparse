@@ -438,32 +438,27 @@ priv fn as_sides(a: LineLeaf, b: LineLeaf, lines: Vec<ProjectedLine>) -> Option<
 
 /// The regions on either side of `cut` that take part: those that share half their height with
 /// the pair, and then those between them in reading order. `.None` unless their lines follow each
-/// other without a gap.
+/// other without a gap, so when one between them reaches over the cut. `leaves` has all regions of the page, in reading order.
 priv fn regions_of_pair(leaves: Vec<LineLeaf>, left: LineLeaf, right: LineLeaf, cut: f32) -> Option<Vec<LineLeaf>> {
-    let top = left.y0.min(right.y0) - 2.0
-    let bottom = left.y1.max(right.y1) + 2.0
+    let pair = PairHeight { top: left.y0.min(right.y0) - 2.0, bottom: left.y1.max(right.y1) + 2.0, cut }
+    let first = leaves.find_index { leaf => pair.has_beside(leaf) }?
+    let last = leaves.len() - 1
+    while last > first && !pair.has_beside(leaves[last]) { last -= 1 }
+    if first == last || !(leaves[first..=last].all { leaf => is_on_one_side(leaf, cut) }) { return .None }
     let out: Vec<LineLeaf> = []
-    let is_taken = Vec.filled(leaves.len(), false)
-    for k in 0..leaves.len() {
-        let leaf = leaves[k]
-        if leaf.y1.min(bottom) - leaf.y0.max(top) < 0.5 * (leaf.y1 - leaf.y0).max(1.0) || !is_on_one_side(leaf, cut) { continue }
-        out.push(leaf)
-        is_taken[k] = true
+    for is_beside in [true, false] {
+        for leaf in leaves[first..=last] { if pair.has_beside(leaf) == is_beside { out.push(leaf) } }
     }
-    if out.len() < 2 { return .None }
-    loop {
-        let (lo, hi) = line_range(out)
-        let covered: u64 = 0
-        for leaf in out { covered += leaf.end - leaf.start }
-        if covered == hi - lo { return .Some(out) }
-        let n = out.len()
-        for k in 0..leaves.len() {
-            if is_taken[k] || leaves[k].start < lo || leaves[k].end > hi || !is_on_one_side(leaves[k], cut) { continue }
-            out.push(leaves[k])
-            is_taken[k] = true
-        }
-        if out.len() == n { return .None }
-    }
+    .Some(out)
+}
+
+/// From where to where two regions reach together, and the cut between them.
+@derive(Copy)
+priv struct PairHeight { top: f32, bottom: f32, cut: f32 }
+
+/// Whether a region is on one side of the cut, and has half its height at that of the pair.
+priv fn PairHeight.has_beside(p: PairHeight, leaf: LineLeaf) -> bool {
+    !(leaf.y1.min(p.bottom) - leaf.y0.max(p.top) < 0.5 * (leaf.y1 - leaf.y0).max(1.0)) && is_on_one_side(leaf, p.cut)
 }
 
 /// The first line and the end of the last one.
