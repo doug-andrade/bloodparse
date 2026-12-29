@@ -91,12 +91,31 @@ priv const MAX_REDIRECTS: u64 = 10
 
 /// Has the server at `server.url` read the pages.
 pub layer OcrEngine.Server(move server: OcrServer, health: OcrServerHealth): OcrEngine needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    fn waits_elsewhere() -> bool { true }
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } { ask_server(server, health, image, options)? }
+    fn recognize_last(move image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
+        let request = page_request(server, image, options)?
+        // the server can take seconds, and the picture is several times as large as the request
+        image.data = []
+        // else each thread's share of the heap keeps the room of a picture until the end
+        let _ = std.mem.trim_heap()
+        send_page(server, health, request)?
+    }
 }
 
 priv fn ask_server(server: OcrServer, health: OcrServerHealth, image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
+    send_page(server, health, page_request(server, image, options)?)?
+}
+
+priv fn page_request(server: OcrServer, image: OcrPixels, options: OcrOptions) -> PageRequest fails { OcrFailure } {
     let png = try { encode_pixels_png(image.data, image.width, image.height)? } catch { e => fail OcrFailure { message: e.message() } }
-    let request = try { ocr_request(server, png, options)? } catch { e => fail OcrFailure { message: e.message.clone() } }
+    let sent = try { ocr_request(server, png, options)? } catch { e => fail OcrFailure { message: e.message.clone() } }
+    let url = sent.url.clone()
+    sent.url = plain_url(url)
+    PageRequest { url, sent }
+}
+
+priv fn send_page(server: OcrServer, health: OcrServerHealth, request: PageRequest) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
     let raw = send_with_retries(server.retry, health, request)?
     try { read_ocr_answer(raw)? } catch {
         e => fail OcrFailure { message: "OCR server returned unparseable response: ${e.message}; body starts: ${first_chars(raw, 200)}" }
@@ -110,7 +129,7 @@ priv fn first_chars(s: str, n: u64) -> str {
 
 /// Sends the request until there is an answer, or a failure that another try wouldn't change. Once `health` has given up
 /// on the server, a refusal is such a failure.
-priv fn send_with_retries(retry: OcrRetryConfig, health: OcrServerHealth, request: http.ClientRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
+priv fn send_with_retries(retry: OcrRetryConfig, health: OcrServerHealth, request: PageRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
     let attempts = std.num.max(retry.max_attempts, 1u64)
     let attempt: u64 = 1
     while true {
@@ -141,7 +160,7 @@ priv fn retry_wait(retry: OcrRetryConfig, wait: RetryWait, attempt: u64) -> u64 
 priv fn jitter(most: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() % 1000000000 % (most + 1) }
 
 /// One attempt. If all of several requests fail, the last failure to arrive counts.
-priv fn send_hedged(delays: Vec<u64>, health: OcrServerHealth, request: http.ClientRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { RequestFailure } {
+priv fn send_hedged(delays: Vec<u64>, health: OcrServerHealth, request: PageRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { RequestFailure } {
     if delays.len() <= 1 { return send_after(if delays.is_empty() { 0 } else { delays[0] }, health, request)? }
     let failures: std.sync.Channel<RequestFailure> = std.sync.Channel.unbounded<RequestFailure>()
     defer { failures.release() }
@@ -158,7 +177,7 @@ priv fn send_hedged(delays: Vec<u64>, health: OcrServerHealth, request: http.Cli
     fail last
 }
 
-priv fn send_after(delay_ms: u64, health: OcrServerHealth, request: http.ClientRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { RequestFailure } {
+priv fn send_after(delay_ms: u64, health: OcrServerHealth, request: PageRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { RequestFailure } {
     if delay_ms > 0 {
         try { std.tasks.sleep(std.time.millis(delay_ms.to_i64()))? } catch { _ => fail RequestFailure { message: "cancelled", wait: .Never } }
     }
@@ -174,16 +193,23 @@ priv fn send_after(delay_ms: u64, health: OcrServerHealth, request: http.ClientR
     }
 }
 
+/// A request that can be sent again and again.
+priv struct PageRequest {
+    /// The address as it was given, which messages and redirects go by.
+    url: str
+    /// With the address as Blood's client takes it.
+    sent: http.ClientRequest
+}
+
 /// Sends the request and follows redirects. One that answers a POST with 307 or 308 isn't followed, as `reqwest`
 /// can't send a multipart body twice; its own body is the answer then.
-priv fn send_one(first: http.ClientRequest) -> str needs { http.Client } fails { RequestFailure } {
-    let request = first.clone()
-    let last = ""
+priv fn send_one(first: PageRequest) -> str needs { http.Client } fails { RequestFailure } {
+    let (url, last) = (first.url.clone(), "")
+    // the page itself is sent from `first`, as a copy would take as much memory again
+    let redirect: Option<http.ClientRequest> = .None
     for hop in 0..MAX_REDIRECTS + 1 {
-        let url = request.url.clone()
         last = url.clone()
-        request.url = plain_url(url)
-        let opened = try { http.Client.open(request)? } catch {
+        let opened = try { if redirect is .Some(r) { http.Client.open(r)? } else { http.Client.open(first.sent)? } } catch {
             e => {
                 let failure = open_failure(url, e)
                 // a server that sent us elsewhere is there
@@ -197,7 +223,10 @@ priv fn send_one(first: http.ClientRequest) -> str needs { http.Client } fails {
         if (status == 301 || status == 302 || status == 303) && headers.get("location") is .Some(to) {
             let next: Option<std.url.Url> = try std.url.resolve(url, to)
             if next is .Some(u) {
-                request = redirected(request, url, u)
+                let to_there = if redirect is .Some(r) { redirected(r, url, u) } else { redirected(first.sent, url, u) }
+                url = to_there.url.clone()
+                to_there.url = plain_url(url)
+                redirect = .Some(to_there)
                 continue
             }
         }

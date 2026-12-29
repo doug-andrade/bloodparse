@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
+### Speed
+- Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
+  page is drawn while the server reads
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

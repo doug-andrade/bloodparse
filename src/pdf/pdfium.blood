@@ -261,10 +261,8 @@ pub extern service Pdfium {
     /// Where C finds `write_file_block`.
     @c_symbol("bloodparse_write_file_block")
     fn file_block_writer() -> std.ffi.CFn<fn(mut FileWriter, [u8]) -> i32>;
-    /// `.None` for `memory` lets PDFium allocate the pixels itself, and choose the stride for 0.
-    fn create_bitmap(width: i32, height: i32, format: i32, memory: Option<std.ffi.Ptr<u8>>, stride: i32) -> Option<BitmapH> = "FPDFBitmap_CreateEx";
-    /// `color` is alpha, red, green, blue, from the highest byte.
-    fn fill_bitmap(b: BitmapH, left: i32, top: i32, width: i32, height: i32, color: u64) -> i32 = "FPDFBitmap_FillRect";
+    /// PDFium keeps pointing at `memory`, which has `height` rows of `stride` bytes, until the bitmap is closed.
+    fn create_bitmap(width: i32, height: i32, format: i32, @ptr mut memory: [u8], stride: i32) -> Option<BitmapH> = "FPDFBitmap_CreateEx";
     fn close_bitmap(b: BitmapH) = "FPDFBitmap_Destroy";
     fn render(b: BitmapH, page: PageH, start_x: i32, start_y: i32, size_x: i32, size_y: i32, rotate: i32, flags: i32) = "FPDF_RenderPageBitmap";
 

@@ -64,6 +64,21 @@ test "the form has the picture, the language and exactly the caller's fields" {
     }
 }
 
+test "a picture that is let go of before the answer gives the same request" {
+    provide { std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_post("/ocr", 200, NO_RESULTS)
+        provide { OcrEngine.Server(server_at(SERVER_URL), OcrServerHealth.new()) } {
+            let kept = OcrKept {}
+            assert OcrEngine.waits_elsewhere()
+            assert OcrEngine.recognize(dot(), in_english(Map.new()))?.is_empty()
+            assert OcrEngine.recognize_last(dot(), in_english(Map.new()), mut kept)?.is_empty()
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && body_of(sent[0]) == body_of(sent[1])
+        assert sent[0].headers.get("content-type") == sent[1].headers.get("content-type")
+    }
+}
+
 test "names of fields are encoded as reqwest does" {
     assert name_parameter("return_word_boxes") == "name=\"return_word_boxes\""
     assert name_parameter("a b/é%") == "name*=utf-8''a%20b%2F%C3%A9%25"
@@ -308,6 +323,15 @@ test "another host never sees the login or the query of the address, however man
         assert sent[1].headers.get("referer") == .Some("http://ocr.test/ocr?key=secret") && sent[1].headers.get("authorization") == .Some("a")
         assert sent[2].headers.get("referer") == .Some("http://ocr.test/") && sent[3].headers.get("referer") == .Some("http://other.test/c?x=1")
         for r in sent[2..4] { assert r.headers.get("authorization").is_none() && r.headers.get("cookie").is_none() }
+    }
+}
+
+test "after ten redirects the message names the last address that was asked" {
+    provide { std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        redirect(.Post, SERVER_URL, "/1")?
+        for i in 1..12u64 { redirect(.Get, "http://ocr.test/$i", "/${i + 1}")? }
+        assert asked(server_at(SERVER_URL)) == "error following redirect for url (http://ocr.test/10)"
+        assert http.ClientStubCtrl.request_count() == 11
     }
 }
 
