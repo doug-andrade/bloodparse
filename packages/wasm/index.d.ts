@@ -420,7 +420,7 @@ export interface ParseBatch {
   result: ParseResult;
 }
 
-export class LiteParse {
+export class BloodParse {
   constructor(init?: LiteParseInit | null);
   /** The options in effect, with the defaults filled in. */
   readonly config: LiteParseConfig;
@@ -433,6 +433,9 @@ export class LiteParse {
   /** There is nothing to free; it is here for code written for LiteParse. */
   free(): void;
 }
+
+/** The name in LiteParse's package, for code that comes from there. */
+export { BloodParse as LiteParse };
 
 export class ParseSession {
   private constructor();

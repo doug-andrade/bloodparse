@@ -1,5 +1,5 @@
 """Keeps some programs running. Follows LiteParse packages/python/liteparse/_pool.py; not public, use
-``LiteParse(pool_size=..., parse_timeout=...)``."""
+``BloodParse(pool_size=..., parse_timeout=...)``."""
 
 import os
 import threading

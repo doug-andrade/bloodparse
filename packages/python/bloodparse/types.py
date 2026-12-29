@@ -201,7 +201,7 @@ class ParsedPage:
     #: back to ``page_num`` when it is ``None``.
     page_label: Optional[str] = None
     text_items: List[TextItem] = field(default_factory=list)
-    #: Per-page complexity signals (the same :meth:`LiteParse.is_complex`
+    #: Per-page complexity signals (the same :meth:`BloodParse.is_complex`
     #: returns). Populated only when parsing with ``include_complexity=True``;
     #: ``None`` otherwise.
     complexity: Optional[PageComplexityStats] = None
@@ -393,7 +393,7 @@ class ParseResult:
 
 @dataclass
 class ParseBatch:
-    """One batch of pages from :meth:`LiteParse.parse_batches`."""
+    """One batch of pages from :meth:`BloodParse.parse_batches`."""
     #: First source page in this batch (1-indexed).
     start_page: int
     #: Last source page in this batch (1-indexed, inclusive).
@@ -577,7 +577,7 @@ class ParseError(Exception):
 class ParseTimeoutError(ParseError):
     """A pooled parse exceeded ``parse_timeout`` and its worker was killed.
 
-    Only raised in pool mode (``LiteParse(pool_size=...)``), where the
+    Only raised in pool mode (``BloodParse(pool_size=...)``), where the
     deadline is enforced by killing the worker process — the timed-out parse
     is guaranteed dead, not still running in the background.
 

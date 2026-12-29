@@ -69,14 +69,14 @@ first time. `--no-ocr` turns it off.
 In Python, or in [Node](packages/node/README.md) with the same names:
 
 ```python
-from bloodparse import LiteParse
+from bloodparse import BloodParse
 
-result = LiteParse(output_format="markdown").parse("report.pdf")
+result = BloodParse(output_format="markdown").parse("report.pdf")
 print(result.text)
 ```
 
-The interface is LiteParse's own, so `bloodparse` can take its place in an import. There is a
-[Python guide](packages/python/README.md), a [Blood library](packages/blood/README.md), and a
+The interface is LiteParse's own, so `bloodparse` can take its place in an import, where the class is also
+called `LiteParse`. There is a [Python guide](packages/python/README.md), a [Blood library](packages/blood/README.md), and a
 [browser package](packages/wasm/README.md) that you build yourself for now.
 
 ### for coding agents

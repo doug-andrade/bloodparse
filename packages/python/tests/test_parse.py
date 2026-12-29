@@ -234,6 +234,11 @@ def test_every_name_can_be_imported():
         bloodparse.wrong
 
 
+def test_liteparse_is_another_name():
+    assert bloodparse.LiteParse is bloodparse.BloodParse
+    assert repr(bloodparse.BloodParse()) == "BloodParse()"
+
+
 @pytest.mark.parametrize("name", ["jpeg_color.jpg", "gif_plain.gif", "svg_shapes.svg"])
 def test_picture_files(pdfs, name):
     picture = pdfs.parent / "pictures" / name
