@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+- `brew install` no longer asks for a current Xcode on a Mac
+- `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+
 ### Speed
 - Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
   5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
