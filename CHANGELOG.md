@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
+### Speed
+- On Linux, `batch-parse` reads small files at once by itself in folders of 300 files or more, with no more memory than before. 500 PDFs of a
+  few pages to Markdown took 1.1 s in place of 2.1 on 4 cores. Folders of longer files take as long as before
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

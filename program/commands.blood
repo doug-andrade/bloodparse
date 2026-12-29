@@ -426,7 +426,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
 }
 
 /// Runs the command in `args` and answers the exit code.
-pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, BatchMemory, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     let command = try { parse_arguments(args)? } catch { u => { return cli.report(move u) } }
     try {
         provide { GlyphShapes.Folder(font_db_dir()) } {
@@ -521,7 +521,7 @@ fn make_parent(path: str) needs { std.sys.Fs } fails { CommandError } {
     }
 }
 
-fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let config = c.config()?
     // this would fail for every file in the same way
     try { check_ported(config)? } catch { e => fail failed(e) }
@@ -565,29 +565,56 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesse
     }
     let net = configured_table_model(config)
     let health = OcrServerHealth.new()
-    for i in first..files.len() {
-        let start = std.sys.Clock.now()
-        let place = std.bytes.of_str("$failures $i ${files[i]}")
-        defer keep(place)
-        DrawGuard.forget_input()
-        let _ = DrawGuard.add_input(place)
-        make_parent(outputs[i])?
-        match (try parse_file_with(files[i], config, net, health)) {
-            .Ok(result) => {
-                warn_page_errors(result, files[i])
-                write_file(outputs[i], format_result(move result, config))?
-                if !c.quiet {
-                    std.sys.Stdio.eprintln("$LOG_PREFIX ${files[i]} → ${outputs[i]} (${millis(std.sys.Clock.now() - start)}ms)")
-                }
+    let readers = std.num.min(std.num.min(config.num_workers, width), files.len() - first)
+    let settled = config.with_installed_engine()
+    // only where the memory in use can be told, as that is what limits it: on Linux with the GNU C library
+    if readers > 1 && files.len() >= FEWEST_FILES_TO_READ_AHEAD && BatchMemory.in_use() > 0 && can_parse_alone(settled, net) {
+        read_ahead(readers, files, first, settled, system_angle_way(), { i, read =>
+            try {
+                if read is .Some(r) {
+                    write_read_file(files[i], outputs[i], r, config.quiet)?
+                } else if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
             }
-            .Err(e) => {
-                std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
-                failures += 1
-            }
+        })?
+    } else {
+        for i in first..files.len() {
+            if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
         }
-        DrawGuard.forget_undrawn()
     }
     batch_complete(files.len() + found.unlisted.len(), failures)
+}
+
+/// Parses file `i` of a batch and writes its result to `output`. Gives false if it couldn't be parsed. `failures` is how many
+/// couldn't be before it.
+priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> bool needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+    let start = std.sys.Clock.now()
+    let place = std.bytes.of_str("$failures $i ${files[i]}")
+    defer keep(place)
+    DrawGuard.forget_input()
+    let _ = DrawGuard.add_input(place)
+    make_parent(output)?
+    let is_read = true
+    match (try parse_file_with(files[i], config, net, health)) {
+        .Ok(result) => {
+            warn_page_errors(result, files[i])
+            write_file(output, format_result(move result, config))?
+            if !config.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX ${files[i]} → $output (${millis(std.sys.Clock.now() - start)}ms)") }
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
+            is_read = false
+        }
+    }
+    DrawGuard.forget_undrawn()
+    is_read
+}
+
+/// Writes what a task read of `file`, and says what `parse_batch_file` would.
+priv fn write_read_file(file: str, output: str, read: FileRead, quiet: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
+    make_parent(output)?
+    tell(read.messages)
+    if read.result is .Some(text) { write_bytes(output, text)? }
+    if !quiet { std.sys.Stdio.eprintln("$LOG_PREFIX $file → $output (${read.ms}ms)") }
 }
 
 /// Where a batch was when the program started again.

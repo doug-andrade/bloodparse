@@ -152,6 +152,12 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       PDFs of a page or a few, and 1.2 in place of 3.2 for 12 scans of one page, with two to three times the memory. It
       needs free cores, many files of a like size, and little OCR within a file: 6 scans of 6 pages took 19 s in place of
       21, as OCR already uses all cores
+- [x] `batch-parse` without `--jobs` reads small files that need neither PDFium nor OCR nor another program at once, in one
+      process, from 300 files on. To Markdown on 4 cores, 500 PDFs of a few pages took 1.14 s in place of 2.06 (peak memory 48 MiB in
+      place of 58), 500 others 1.02 in place of 1.87 (53 and 54), and 2,000 others 4.5 in place of 7.7 (57 and 73), with about 15%
+      more processor time. 899 longer ones (20 to 400 KB) gained nothing. Without the limits that keep memory down it was 2.5 times as fast, but took up to twice the memory.
+      Folders of 100 or 200 files would take 1 to 5 MiB more than before, so they are read as before. So are those on a
+      Mac, where the memory in use can't be told in the same way
 - [x] Markdown with `--extract-images` no longer slows down with the square of the pictures shown again. A made-up PDF of
       1,000 pages took 22.2 s of processor time with the same 20 small pictures on each page, and now takes 3.3 s; with 40
       pictures it was 46.3 s and is 3.3 s. With one logo on each page it is 3.0 s instead of 3.8 s
