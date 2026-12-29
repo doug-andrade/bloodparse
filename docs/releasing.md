@@ -20,7 +20,7 @@ scripts/build_packages.sh publishable
 scripts/without_mac_fonts.sh scripts/test_packages.sh
 ```
 
-Then bring both `packages/dist` together, which also writes the checksums and the Homebrew formula:
+Then bring both `packages/dist` together, which also writes the checksums, the Homebrew formula and its bottle for Macs:
 
 ```sh
 scripts/collect_release.sh release DIST_OF_LINUX DIST_OF_MAC
@@ -32,21 +32,24 @@ scripts/collect_release.sh release DIST_OF_LINUX DIST_OF_MAC
 In this order, since each step uses the one before. The version is `0.1.0` here.
 
 1. **GitHub.** Make a release with the tag `v0.1.0` on the commit that was built, not marked as a pre-release, with all files
-   of `release/github`. The install script and the formula download from it.
+   of `release/github`. The install script and the formula download from it. That includes the bottle, whose name ends in
+   `.bottle.tar.gz`: without it, Homebrew refuses to install on a Mac with an older Xcode.
 2. **npm.** Once: an account with two-factor authentication, and a free organization `bloodparse`
    (npmjs.com, "Add an Organization"), which the packages with the programs are under. Then `npm login`, and:
 
    ```sh
    npm publish --access public ./release/npm/bloodparse-linux-x64-0.1.0.tgz
    npm publish --access public ./release/npm/bloodparse-darwin-arm64-0.1.0.tgz
-   npm publish ./release/npm/bloodparse-0.1.0.tgz    # last, as it depends on the others
+   npm publish --access public ./release/npm/bloodparse-0.1.0.tgz    # last, as it depends on the others
    ```
 
-   Each asks for a confirmation in the browser. No token is needed.
+   Each asks for a confirmation in the browser. No token is needed. npm then scans each package, which can take 15 minutes. Until
+   then a new name shows a version `0.0.0-stage` or isn't found: wait, and don't publish again.
 3. **PyPI.** Once: an account with two-factor authentication, and a token at pypi.org/manage/account/token. The first one has to
    be for the whole account; after the first upload, replace it with one for this project only. Then
    `uvx twine upload release/pypi/*`, with the token as the password. Nobody else needs to see it.
-4. **Homebrew.** Once: a public repository `homebrew-tap`. Put `release/bloodparse.rb` in it as `Formula/bloodparse.rb`.
+4. **Homebrew.** Once: a public repository `homebrew-tap`. Put `release/bloodparse.rb` in it as `Formula/bloodparse.rb`,
+   once the files are on GitHub.
 5. Try each on a system that never had it: `npm install -g bloodparse`, `pip install bloodparse`, the install script and
    `brew install doug-andrade/tap/bloodparse`.
 
