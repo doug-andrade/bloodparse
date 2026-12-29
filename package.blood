@@ -10,8 +10,9 @@ Package {
             "FPDFDOC_*", "FPDFDest_*", "FPDFFont_*", "FPDFFormObj_*", "FPDFGlyphPath_*", "FPDFImageObj_*", "FPDFLink_*"
             "FPDFPageObjMark_*", "FPDFPageObj_*", "FPDFPage_*", "FPDFPathSegment_*", "FPDFPath_*"
             "FPDFSignatureObj_*", "FPDFTextObj_*", "FPDFText_*", "FORM_*", "resvg_*", "TessBaseAPI*", "TessPageIterator*", "TessResultIterator*", "TessDeleteText", "memcpy", "atan2f"
-            "realloc", "free", "bloodparse_write_file_block", "bloodparse_block_linked_files"
+            "realloc", "free", "bloodparse_write_file_block", "bloodparse_block_linked_files", "bloodparse_return_large_blocks"
         ]
+        common: Link { c_sources: ["native/heap.c"] }
         linux: Link {
             libs: ["pdfium", "resvg", "tesseract", "leptonica", "stdc++", "m"]
             ld_flags: ["-Lvendor/start/lib", "-Lvendor/lib", "-Lvendor/tesseract/lib", "-Lvendor/resvg/lib"]

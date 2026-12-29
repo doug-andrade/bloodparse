@@ -79,6 +79,66 @@ test "a picture that is let go of before the answer gives the same request" {
     }
 }
 
+/// The same as `asked`, where the program chooses how many pages to send at once.
+priv fn asked_at_pace(pace: std.sync.Mutex<RequestPace>, health: OcrServerHealth) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    let server = server_at(SERVER_URL)
+    let request = try { page_request(server, dot(), in_english(Map.new()))? } catch { e => return e.message.clone() }
+    match (try send_at_pace(server, health, pace, request)) {
+        .Ok(r) => "${r.len()} results"
+        .Err(e) => e.message
+    }
+}
+
+test "a number of pages at once that the caller chose stays, whatever the server does" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        provide { OcrEngine.Server(server_at(SERVER_URL), OcrServerHealth.new()) } {
+            assert !OcrEngine.grows()
+            let kept = OcrKept {}
+            for status in [200u16, 200, 200, 200, 400, 200] {
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_post("/ocr", status, NO_RESULTS)
+                let read = try OcrEngine.recognize_last(dot(), in_english(Map.new()), mut kept)
+                assert read.is_ok() == (status == 200) && OcrEngine.at_once() == 1
+                std.sys.Clock.Test.advance(std.time.millis(1))
+            }
+        }
+        assert http.ClientStubCtrl.request_count() == 6
+    }
+}
+
+test "with the usual number of pages at once, a failing server gets the usual attempts" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_post("/ocr", 429, "")
+        let health = OcrServerHealth.new()
+        let pace = std.sync.Mutex.new<RequestPace>(RequestPace.new(3, 32))
+        assert asked_at_pace(pace, health).starts_with("HTTP status client error (429")
+        assert http.ClientStubCtrl.request_count() == 10
+        // the next file of a batch doesn't try more either
+        assert health.most_at_once.load(.SeqCst) == 3
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.clear_requests()
+        http.ClientStubCtrl.on_post("/ocr", 400, "")
+        assert asked_at_pace(pace, health).starts_with("HTTP status client error (400")
+        assert http.ClientStubCtrl.request_count() == 1
+        let _ = std.sync.Mutex.into_inner(move pace)
+    }
+}
+
+test "a page more than usual that is refused keeps its attempts" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_post("/ocr", 503, "")
+        let health = OcrServerHealth.new()
+        let grown = RequestPace.new(3, 32)
+        for _ in 0..3u64 { grown.answered(0, 1000) }
+        assert grown.now == 6
+        let pace = std.sync.Mutex.new<RequestPace>(grown)
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        let _ = asked_at_pace(pace, health)
+        assert http.ClientStubCtrl.request_count() == 11 && health.most_at_once.load(.SeqCst) == 3
+        let _ = std.sync.Mutex.into_inner(move pace)
+    }
+}
+
 test "names of fields are encoded as reqwest does" {
     assert name_parameter("return_word_boxes") == "name=\"return_word_boxes\""
     assert name_parameter("a b/é%") == "name*=utf-8''a%20b%2F%C3%A9%25"
