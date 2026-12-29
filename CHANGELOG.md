@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+- `brew install` no longer asks for a current Xcode on a Mac
+- `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+
 ### Speed
 - The Python and Node packages make the text items of a page only when they are asked for. Several PDFs to Markdown at once in
   Python (`pool_size`) take about half the time, and the calling program needs about half the memory
