@@ -1,16 +1,20 @@
 """What the class LiteParse gives for documents of which fixtures has LiteParse's output."""
 
 import asyncio
+import copy
+import dataclasses
 import json
 import os
+import pickle
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 import bloodparse
-from bloodparse import AnnotationRect, LayoutBlock, LayoutCell, LiteParse, ParseError, ParseResult, ParseWarning, TextItem
+from bloodparse import AnnotationRect, LayoutBlock, LayoutCell, LiteParse, ParsedPage, ParseError, ParseResult, ParseWarning, TextItem
 from bloodparse._f32 import f32
 from conftest import FIXTURES, processes_of_mac
 
@@ -64,6 +68,35 @@ def test_bytes_and_async_give_the_same(sample_pdf):
     expected = parser.parse(sample_pdf)
     assert parser.parse(sample_pdf.read_bytes()) == expected
     assert asyncio.run(parser.aparse(sample_pdf)) == expected
+
+
+def test_text_items_are_read_when_asked_for(sample_pdf):
+    parser = LiteParse(**QUIET, output_format="markdown")
+    expected = parser.parse(sample_pdf)
+    assert [item.text for item in expected.pages[0].text_items[0].words]
+    unread = lambda: parser.parse(sample_pdf).pages[0]
+    page = expected.pages[0]
+    for other in [unread(), copy.copy(unread()), copy.deepcopy(unread()), pickle.loads(pickle.dumps(unread()))]:
+        assert other == page
+        assert type(other) is ParsedPage and type(other.text_items) is list
+    assert repr(unread()) == repr(page)
+    assert vars(unread()) == vars(page) and list(vars(unread())) == [field.name for field in dataclasses.fields(page)]
+    assert dataclasses.asdict(unread()) == dataclasses.asdict(page)
+    assert dataclasses.replace(unread(), text="") == dataclasses.replace(page, text="")
+    # also with threads, and after a change
+    page = unread()
+    with ThreadPoolExecutor(8) as threads:
+        lists = list(threads.map(lambda _: page.text_items, range(50)))
+    assert all(items is lists[0] for items in lists)
+    page.text_items.pop()
+    assert page.text_items is lists[0] and page != expected.pages[0]
+    page = unread()
+    page.text_items = []
+    assert page.text_items == vars(page)["text_items"] == []
+    page = unread()
+    del page.text_items
+    assert not hasattr(page, "text_items") and not hasattr(ParsedPage, "text_items")
+    assert ParsedPage(1, 2.0, 3.0, "").text_items == []
 
 
 def test_page_options(pdfs):
