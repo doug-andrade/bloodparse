@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts the files of a release into the new folder OUT, out of the packages/dist of each system, checks that they belong
-# together, and adds SHA256SUMS, install.sh and the Homebrew formula. Publishes nothing: docs/releasing.md has the steps.
+# together, and adds SHA256SUMS, install.sh, the Homebrew formula and its bottle for Macs. Publishes nothing: docs/releasing.md has the steps.
 # Usage: scripts/collect_release.sh OUT DIST...
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,4 +32,5 @@ if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 25
 sum_of() { awk -v name="bloodparse-$1.tar.gz" '$2 == name { print $1 }' "$out/github/SHA256SUMS"; }
 sed -e "s/VERSION/$version/g" -e "s/SUM_MAC/$(sum_of darwin-arm64)/" -e "s/SUM_LINUX/$(sum_of linux-x64)/" \
   packages/homebrew/bloodparse.rb >"$out/bloodparse.rb"
+scripts/make_bottle.py "$out/github/bloodparse-darwin-arm64.tar.gz" "$out/bloodparse.rb" "$out/github"
 find "$out" -type f | sort

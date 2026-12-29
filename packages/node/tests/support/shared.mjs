@@ -74,8 +74,10 @@ export function programs() {
   return children.split(" ").filter((pid) => pid !== "" && readProcess(`/proc/${pid}/comm`) === "bloodparse\n");
 }
 
-/** Waits until no program is left, and fails after some seconds. */
-export async function noProgramLeft() {
-  for (let i = 0; i < 500 && programs().length > 0; i++) await new Promise((done) => setTimeout(done, 10));
-  if (programs().length > 0) throw new Error(`still running: ${programs()}`);
+/** Waits until no more than `count` programs are left, as one that was killed takes a moment to go, and fails after some seconds. */
+export async function programsLeft(count) {
+  for (let i = 0; i < 500 && programs().length > count; i++) await new Promise((done) => setTimeout(done, 10));
+  if (programs().length > count) throw new Error(`still running: ${programs()}`);
 }
+
+export const noProgramLeft = () => programsLeft(0);

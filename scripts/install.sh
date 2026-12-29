@@ -15,6 +15,14 @@ full() {
   case $path in "") fail "$1 can't be its folder" ;; /*) echo "$path" ;; *) echo "$PWD/$path" ;; esac
 }
 
+# removes the download, and puts the old installation back if the new one didn't get to its place
+clean_up() {
+  if [ -e "$new/old" ] && [ ! -e "$dir" ]; then
+    mv "$new/old" "$dir" || { echo "The installation from before is in $new/old" >&2; return; }
+  fi
+  rm -rf "$new"
+}
+
 main() {
   dir=$(full "${BLOODPARSE_DIR:-$HOME/.bloodparse}")
   bin=$(full "${BLOODPARSE_BIN:-$HOME/.local/bin}")
@@ -49,7 +57,7 @@ main() {
 
   mkdir -p "$(dirname "$dir")" "$bin"
   new=$(mktemp -d "$dir.new.XXXXXX")
-  trap 'rm -rf "$new"' EXIT
+  trap clean_up EXIT
   trap 'exit 1' HUP INT TERM
   file=bloodparse-$system.tar.gz
   echo "Downloading $file"
@@ -62,9 +70,9 @@ main() {
   tar -xzf "$new/$file" -C "$new"
   version=$("$new/bloodparse/bloodparse" --version) || fail "the program doesn't start on this system"
 
-  # the old one goes last, so that there is always one
+  # the old one goes last: until the new one is there, clean_up can put it back
   if [ -e "$dir" ]; then mv "$dir" "$new/old"; fi
-  mv "$new/bloodparse" "$dir" || { if [ -e "$new/old" ]; then mv "$new/old" "$dir"; fi; fail "$dir couldn't be written"; }
+  mv "$new/bloodparse" "$dir" || fail "$dir couldn't be written"
   ln -sf "$dir/bloodparse" "$bin/bloodparse"
   echo "Installed $version in $dir, with a link in $bin"
   case ":$PATH:" in

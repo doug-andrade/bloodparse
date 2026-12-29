@@ -9,8 +9,8 @@ The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password
 `-o FILE` and more (`./bp parse --help`).
 
 Only the first 1,000 pages, sheets or slides are read, unless `--max-pages` says otherwise. If a document has more, a warning says how
-many, on stderr, also with `--quiet`, in the list `warnings` of the JSON output, and in the results of the packages. The exit code stays
-0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
+many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output, and in the results of the packages. The exit code
+stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
 Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file for
