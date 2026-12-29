@@ -25,7 +25,7 @@ pub enum OutputFormat { Json, Text, Markdown }
 pub enum OfficeReader {
     /// Our own reader for Markdown and text, where it knows the format, and LibreOffice for all else.
     Auto
-    /// Our own reader, or an error.
+    /// Our own reader, or an error. JSON then has the text of each page, but no text items.
     Direct
     /// LibreOffice always, as in LiteParse.
     Libreoffice

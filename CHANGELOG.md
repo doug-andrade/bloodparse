@@ -3,6 +3,14 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+- JSON of a Word, Excel or PowerPoint file without LibreOffice, for who asks with `--office-reader direct` (`office_reader="direct"`,
+  `officeReader: "direct"`): each page has its text, but no size and no text items. Nine files took 0.002 to
+  0.032 s of processor time and 9 to 17 MB, where LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads
+  such a file directly too. What JSON does by default stays as it is
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

@@ -1,11 +1,10 @@
 /// Decides which reader an Office file goes to, and makes a parse of what our own reader gives: Markdown and plain text
 /// come straight from the file. LibreOffice still makes a PDF for whatever needs pages with places on them, and for
-/// files that the reader can't open.
+/// files that the reader can't open. JSON without places comes from the file too, for who asks for this reader.
 namespace bloodparse;
 
-/// What needs pages, or "" if nothing does. What only helps to read a PDF, such as OCR, isn't needed here.
+/// The option that needs pages, or "" if none does. What only helps to read a PDF, such as OCR, isn't needed here.
 fn LiteParseConfig.needs_pages(c: LiteParseConfig) -> str {
-    if c.output_format == .Json { return "JSON output" }
     if c.target_pages.is_some() { return "choosing pages" }
     if c.extract_screenshots { return "pictures of pages" }
     if c.effective_extract_images() { return "extracting images" }
@@ -19,7 +18,8 @@ fn LiteParseConfig.needs_pages(c: LiteParseConfig) -> str {
 fn reads_directly(name: str, c: LiteParseConfig) -> bool fails { ParseError } {
     if !is_direct_format(name) || c.office_reader == .Libreoffice { return false }
     let need = c.needs_pages()
-    if need.is_empty() { return true }
+    // the words in JSON have places, which only who asks for this reader does without
+    if need.is_empty() { return c.output_format != .Json || c.office_reader == .Direct }
     if c.office_reader == .Direct { fail .Config("$need needs LibreOffice, so office_reader can't be direct") }
     false
 }
@@ -54,7 +54,7 @@ fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { s
     .Some(office_result(move document, options.markdown, c.pages_unused))
 }
 
-/// Each sheet or slide as a page, without a size.
+/// Each sheet or slide as a page, without a size or text items.
 priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unused: bool) -> ParseResult {
     let whole = ""
     let pages: Vec<ParsedPage> = []
@@ -75,4 +75,11 @@ priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unuse
         })
     }
     ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole }
+}
+
+/// A few pages of a whole parse, for `ParseSession`. Both pages are counted from 1 and included.
+fn office_pages(whole: ParseResult, first: u32, last: u32) -> ParseResult {
+    let pages: Vec<ParsedPage> = []
+    for i in first.to_u64() - 1..last.to_u64() { pages.push(whole.pages[i].clone()) }
+    ParseResult { total_pages: whole.total_pages, markdown: if whole.markdown.is_empty() { "" } else { std.text.join(pages.map { p => p.markdown.clone() }, "\n") }, pages }
 }

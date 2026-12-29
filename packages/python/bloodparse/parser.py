@@ -222,8 +222,11 @@ class LiteParse:
                 always shows them. Default False.
             office_reader: What reads Word, Excel and PowerPoint files. ``"auto"`` reads them
                 directly for Markdown and text, with one page for a document,
-                a page for each sheet and no places on it, and has LibreOffice make a PDF for JSON and
-                whatever needs pages. ``"direct"`` never uses LibreOffice, and
+                a page for each sheet or slide and no places on it, which takes milliseconds. For JSON, the default
+                ``output_format``, and whatever needs pages it has LibreOffice make a PDF, which takes seconds.
+                ``"direct"`` reads them directly for JSON too: each page has its text,
+                a size of 0 and no ``text_items``. What needs pages is then an error, but
+                :meth:`screenshot` and :meth:`is_complex` still use LibreOffice.
                 ``"libreoffice"`` always does, as LiteParse. Default ``"auto"``.
             include_hidden_cells: Also read hidden sheets, rows and columns of
                 Excel files, hidden text of Word files, and hidden slides. Default False.

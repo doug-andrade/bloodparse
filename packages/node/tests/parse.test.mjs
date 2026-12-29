@@ -224,6 +224,34 @@ for (const name of ["jpeg_color.jpg", "gif_plain.gif", "svg_shapes.svg"]) {
   });
 }
 
+test("Office files read directly", async (t) => {
+  const file = join(dirname(PUNCTUATION), "two_sheets.xlsx");
+  const texts = ["Costs\n\n1.5\ta|b\n", "Notes\n\npaid\n"];
+  const options = { ...QUIET, officeReader: "direct" };
+  // no LibreOffice to be found
+  const path = process.env.PATH;
+  t.after(() => void (process.env.PATH = path));
+  process.env.PATH = dirname(file);
+  // JSON, the default, has the text of a page without places
+  const parser = new LiteParse(options);
+  for (const document of [file, readFileSync(file)]) {
+    const result = await parser.parse(document);
+    assert.equal(result.text, texts.join("\n\n"));
+    assert.equal(result.totalPages, 2);
+    assert.deepEqual(
+      result.pages.map((p) => [p.pageNum, p.pageLabel, p.width, p.height, p.text, p.markdown, p.textItems]),
+      [[1, "Costs", 0, 0, texts[0], "", []], [2, "Notes", 0, 0, texts[1], "", []]],
+    );
+    const batches = [];
+    for await (const batch of parser.parseBatches(document, { batchSize: 1 })) batches.push(batch);
+    assert.deepEqual(batches.map((b) => [b.startPage, b.endPage, b.totalPages, b.result.text]), [[1, 1, 2, texts[0]], [2, 2, 2, texts[1]]]);
+    assert.deepEqual(batches.map((b) => b.result.pages[0]), result.pages);
+  }
+  const markdown = await new LiteParse({ ...options, outputFormat: "markdown" }).parse(file);
+  assert.equal(markdown.text, "## Costs\n\n| 1.5 | a\\|b |\n|---|---|\n\n## Notes\n\npaid\n");
+  await assert.rejects(new LiteParse({ ...options, extractBlocks: true }).parse(file), /needs LibreOffice, so office_reader can't be direct/);
+});
+
 test("the reader of PDFs", async () => {
   assert.equal(new LiteParse().getConfig().pdfReader, "auto");
   assert.throws(() => new LiteParse({ pdfReader: "mupdf" }), /^Error: invalid pdfReader: mupdf \(expected 'pdfium', 'auto', or 'blood'\)$/);

@@ -12,9 +12,17 @@ The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password
 Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file for
 Markdown and text, without LibreOffice and in milliseconds.
 
-JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
+JSON has a place for each word, so there LibreOffice makes a PDF first, which takes seconds, as for [all others](#all-others). JSON is
+also what the Python and Node packages ask for by default. So it goes with an option
 about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
-`--office-reader libreoffice` always goes that way, as LiteParse does, and `--office-reader direct` never does.
+
+If you want JSON but no places, `--office-reader direct` (`office_reader="direct"` in Python, `officeReader: "direct"` in Node)
+reads the file directly for it too. Each page then has the text that `--format text` gives, `width` and `height` 0 and an empty list
+`text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is one. `total_pages`
+counts them without the hidden ones. With `direct`, options about pages and files that can't be read directly are errors.
+In the packages it also reads such a file for batches of pages; without it, they go through LibreOffice whatever the format.
+`is-complex` and `screenshot` need pages, so they always use LibreOffice.
+`--office-reader libreoffice` always goes that way, as LiteParse does.
 A file whose text would take more than 256 MB is not read.
 
 ### Word

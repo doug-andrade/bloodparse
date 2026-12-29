@@ -36,8 +36,11 @@ with LiteParse(pool_size=4, parse_timeout=30) as parser:
     result = parser.parse("document.pdf")   # ParseTimeoutError after 30 seconds
 ```
 
-All options are in `help(LiteParse)`. The first parse with OCR downloads Tesseract's data for the language. Office files
-need LibreOffice, but for Word, Excel and PowerPoint files as Markdown or text. The command `bloodparse` comes with the package too.
+**Word, Excel and PowerPoint files** are read in milliseconds and without LibreOffice with `output_format="markdown"` or `"text"`.
+The default is `"json"`, for which LibreOffice makes a PDF first, in seconds, as each word needs its place. If you don't need places,
+`office_reader="direct"` reads them without it for JSON too: each page has its `text`, but no `text_items`. Other Office files always need LibreOffice.
+
+All options are in `help(LiteParse)`. The first parse with OCR downloads Tesseract's data for the language. The command `bloodparse` comes with the package too.
 
 Not there yet: LiteParse's `models`, which downloads models for the OCR engine `ocria-nano`.
 
