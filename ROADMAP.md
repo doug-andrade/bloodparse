@@ -346,7 +346,9 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       worker (`scripts/check_wasm_browser.mjs`); other browsers were not tried. Left out: the engine ocria-nano with its
       table model, and SVG files. Small differences are listed in
       [packages/wasm/README.md](packages/wasm/README.md). It isn't published, and for a document over 1 MB
-      it asks for 128 MB of memory at once, as JavaScript looks for garbage each time it grows
+      it asks for 128 MB of memory at once, as JavaScript looks for garbage each time it grows. It reads PDFs with our own reader
+      by default since that gave the same as PDFium on 900 PDFs: 500 real ones took 12.7 s of processor time in place of 21.5 as text, and
+      36.0 in place of 49.8 as Markdown
 - [x] Faster plain text: characters, fonts and spaces are looked up less often, and what only Markdown, layout blocks and
       the reasons for OCR need is left out of a parse to plain text or JSON. On 11 PDFs (ten papers and Apple's 10-K of
       2024) plain text took 0.73 to 0.90 times as long as LiteParse, where it took 0.92 to 1.18 times before. For 57 of
@@ -418,7 +420,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       those: on arXiv 2005.14165, two such pages take 1.9 and 1.2 s by themselves, and most with a chart 0.2 s. Painting over the lines that are fine would
       do, if what is read of the others gets no worse
 - [ ] Our own PDF reader, in place of PDFium for the text (`--pdf-reader`, [ARCHITECTURE.md](ARCHITECTURE.md#our-own-pdf-reader)). On
-      by default (`auto`), but in WebAssembly. Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
+      by default (`auto`). Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
       with the same characters as PDFium on every one, and left the others to PDFium (`scripts/compare_readers.py`)
   - [x] Text, also from right to left, with the fonts in the file, those that PDFium has itself and those of the machine, links,
         bookmarks, tags, lines, places of pictures, colours with a profile, encrypted files, and whether a page needs OCR

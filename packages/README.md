@@ -82,7 +82,7 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
   each sheet or slide is one, all without a size or text items. The name of a sheet is in `pageLabel` / `page_label`.
 - `pdfReader` / `pdf_reader` is new: `auto` reads PDFs with bloodparse's own reader where it can, and PDFium
   does the rest. `blood` raises an error for a page or an option that needs PDFium. Pictures for OCR come from PDFium with
-  each. The default is `auto`, but `pdfium` in the package for the browser. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.
+  each. The default is `auto`. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.
 - The command that comes with them is the program itself, so it has no `--config` in Node.
 - An option of the wrong type is refused in other words, and so is a number that isn't finite, such as `dpi` infinity,
   which LiteParse takes. JSON has no such numbers. `parsePages` in Node refuses them too.

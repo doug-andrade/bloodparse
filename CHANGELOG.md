@@ -3,6 +3,13 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Speed
+- The package for the browser reads PDFs with bloodparse's own reader by default, with the same output: in Node the 11 PDFs of the
+  benchmark take 27 to 57% of the processor time to plain text, and 500 other real files 59% (72% to Markdown). Small files that our
+  reader has to leave to PDFium take about 5% longer. `pdfReader: "pdfium"` goes back to PDFium
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

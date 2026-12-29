@@ -89,7 +89,7 @@ When you change this:
 
 ## Our own PDF reader
 `src/reader` reads a page's text without PDFium. `--pdf-reader auto`, the default, and `--pdf-reader blood` use it, and
-`--pdf-reader pdfium` doesn't. In WebAssembly `pdfium` stays the default for now.
+`--pdf-reader pdfium` doesn't.
 It gives exactly what PDFium gives, to the last bit of each number, and refuses a page that it doesn't understand in full. So
 nothing after it has to know which of the two read a page. PDFium takes the angle of slanted text from `atan2f` of the C library, and those round the last
 digit in different ways, which can change the order of the text. `system_angle.blood` finds out which way this machine's goes, by asking it for some angles, and

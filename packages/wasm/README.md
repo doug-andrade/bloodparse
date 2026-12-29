@@ -55,8 +55,9 @@ A page the engine fails on keeps its own text. If all fail and one has hardly an
   model.
 - SVG files are refused with a message, as resvg, which draws them, isn't in the module. PNG, JPEG, GIF, BMP, TIFF and WebP
   files are read. Some pixels of JPEG pictures inside TIFF files differ by 1, as in the program.
-- `pdfReader` is new: `auto` reads PDFs with bloodparse's own reader where it can, and PDFium does the rest.
-  The default is `pdfium`, unlike in the program and the other packages, until the two are compared here on as many files.
+- `pdfReader` is new: `auto`, the default as in the program, reads PDFs with bloodparse's own reader where it can, and PDFium does the rest.
+  `pdfium` reads every page with PDFium. Both gave the same on 900 PDFs, as text and as Markdown, but for one number about how
+  complex a page is in each of two files. There PDFium differs here in the seventh digit from PDFium in the program, and our reader doesn't.
 - The bytes of images and screenshots are a `Uint8Array`, not an array of numbers.
 - `docMeta.xmp` is there, and form fields that the document's own list leaves out are found, as in the program.
   LiteParse can do neither in WebAssembly.
