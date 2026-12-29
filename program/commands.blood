@@ -707,7 +707,7 @@ fn run_is_complex(c: IsComplexCommand) -> u8 needs { Pdfium, Resvg, GlyphShapes,
 fn dump_table_model(net: TableNet, doc: Doc, options: PageOptions) needs { std.sys.Clock, Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, std.tasks.Tasks, std.sys.Stdio } fails { CommandError } {
     let pages: Vec<Page> = []
     for p in 0..Pdfium.page_count(doc) { pages.push(move (try { extract_page(doc, p, options)?.page } catch { e => fail failed(e) })) }
-    let inputs = table_inputs(doc, pages, true)
+    let inputs = table_inputs(doc, pages, true, 1)
     let read = inputs.map { i => read_facts(i) }
     let numbers = inputs.map { i => i.page_number }
     mark_ocr_inputs(mut inputs, pages)

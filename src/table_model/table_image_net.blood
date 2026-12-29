@@ -43,31 +43,45 @@ fn FoldedConv.apply(c: FoldedConv, x: FeatureMap) -> FeatureMap {
     let wo = (x.w + 2 * c.pad - c.size) / c.stride + 1
     let places = ho * wo
     let depth = c.ins * c.size * c.size
-    // what each place sees, one pixel of the window after the other
-    let seen = Vec.filled(depth * places, 0f32)
-    for ch in 0..c.ins {
-        for ky in 0..c.size {
-            for kx in 0..c.size {
-                let row = ((ch * c.size + ky) * c.size + kx) * places
-                for oy in 0..ho {
-                    let iy = oy * c.stride + ky
-                    if iy < c.pad || iy - c.pad >= x.h { continue }
-                    let from = (ch * x.h + iy - c.pad) * x.w
-                    for ox in 0..wo {
-                        let ix = ox * c.stride + kx
-                        if ix >= c.pad && ix - c.pad < x.w { seen[row + oy * wo + ox] = x.data[from + ix - c.pad] }
-                    }
-                }
-            }
-        }
-    }
     let y = Vec.with_capacity<f32>(c.outs * places)
     for o in 0..c.outs {
         for _ in 0..places { y.push(c.b[o]) }
     }
+    // what each place sees, one pixel of the window after the other
+    let gathered: Vec<f32> = if c.size == 1 && c.stride == 1 && c.pad == 0 { [] } else { c.seen_by_places(x, ho, wo) }
+    let seen: [f32] = if gathered.is_empty() { x.data } else { gathered }
     multiply(c.outs, depth, places, 1.0, c.w, Strides { row: depth, col: 1 }, seen, Strides { row: places, col: 1 }, true, mut y, Strides { row: places, col: 1 })
     drop_negatives(mut y)
     FeatureMap { data: move y, channels: c.outs, h: ho, w: wo }
+}
+
+/// For each pixel of the window, a row with what each of the `ho` by `wo` places has there. 0 lies outside.
+priv fn FoldedConv.seen_by_places(c: FoldedConv, x: FeatureMap, ho: u64, wo: u64) -> Vec<f32> {
+    let places = ho * wo
+    let seen = Vec.filled(c.ins * c.size * c.size * places, 0f32)
+    for ch in 0..c.ins {
+        for ky in 0..c.size {
+            for kx in 0..c.size {
+                let to = ((ch * c.size + ky) * c.size + kx) * places
+                let (first, end) = c.places_inside(kx, x.w, wo)
+                for oy in 0..ho {
+                    let iy = oy * c.stride + ky
+                    if iy < c.pad || iy - c.pad >= x.h { continue }
+                    let from = (ch * x.h + iy - c.pad) * x.w
+                    for ox in first..end { seen[to + oy * wo + ox] = x.data[from + ox * c.stride + kx - c.pad] }
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// Of `wo` places in a row, the first one and the one after the last whose window's column `kx` is one of the `w` columns
+/// of the map.
+fn FoldedConv.places_inside(c: FoldedConv, kx: u64, w: u64, wo: u64) -> (u64, u64) {
+    let first = if kx >= c.pad { 0u64 } else { (c.pad - kx + c.stride - 1) / c.stride }
+    let end = if w + c.pad > kx { (w + c.pad - kx + c.stride - 1) / c.stride } else { 0u64 }
+    (first, std.num.min(end, wo))
 }
 
 /// A 3 by 3 convolution of each channel alone, then one that mixes the channels at each place.
@@ -83,25 +97,31 @@ fn SplitConv.apply(c: SplitConv, x: FeatureMap) -> FeatureMap {
     let a = c.alone
     let ho = (x.h + 2 * a.pad - 3) / a.stride + 1
     let wo = (x.w + 2 * a.pad - 3) / a.stride + 1
-    let mid = Vec.filled(a.outs * ho * wo, 0f32)
+    let mid = Vec.with_capacity<f32>(a.outs * ho * wo)
+    for ch in 0..a.outs { for _ in 0..ho * wo { mid.push(a.b[ch]) } }
+    let spread = Vec.filled(wo, 0f32)
     for ch in 0..a.outs {
-        let plane = ch * x.h * x.w
         for oy in 0..ho {
-            for ox in 0..wo {
-                let sum = a.b[ch]
-                for ky in 0u64..3 {
-                    let iy = oy * a.stride + ky
-                    if iy < a.pad || iy - a.pad >= x.h { continue }
-                    let row = plane + (iy - a.pad) * x.w
-                    for kx in 0u64..3 {
-                        let ix = ox * a.stride + kx
-                        if ix >= a.pad && ix - a.pad < x.w { sum += x.data[row + ix - a.pad] * a.w[ch * 9 + ky * 3 + kx] }
+            let to = (ch * ho + oy) * wo
+            // whole rows at a time, so each place gets its nine products in the order of the window
+            for ky in 0u64..3 {
+                let iy = oy * a.stride + ky
+                if iy < a.pad || iy - a.pad >= x.h { continue }
+                let row = x.data[(ch * x.h + iy - a.pad) * x.w..(ch * x.h + iy - a.pad + 1) * x.w]
+                for kx in 0u64..3 {
+                    let (first, end) = a.places_inside(kx, x.w, wo)
+                    if end <= first { continue }
+                    let (from, n) = (first * a.stride + kx - a.pad, end - first)
+                    let weight = a.w[ch * 9 + ky * 3 + kx]
+                    if a.stride == 1 { add_share(mut mid[to + first..to + end], row[from..from + n], weight) } else {
+                        for i in 0..n { spread[i] = row[from + i * a.stride] }
+                        add_share(mut mid[to + first..to + end], spread[0..n], weight)
                     }
                 }
-                mid[(ch * ho + oy) * wo + ox] = sum.max(0.0)
             }
         }
     }
+    drop_negatives(mut mid)
     c.mix.apply(FeatureMap { data: move mid, channels: a.outs, h: ho, w: wo })
 }
 
@@ -159,13 +179,12 @@ fn TwoScaleConvs.apply(t: TwoScaleConvs, x: FeatureMap) -> (FeatureMap, FeatureM
     let (c, h, w) = (t.lateral.outs, fine.h, fine.w)
     let plane = h * w
     let lateral = t.lateral.apply(coarse.data, coarse.h * coarse.w)
+    let (down, across) = (Vec.from_fn(h) { y => SamplePoint.of((y.to_f32() + 0.5) / h.to_f32(), coarse.h, coarse.h) }, Vec.from_fn(w) { x => SamplePoint.of((x.to_f32() + 0.5) / w.to_f32(), coarse.w, coarse.w) })
     for ch in 0..c {
+        let small = lateral[ch * coarse.h * coarse.w..(ch + 1) * coarse.h * coarse.w]
         for y in 0..h {
-            let fy = (y.to_f32() + 0.5) / h.to_f32()
-            for x in 0..w {
-                let fx = (x.to_f32() + 0.5) / w.to_f32()
-                fine.data[ch * plane + y * w + x] += sampled(lateral, ch * coarse.h * coarse.w, coarse.h, coarse.w, coarse.h, coarse.w, fx, fy)
-            }
+            let row = down[y]
+            for x in 0..w { fine.data[ch * plane + y * w + x] += sample_at(small, coarse.w, row, across[x]) }
         }
     }
     let row_means = Vec.filled(c * h, 0f32)
@@ -198,23 +217,33 @@ fn TwoScaleConvs.apply(t: TwoScaleConvs, x: FeatureMap) -> (FeatureMap, FeatureM
     (t.fuse.apply(FeatureMap { data: move all, channels: c + 2 * half, h, w }), move coarse)
 }
 
-/// The number between the four places around (`fx`, `fy`), a share of the whole map. The plane at
-/// `at` holds the first `h` rows and `w` columns of a map of `full_h` by `full_w`, and 0 lies outside.
-priv fn sampled(m: [f32], at: u64, h: u64, w: u64, full_h: u64, full_w: u64, fx: f32, fy: f32) -> f32 {
-    let x = fx * full_w.to_f32() - 0.5
-    let y = fy * full_h.to_f32() - 0.5
-    let (x0, y0) = (x.floor(), y.floor())
-    let (ax, ay) = (x - x0, y - y0)
-    let plane = m[at..at + h * w]
-    place_or_zero(plane, h, w, y0, x0) * (1.0 - ax) * (1.0 - ay)
-        + place_or_zero(plane, h, w, y0, x0 + 1.0) * ax * (1.0 - ay)
-        + place_or_zero(plane, h, w, y0 + 1.0, x0) * (1.0 - ax) * ay
-        + place_or_zero(plane, h, w, y0 + 1.0, x0 + 1.0) * ax * ay
+/// Where a point lies along one side of a map: the places before and after it, `.None` for one outside, and how far it is
+/// from the one before.
+@derive(Copy)
+struct SamplePoint { before: Option<u64>, after: Option<u64>, past: f32 }
+
+/// The point at the share `f` of a side with `full` places, of which the map holds the first `size`.
+fn SamplePoint.of(f: f32, size: u64, full: u64) -> SamplePoint {
+    let v = f * full.to_f32() - 0.5
+    let before = v.floor()
+    SamplePoint { before: place_in(before, size), after: place_in(before + 1.0, size), past: v - before }
+}
+
+priv fn place_in(v: f32, size: u64) -> Option<u64> { if v >= 0.0 && v < size.to_f32() { .Some(v.to_u64()) } else { .None } }
+
+/// The number between the four places around a point. The map `m` has `w` columns, and 0 lies outside.
+@inline
+fn sample_at(m: [f32], w: u64, y: SamplePoint, x: SamplePoint) -> f32 {
+    let (ax, ay) = (x.past, y.past)
+    place_or_zero(m, w, y.before, x.before) * (1.0 - ax) * (1.0 - ay)
+        + place_or_zero(m, w, y.before, x.after) * ax * (1.0 - ay)
+        + place_or_zero(m, w, y.after, x.before) * (1.0 - ax) * ay
+        + place_or_zero(m, w, y.after, x.after) * ax * ay
 }
 
 @inline
-priv fn place_or_zero(m: [f32], h: u64, w: u64, y: f32, x: f32) -> f32 {
-    if y >= 0.0 && x >= 0.0 && y < h.to_f32() && x < w.to_f32() { m[y.to_u64() * w + x.to_u64()] } else { 0.0 }
+priv fn place_or_zero(m: [f32], w: u64, y: Option<u64>, x: Option<u64>) -> f32 {
+    if y is .Some(r) && x is .Some(c) { m[r * w + c] } else { 0.0 }
 }
 
 /// Sines and cosines that say where (`x`, `y`) is.
@@ -303,11 +332,11 @@ fn ImageNet.read(net: ImageNet, im: ModelImageInput, n: u64, d: u64) -> ImageRea
     for i in 0..n {
         let b = im.boxes[i]
         for r in 0..UNIT_SAMPLE_ROWS {
-            let fy = b[1] + (b[3] - b[1]) * (r.to_f32() + 0.5) / UNIT_SAMPLE_ROWS.to_f32()
+            let row = SamplePoint.of(b[1] + (b[3] - b[1]) * (r.to_f32() + 0.5) / UNIT_SAMPLE_ROWS.to_f32(), fine.h, fine_side)
             for c in 0..UNIT_SAMPLE_COLS {
-                let fx = b[0] + (b[2] - b[0]) * (c.to_f32() + 0.5) / UNIT_SAMPLE_COLS.to_f32()
+                let col = SamplePoint.of(b[0] + (b[2] - b[0]) * (c.to_f32() + 0.5) / UNIT_SAMPLE_COLS.to_f32(), fine.w, fine_side)
                 for ch in 0..net.channels {
-                    seen[(i * net.channels + ch) * samples + r * UNIT_SAMPLE_COLS + c] = sampled(fine.data, ch * plane, fine.h, fine.w, fine_side, fine_side, fx, fy)
+                    seen[(i * net.channels + ch) * samples + r * UNIT_SAMPLE_COLS + c] = sample_at(fine.data[ch * plane..(ch + 1) * plane], fine.w, row, col)
                 }
             }
         }

@@ -348,7 +348,7 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
     }
     if net is .Some(n) && !inputs.is_empty() {
         let start_model = std.sys.Clock.now()
-        let failure = run_table_model(n, mut parsed, inputs, signals, config.ocr_workers(cpus))
+        let failure = run_table_model(n, mut parsed, inputs, signals, config.model_workers(cpus))
         if failure is .Some(why) && !config.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX warning: the table model failed, first on $why") }
         log_time(config, "table model", std.sys.Clock.now() - start_model, " over ${inputs.len()} pages")
     }
@@ -608,7 +608,7 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
 
 /// Reads the pages in `groups` and closes `doc`, which was opened from `input`. `for_model` is whether a table model
 /// reads them too, and `with_ocr` whether OCR comes after this. With `keep` it leaves the document open where it can.
-priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, config: LiteParseConfig, for_model: bool, with_ocr: bool, keep: bool) -> ReadPages needs { Pdfium, GlyphShapes, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, config: LiteParseConfig, for_model: bool, with_ocr: bool, keep: bool) -> ReadPages needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let doc = doc
     let open = true
     defer { if open { Pdfium.close(doc) } }
@@ -695,7 +695,7 @@ priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, confi
             // again. PDFium can draw a page slightly differently after it drew others, so the order matters.
             let later = with_ocr && out.flattened.is_empty() && !turned
             // from this document, as PDFium gives other boxes for a page that extraction hasn't read
-            out.table_inputs.append_move(table_inputs(doc, out.pages[first_page..], !later))
+            out.table_inputs.append_move(table_inputs(doc, out.pages[first_page..], !later, config.model_workers(std.tasks.Tasks.width())))
             out.table_input_time += std.sys.Clock.now() - from
         }
     }

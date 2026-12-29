@@ -205,9 +205,9 @@ pub fn ModelImage.input(m: ModelImage, boxes: Vec<[f32; 4]>, side: u64) -> Model
 priv fn as_share(v: f32) -> f32 { v.max(0.0).min(1.0) }
 
 /// Which pixels each pixel of a resized row is made of, and how much of each.
-priv struct PixelTaps { at: Vec<u64>, from: Vec<u64>, share: Vec<f32> }
+struct PixelTaps { at: Vec<u64>, from: Vec<u64>, share: Vec<f32> }
 
-priv fn PixelTaps.of(size: u64, wanted: u64) -> PixelTaps {
+fn PixelTaps.of(size: u64, wanted: u64) -> PixelTaps {
     let f = size.to_f32() / wanted.to_f32()
     let t = PixelTaps { at: [0], from: [], share: [] }
     for o in 0..wanted {
@@ -227,25 +227,70 @@ priv fn PixelTaps.of(size: u64, wanted: u64) -> PixelTaps {
 }
 
 /// The picture at another size, each pixel the mean of what it covers.
-priv fn resampled(px: [u8], width: u64, height: u64, to_width: u64, to_height: u64) -> Vec<u8> {
+fn resampled(px: [u8], width: u64, height: u64, to_width: u64, to_height: u64) -> Vec<u8> {
     let (cols, rows) = (PixelTaps.of(width, to_width), PixelTaps.of(height, to_height))
+    let few = FewTaps.of(cols, width)
     let half = Vec.filled(height * to_width, 0f32)
     for y in 0..height {
-        for x in 0..to_width {
-            let s: f32 = 0.0
-            for k in cols.at[x]..cols.at[x + 1] { s += px[y * width + cols.from[k]].to_f32() * cols.share[k] }
-            half[y * to_width + x] = s
+        let (row, to) = (px[y * width..(y + 1) * width], y * to_width)
+        if few is .Some(t) { t.shrink_row(row, mut half, to) } else {
+            for x in 0..to_width {
+                let s: f32 = 0.0
+                for k in cols.at[x]..cols.at[x + 1] { s += row[cols.from[k]].to_f32() * cols.share[k] }
+                half[to + x] = s
+            }
         }
     }
-    let out = Vec.filled(to_width * to_height, 0u8)
+    let out = Vec.with_capacity<u8>(to_width * to_height)
     let sums = Vec.filled(to_width, 0f32)
     for y in 0..to_height {
         for x in 0..to_width { sums[x] = 0.0 }
-        for k in rows.at[y]..rows.at[y + 1] {
-            let from = rows.from[k] * to_width
-            for x in 0..to_width { sums[x] += half[from + x] * rows.share[k] }
-        }
-        for x in 0..to_width { out[y * to_width + x] = sums[x].round().max(0.0).min(255.0).to_u8() }
+        for k in rows.at[y]..rows.at[y + 1] { add_share(mut sums, half[rows.from[k] * to_width..(rows.from[k] + 1) * to_width], rows.share[k]) }
+        for s in sums { out.push((s + BELOW_HALF).min(255.0).to_u8()) }
     }
     out
+}
+
+/// The largest number below a half. Cut off after adding it, a positive number is rounded to the nearest, with halves
+/// going up, while with 0.5 itself the sum could round up to the next whole number.
+const BELOW_HALF: f32 = 0.49999997
+
+/// Adds `share` of each number of `row` to those of `sums`.
+fn add_share(mut sums: [f32], row: [f32], share: f32) {
+    let whole = row.len() / 8 * 8
+    let s = std.simd.f32x8.splat(share)
+    let x: u64 = 0
+    while x < whole {
+        std.simd.f32x8.store_slice(std.simd.f32x8.add(std.simd.f32x8.load_slice(sums, x), std.simd.f32x8.mul(std.simd.f32x8.load_slice(row, x), s)), mut sums, x)
+        x += 8
+    }
+    for i in whole..row.len() { sums[i] += row[i] * share }
+}
+
+/// `PixelTaps` that all have at most four pixels, filled up to four with a share of 0. So each pixel takes the same steps,
+/// which a processor does much faster than two for one and three for the next.
+priv struct FewTaps { from: Vec<u64>, share: Vec<f32> }
+
+priv fn FewTaps.of(t: PixelTaps, size: u64) -> Option<FewTaps> {
+    let out = FewTaps { from: [], share: [] }
+    for o in 0..t.at.len() - 1 {
+        let (a, b) = (t.at[o], t.at[o + 1])
+        if b - a > 4 { return .None }
+        for k in a..a + 4 {
+            let used = k < b
+            out.from.push(if used { t.from[k] } else { size - 1 })
+            out.share.push(if used { t.share[k] } else { 0.0 })
+        }
+    }
+    .Some(out)
+}
+
+/// Puts the row at its new width into `out` from `to` on. The products are added in the order of `PixelTaps`, and adding
+/// 0 changes nothing.
+priv fn FewTaps.shrink_row(t: FewTaps, row: [u8], mut out: Vec<f32>, to: u64) {
+    let (from, share): ([u64], [f32]) = (t.from, t.share)
+    for x in 0..from.len() / 4 {
+        let (f, s) = (from[4 * x..4 * x + 4], share[4 * x..4 * x + 4])
+        out[to + x] = row[f[0]].to_f32() * s[0] + row[f[1]].to_f32() * s[1] + row[f[2]].to_f32() * s[2] + row[f[3]].to_f32() * s[3]
+    }
 }
