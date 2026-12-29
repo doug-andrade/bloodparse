@@ -5,6 +5,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+- `brew install` no longer asks for a current Xcode on a Mac
+- `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+
 ### Speed
 - Table models and ocria-nano take less processor time and memory, with the same output: a scanned page of the tests went from 1.7 to
   1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a table model from 470 to 350 MB
