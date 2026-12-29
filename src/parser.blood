@@ -369,7 +369,7 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
     }
     // of batches, the last one says it
     let is_last = if range is .Some(r) { r.last.to_u64() == config.max_pages } else { true }
-    if is_last && pdf_limit_warning(config.max_pages, document.total_pages, target_pages(config)?) is .Some(w) { report.warnings.push(w) }
+    if is_last && pdf_limit_warning(config.max_pages, document.total_pages, target_pages(config)?, report.lost) is .Some(w) { report.warnings.push(w) }
     log_time(config, "total", std.sys.Clock.now() - start, "")
     ParseResult {
         total_pages: document.total_pages
@@ -413,17 +413,17 @@ priv fn lay_out_page(move page: Page, styled: bool, with_lines: bool, with_signa
 /// The signals that say which pages need OCR, and which have a difficult layout. Of the configuration, only what
 /// chooses pages, opens the document and filters its content counts.
 pub fn document_complexity(input: PdfInput, config: LiteParseConfig) -> Vec<PageComplexity> needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
-    let first = try read_complexity(input, false, config)
+    let first = try read_complexity(input, false, Set.new(), config)
     if first is .Err(e) && rescued_input(input, e, config.password) is .Some(r) {
-        let all = read_complexity(.Bytes(r.data), true, config)?
+        let all = read_complexity(.Bytes(r.data), true, r.lost, config)?
         all.retain { p => !r.lost.contains(p.page_number.to_u32()) }
         return all
     }
     first?
 }
 
-/// `repaired` is whether `input` was made from a damaged file.
-priv fn read_complexity(input: PdfInput, repaired: bool, config: LiteParseConfig) -> Vec<PageComplexity> needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+/// `repaired` is whether `input` was made from a damaged file, of which the pages in `lost` are gone.
+priv fn read_complexity(input: PdfInput, repaired: bool, lost: Set<u32>, config: LiteParseConfig) -> Vec<PageComplexity> needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     // PDFium keeps pointing at the bytes until the document is closed
     defer keep(input)
     let c = LiteParseConfig {
@@ -471,7 +471,7 @@ priv fn read_complexity(input: PdfInput, repaired: bool, config: LiteParseConfig
     }
     log_time(c, "layout", std.sys.Clock.now() - start, "")
     // what this gives has no place for warnings
-    if pdf_limit_warning(c.max_pages, total_pages, targets) is .Some(w) { std.sys.Stdio.eprintln("$LOG_PREFIX warning: ${w.message}") }
+    if pdf_limit_warning(c.max_pages, total_pages, targets, lost) is .Some(w) { std.sys.Stdio.eprintln("$LOG_PREFIX warning: ${w.message}") }
     out
 }
 

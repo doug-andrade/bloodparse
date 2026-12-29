@@ -30,13 +30,13 @@ test "a limit below the default is what the user wants" {
 test "pages that were chosen and don't fit" {
     let chosen: Set<u32> = Set.new()
     for n in 1..=1500u32 { let _ = chosen.insert(n) }
-    assert pdf_limit_warning(1000, 1200, .Some(chosen.clone())) is .Some(w) && w.message.starts_with("only the first 1000 of 1200 chosen pages were read.")
+    assert pdf_limit_warning(1000, 1200, .Some(chosen.clone()), Set.new()) is .Some(w) && w.message.starts_with("only the first 1000 of 1200 chosen pages were read.")
     // the file doesn't have the others
-    assert pdf_limit_warning(1000, 1000, .Some(chosen)).is_none()
+    assert pdf_limit_warning(1000, 1000, .Some(chosen), Set.new()).is_none()
     let two: Set<u32> = Set.new()
     let _ = two.insert(1)
     let _ = two.insert(1100)
-    assert pdf_limit_warning(1000, 1200, .Some(two)).is_none()
+    assert pdf_limit_warning(1000, 1200, .Some(two), Set.new()).is_none()
 }
 
 test "a long PDF has a warning, with either reader" {
@@ -63,6 +63,28 @@ test "only the last batch of a long PDF has the warning" {
         assert session.next_batch(.None)?.is_none()
         let whole = open_data_session(pdf_with_pages(1000), quiet_text(1000), 1000)?
         assert whole.next_batch(.None)?.get()?.result.warnings.is_empty()
+    }
+}
+
+test "pages past the limit of which nothing is left" {
+    let lost: Set<u32> = Set.new()
+    for n in 843..=1500u32 { let _ = lost.insert(n) }
+    assert pdf_limit_warning(1000, 1500, .None, lost).is_none()
+    let _ = lost.remove(1400)
+    assert pdf_limit_warning(1000, 1500, .None, lost) is .Some(w) && w.message.starts_with("only the first 1000 of 1500 pages were read.")
+}
+
+test "a long PDF that is cut off before the limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let whole = pdf_with_pages(1500)
+        // page 1 is object 5
+        let data = whole[..std.bytes.find(whole, 0, whole.len(), b"\n847 0 obj")].to_vec()
+        let r = parse_bytes(data, quiet_text(1000))?
+        assert r.total_pages == 1500 && r.pages.len() == 842 && !r.warnings.is_empty()
+        assert !(messages(r).any { m => m.contains("--max-pages") })
+        let session = open_data_session(data, quiet_text(1000), 1000)?
+        let batch = session.next_batch(.None)?.get()?
+        assert !batch.result.warnings.is_empty() && !(messages(batch.result).any { m => m.contains("--max-pages") })
     }
 }
 

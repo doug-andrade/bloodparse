@@ -68,6 +68,8 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
     let (hidden, missing) = (0u64, 0u64)
     for i in 0..slides.len() {
         let is_past = out.pages.len() >= options.max_pages
+        // looking for hidden ones among the rest unpacks each, which a low limit is there to avoid
+        if is_past && !tells_of_limit(options.max_pages) { break }
         let t: Option<Vec<u8>> = .None
         let part = slides[i].clone() ?? ""
         if !part.is_empty() {
