@@ -22,6 +22,7 @@ const COST_EMPTY: f32 = 0.56
 const COST_EMPTY_FIRST: f32 = 1.0
 const COST_UNEVEN: f32 = 1.2
 const COST_LONG_ROW: f32 = 0.5
+const COST_TWO_ROWS: f32 = 3.0
 const COST_TWO_NUMBERS: f32 = 1.5
 const COST_BELOW_NAME: f32 = 2.5
 // a text below a name where every column has its name, though it had room beside the name
@@ -103,7 +104,8 @@ priv struct TextReading { rows: Vec<Vec<PlacedCell>>, columns: u64, cost: f32, l
 priv struct PlacedCell { from: u64, to: u64, lines: Vec<Vec<u64>> }
 
 /// The words of a page that are in its blocks, and what was tried so far.
-priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [], is_old: bool = false }
+/// With `has_full_lines`, two lines with something in each of many columns are two rows however close they stand.
+priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [], is_old: bool = false, has_full_lines: bool = false }
 
 /// A reading with the lines drawn there, and how much was tried for it.
 priv struct SeenReading { reading: TextReading, rules: Vec<Rule>, looks: u64 }
@@ -517,6 +519,10 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
     let count: Vec<u64> = Vec.filled(m, 0)
     let was_value = Vec.filled(m, false)
     let is_short = Vec.filled(m, true)
+    // two lines with something in each of many columns, a number too, are two rows however close they stand
+    let has_next_rows = page.has_full_lines && m > 4
+    let is_next_row = Vec.filled(if has_next_rows { n } else { 0 }, false)
+    if has_next_rows { for i in 1..n { is_next_row[i] = has_all_columns(t, i - 1) && has_all_columns(t, i) && t.at_height(i).any { o => o.1.is_value } } }
     for i in 0..n {
         let start = best[i]
         if start < std.f32.INFINITY {
@@ -524,7 +530,7 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
                 // a value below a value starts a row, also where the texts beside them stand close
                 let has_numbers = t.at_height(i).any { o => o.1.is_value && above[o.0] is .Some(a) && a.is_value }
                 for (c, cell) in t.at_height(i) { if above[c] is .Some(a) {
-                    if step > 0.0 && !cell.has_room && !(cell.is_value && a.is_value) && (cell.mid - a.mid) / high <= step + 0.03 && a.from == cell.from && a.to == cell.to { start += COST_CLOSE_ROWS } else if cell.goes_on || cell.is_tight { start += COST_PARTED }
+                    if step > 0.0 && !(has_next_rows && is_next_row[i]) && !cell.has_room && !(cell.is_value && a.is_value) && (cell.mid - a.mid) / high <= step + 0.03 && a.from == cell.from && a.to == cell.to { start += COST_CLOSE_ROWS } else if cell.goes_on || cell.is_tight { start += COST_PARTED }
                 } }
                 // each text goes on with a small letter
                 if (t.at[i].len() > 1 && t.at_height(i).all { o => o.1.is_small && (o.1.is_note || !o.1.has_room || (i < 3 && !is_full)) && above[o.0] is .Some(a) && !a.is_small }) { start += COST_GO_ON }
@@ -551,6 +557,7 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
             let is_title = t.at[i].len() == 1 && t.at[i][0].to > t.at[i][0].from
             for e in i..end {
                 if e > i { sum += COST_RULE_IN_ROW * few * (t.ruled[e - 1] - 0.25).max(0.0) }
+                if has_next_rows && e > i && is_next_row[e] { sum += COST_TWO_ROWS }
                 spans += t.spans[e]
                 for (c, cell) in t.at_height(e) {
                     if first[c].is_none() {
@@ -618,6 +625,8 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
     rows.reverse()
     (whole_cost(t, best[n], cut), rows)
 }
+
+priv fn has_all_columns(t: TextLevels, i: u64) -> bool { t.at[i].len() == t.columns && t.at[i].all { p => p.from == p.to } }
 
 /// What a reading costs whose rows cost `sum`, with `cut` words apart.
 priv fn whole_cost(t: TextLevels, sum: f32, cut: u64) -> f32 { sum + COST_TWO_PIECES * t.doubled.to_f32() + COST_CUT * cut.to_f32() }

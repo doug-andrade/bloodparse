@@ -376,10 +376,13 @@ priv fn has_axis(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
     }
 }
 
+/// Whether a reading costs more than a table may.
+priv fn is_too_dear(r: TextReading) -> bool { r.cost > (LEFT_LINE_COST + LEFT_COLUMN_COST * (std.num.max(r.columns, 2) - 2).to_f32()).min(LEFT_MOST_COST) * r.lines.to_f32() }
+
 /// Whether a reading is a table, by its cost and what it has.
 priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, least_columns: u64) -> bool {
     let full = r.rows.count { x => x.len() > 1 }
-    if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || r.cost > (LEFT_LINE_COST + LEFT_COLUMN_COST * (r.columns - 2).to_f32()).min(LEFT_MOST_COST) * r.lines.to_f32() { return false }
+    if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || is_too_dear(r) { return false }
     if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || joins_amounts(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
     if table_block_is_prose(block) && is_columns_of_prose(block) { return false }
@@ -568,7 +571,14 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
         state.own = words
         state.seen.clear()
-        let .Some(r) = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2, most_cost.min(LEFT_MOST_COST), 1.25 * LEFT_LINE_COST) else { continue }
+        let read = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2, most_cost.min(LEFT_MOST_COST), 1.25 * LEFT_LINE_COST)
+        if (read is .None || (read is .Some(r) && is_too_dear(r))) && (Vec.from_fn(s.to - s.from - 1) { k => s.from + k }).count({ k => lines[k].len() > 4 && lines[k + 1].len() == lines[k].len() }) > 1 {
+            state.has_full_lines = true
+            state.seen.clear()
+            read = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2, most_cost.min(LEFT_MOST_COST), 1.25 * LEFT_LINE_COST)
+            state.has_full_lines = false
+        }
+        let .Some(r) = read else { continue }
         if row_across(state, r) is .Some(k) && s.cuts < LEFT_MOST_CUTS {
             let mids: Vec<f32> = []
             for c in r.rows[k] { for l in c.lines { for w in l { mids.push(mid_of(page.words[w])) } } }
@@ -670,6 +680,60 @@ priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: Numb
     found = kept
 }
 
+/// Reads two tables on either side of the space between a page's columns again as one, where their rows stand side by side and only the
+/// left one has names for them.
+priv fn join_halves(mut found: Vec<NumberTable>, half: NumberPage, rules: (Vec<Rule>, Vec<Rule>), x: f32) {
+    for a in 0..found.len() {
+        let .Some(l) = found[a].block.bbox else { continue }
+        if l.x + l.width > x + 3.0 { continue }
+        for b in 0..found.len() {
+            let .Some(r) = found[b].block.bbox else { continue }
+            if r.x < x - 3.0 || r.y > l.y + l.height || l.y > r.y + r.height || !are_halves(found[a].block.block, found[b].block.block) { continue }
+            let (top, bottom) = (l.y.min(r.y), (l.y + l.height).max(r.y + r.height))
+            let high = letters_high(half.words, found[a].words)
+            // with its header, and without what else the page has
+            let gone = half.words.map { w => mid_of(w) < top - 3.5 * high || mid_of(w) > bottom + high }
+            let is_open = false
+            let more = leftover_tables(whole_page(half), gone, [], rules, 3, mut is_open)
+            for t in more {
+                let own: Set<u64> = Set.new()
+                for w in t.words { own.insert(w) }
+                if (found[a].words.any { w => !own.contains(w) }) || (found[b].words.any { w => !own.contains(w) }) { continue }
+                let columns = width_of_table(t.block.block)
+                if columns < width_of_table(found[a].block.block) + width_of_table(found[b].block.block) { continue }
+                let kept: Vec<NumberTable> = []
+                for k in 0..found.len() { if !(found[k].words.any { w => own.contains(w) }) { kept.push(found[k].clone()) } }
+                kept.push(t.clone())
+                found = kept
+                return
+            }
+        }
+    }
+}
+
+/// Whether the rows of `right` are those of `left`, which has a name in most of them, and `right` in none.
+priv fn are_halves(left: Block, right: Block) -> bool {
+    let (a, b) = (rows_with_places(left), rows_with_places(right))
+    if a.len() < 4 || b.len() < 4 { return false }
+    let same = b.count { r => a.any { l => (l.0 - r.0).abs() < 2.5 } }
+    if 5 * same < 4 * b.len() { return false }
+    2 * (a.count { r => is_row_name(r.1) }) > a.len() && !(b.any { r => is_row_name(r.1) })
+}
+
+priv fn is_row_name(text: str) -> bool { to_chars(text).count { c => is_alphabetic(c) } > 3 }
+
+/// The middle of each row and the text of its first cell.
+priv fn rows_with_places(block: Block) -> Vec<(f32, str)> {
+    let .Table { header, rows } = block else { return [] }
+    let out: Vec<(f32, str)> = []
+    for row in table_rows(header.clone(), rows.clone()) {
+        let box: Option<Rect> = .None
+        for c in row { if c.bbox is .Some(b) && box is .None { box = .Some(b) } }
+        if box is .Some(b) { out.push((b.y + 0.5 * b.height, row[0].text.clone())) }
+    }
+    out
+}
+
 /// Whether a table that stands on one side of the space between a page's columns would get lines of running text from the other side:
 /// most of them are about as long as the longest.
 priv fn takes_other_column(words: Vec<PageWord>, own: Vec<u64>, owner: Vec<Option<u64>>, x: f32) -> bool {
@@ -735,6 +799,7 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
         for t in more { note_table(t, mut gone, mut boxes) }
         found.append_move(more)
     }
+    if parts.len() > 1 && parts[0].gutter is .Some(g) { join_halves(mut found, parts[0], rules, g.x) }
     open
 }
 
