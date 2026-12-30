@@ -3,11 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Speed
-- The command `bloodparse` that `pip` installs starts several times faster
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed
