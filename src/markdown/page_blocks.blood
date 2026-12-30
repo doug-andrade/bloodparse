@@ -302,7 +302,8 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         is_toc
         is_turned
         drawn
-        new_tables: options.new_tables
+        // our finders read no turned text
+        new_tables: options.new_tables && !is_turned
     }
     let learned = place_model_tables(page, lines)
     lines = without_lines(lines, learned.used)
