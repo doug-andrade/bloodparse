@@ -32,8 +32,11 @@ def main():
     os.dup2(2, 1)
     tool, *rest = sys.argv[1:]
     if rest[0] == "--batch":
+        make(tool)  # this sets its layout model, for its processes too
         import pymupdf4llm
-        pymupdf4llm.convert_batch(sorted(map(str, pathlib.Path(rest[1]).glob("*.pdf"))), out_dir=rest[2])
+        results = pymupdf4llm.convert_batch(sorted(map(str, pathlib.Path(rest[1]).glob("*.pdf"))), out_dir=rest[2])
+        if failed := [f"{result.input}: {result.error}" for result in results if not result.success]:
+            sys.exit("\n".join(failed))
     elif rest[0] == "--loop":
         convert, files = make(tool), rest[2:]
         convert(files[0])  # what a tool loads at its first file isn't counted

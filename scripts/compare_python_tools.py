@@ -156,7 +156,7 @@ def inputs(work):
 def runs_of(work, tool, row, files):
     """The commands for a row, or why there are none."""
     if row.split("-")[0] in benchmark.OFFICE and tool.startswith("pymupdf"):
-        return "needs PyMuPDF Office, which takes a key"
+        return "needs PyMuPDF Office, which gives only 3 pages without a key"
     if row == "pdf-11":
         if tool.startswith("bloodparse"):
             program = [python_of(work, tool).with_name("bloodparse"), "batch-parse", work / "pdfs", work / "out", "-q", "--format", "markdown"]
@@ -180,7 +180,7 @@ def share_of_words(command_of, files):
 def speed(work, rounds, names):
     """Of each row and tool, [seconds, MiB at the most, seconds of processor time] for every round: from start to exit."""
     asked, starter = inputs(work), benchmark.Starter(work)
-    found, cannot, failed, kept = collections.defaultdict(lambda: collections.defaultdict(list)), {}, collections.defaultdict(dict), {}
+    found, cannot, kept = collections.defaultdict(lambda: collections.defaultdict(list)), {}, {}
     for row, files in asked.items():
         commands = {tool: runs_of(work, tool, row, files) for tool in names}
         cannot[row] = {tool: why for tool, why in commands.items() if isinstance(why, str)}
@@ -192,14 +192,12 @@ def speed(work, rounds, names):
                 if tool in cannot[row] or (found[row][tool] and found[row][tool][0][0] > 2 and len(found[row][tool]) >= SLOW_ROUNDS + 1):
                     continue
                 measured = [run(starter, args, work / "out") for args in commands[tool]]
-                if errors := sum(status != "0" for *_, status in measured):
-                    if tool.startswith("bloodparse"):
-                        sys.exit(f"{tool} failed on {row}: {commands[tool]}")
-                    failed[row][tool] = errors
+                if any(status != "0" for *_, status in measured):  # the time of a run that failed says nothing
+                    sys.exit(f"{tool} failed on {row}: {commands[tool]}")
                 found[row][tool].append([sum(m[0] for m in measured), max(m[1] for m in measured), sum(m[2] for m in measured)])
         found[row] = {tool: runs[1:] for tool, runs in found[row].items()}  # without the warm-up
         say(f"{row}: " + ", ".join(f"{tool} {statistics.median(r[0] for r in runs):.3f} s" for tool, runs in found[row].items()))
-    return {"runs": found, "cannot": cannot, "failed": failed, "words_kept": kept, "files": {row: len(files) for row, files in asked.items()}}
+    return {"runs": found, "cannot": cannot, "words_kept": kept, "files": {row: len(files) for row, files in asked.items()}}
 
 
 def run(starter, args, out):
@@ -351,7 +349,9 @@ def main():
         benchmark.save(SAVED, saved)
     if wants("pages"):
         endless = {pdf for pdfs in saved["accuracy"]["too_slow"].values() for pdf in pdfs}
-        saved["pages"] = merged(saved.get("pages", {}), pages(work, saved["accuracy"]["rows"], endless, names))
+        for tool in names:  # saved after each, as one can take a quarter of an hour
+            saved["pages"] = merged(saved.get("pages", {}), pages(work, saved["accuracy"]["rows"], endless, [tool]))
+            benchmark.save(SAVED, saved)
     benchmark.save(SAVED, saved)
     if all(part in saved for part in ("size", "accuracy", "speed", "pages")):
         write(saved)
