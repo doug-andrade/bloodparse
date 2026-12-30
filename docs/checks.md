@@ -130,6 +130,7 @@ Edit the script, not the file.
 |:---|:---|
 | `tables.blood` | `gen_tables.py`, which needs `rustc` |
 | `file_signatures.blood` | `gen_signatures.py` |
+| `code_pages.blood` | `gen_code_pages.py` |
 | `asian_letters.blood` | `gen_asian_letters.py`, from a checkout of PDFium |
 | `bidi_tables.blood` | `gen_bidi_tables.py` |
 | `cmyk_colors.blood` | `gen_cmyk_colors.py`, from a checkout of PDFium |

@@ -136,7 +136,7 @@ Otherwise PDFium isn't even loaded.
 After a change here, run `compare_readers.py` and `fuzz_reader.py` ([docs/checks.md](docs/checks.md#our-own-pdf-reader-against-pdfium)).
 
 ## Office files without a PDF
-For Markdown and text, a Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
+For Markdown and text, a Word, RTF, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
 PDF if the file can't be read. These files have no pages and no places in points, so everything that needs those goes the long way.
 
 1. `zip_package.blood` finds the parts in the ZIP file, checks them and limits what they may unpack to. `xml_scan.blood` walks
@@ -151,6 +151,8 @@ PDF if the file can't be read. These files have no pages and no places in points
 4. A Word document is written while its text is walked through once, by `word_document.blood`. `word_styles.blood` knows what
    styles say about it and counts its lists. `word_line.blood` holds the paragraph that is read and writes it as Markdown,
    `office_blocks.blood` puts paragraphs, lists and tables one after the other, and `office_math.blood` turns equations into LaTeX.
+   `rtf_document.blood` writes an RTF file as the parts of a Word document, in memory, and has the same reader read them.
+   `code_pages.blood` has the letters of old encodings for it.
 5. `slides.blood` reads a presentation slide by slide, with the same writer. `slide_looks.blood` knows what layouts and masters
    say about bullets and places, `slide_order.blood` decides which shape comes first, and `chart_data.blood` makes tables of charts.
 

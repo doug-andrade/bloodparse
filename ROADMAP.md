@@ -428,6 +428,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] Word (`.docx`, `.docm`): headings, lists with their numbers, tables, links, equations as LaTeX, text boxes, notes,
         comments, and headers and footers once. Tried on 131 files from Apache POI's tests: 116 are read, and the 15 others
         are damaged or protected
+  - [x] RTF: the same as for Word. Tried on 188 files, 42 from Apache Tika's tests and 146 Word files that LibreOffice saved as RTF:
+        184 are read, one is cut off, and three have Japanese text in an old encoding, which LibreOffice still reads
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm

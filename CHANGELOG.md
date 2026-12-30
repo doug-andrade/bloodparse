@@ -3,6 +3,13 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+- **RTF files are read directly for Markdown and text,** without LibreOffice, as `.docx` files are. Headings, lists with their numbers, tables,
+  links, notes and comments are kept. A report of 2.9 MB takes 0.02 seconds in place of 7, and 12 MB in place of 237.
+  `--office-reader libreoffice` gives what it gave before
+
 ## 0.1.2 - 2026-12-30
 
 ### Fixed
