@@ -43,7 +43,8 @@ two files have the same name, and this page names them without their folder.
    Beside that, `damage.blood` looks for damage (below).
 3. **OCR, where it's needed.** `page_complexity.blood` finds the pages, mostly while they are still open from step 2.
    `ocr_engine.blood` opens only those again and has them read, but for those that show only text already read, lines and boxes,
-   which `nothing_to_read.blood` leaves out. `ocr_merge.blood` puts the results among the page's own text.
+   which `nothing_to_read.blood` leaves out. Where text of the page stays in the picture, Tesseract leaves out the lines whose
+   words the merge would drop for it (`staying_text`). `ocr_merge.blood` puts the results among the page's own text.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five
    lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. `doubtful_pages.blood` warns of pages that OCR read
@@ -113,7 +114,7 @@ does the same. If it is none of the known ways, as on a Mac, slanted text and te
 Whatever isn't understood is a `Refusal` (`reader_types.blood` lists the reasons), never a guess. A refusal costs only time, but a
 wrong result without notice is the worst that can happen here. Refused are:
 
-- the whole file, if it is damaged, encrypted in a way or with a password that PDFium doesn't open, or larger than 1 GB. As our reader holds the file in memory, `auto` doesn't even open one of more than 8 MB (`MOST_SHARED_FILE_BYTES`), or of more than 256 MB if its bytes are in memory anyway, or if a database of glyph shapes is in use
+- the whole file, if it is damaged, encrypted in a way or with a password that PDFium doesn't open, or larger than 1 GB. As our reader holds the file in memory, `auto` doesn't even open one of more than 8 MB (`MOST_SHARED_FILE_BYTES`), but for a light one (below), or of more than 256 MB if its bytes are in memory anyway, or if a database of glyph shapes is in use
 - a page with vertical text, or with fonts that rely on ready-made maps for Chinese, Japanese and Korean
 - a page with a font that isn't in the file, if it isn't sure which font of PDFium or of this machine stands in for it
 - on a Mac, a page whose text would depend on whether Apple's CoreGraphics can open one of its Type 1 fonts, which can't be known here:
@@ -121,6 +122,12 @@ wrong result without notice is the worst that can happen here. Refused are:
 - a page with form fields that show text, and for `--complexity` and OCR one with next to no text and an annotation that may show some
 - a page whose text, lines or shapes have a colour that isn't understood, such as one given with an unusual or damaged colour profile
 - anything over a limit, as files may be made to do harm
+
+A file of 8 to 32 MB is light if it has a page for each 40,000 bytes and is mostly text, as long manuals are. PDFium keeps much of what it reads of
+those, so our reader takes no more memory with the whole file, and less than half the processor time. `is_light_file` in `own_parse.blood` tells
+that from 32 parts of 32 KB, before anything large is held: in a part with text an object ends every few KB, and no picture begins. Only then the file is read,
+and the number of its pages checked. One worker reads a light file, and it forgets fonts and all else that it keeps after every 128 pages. After a change to these numbers, measure
+the peak memory with both readers, on papers with pictures, maps and scans too.
 
 With `auto`, PDFium then opens the file and reads the pages that are left. With `blood` that is an error, which names the first such
 page and the reason. `own_reader_lacks` says which options need PDFium for every page, such as those for annotations, form fields and
@@ -176,6 +183,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |
+| Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
 | OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood`, `ocr_nano.blood` with `nano_*.blood` |
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood` |

@@ -88,7 +88,7 @@ test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
 test "the pages that OCR couldn't read are named" {
     provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.Blind } {
         let sent: u64 = 0
-        let outcomes = run_ocr(2, { can_send =>
+        let outcomes = run_ocr(2, 0, { can_send =>
             if can_send { sent += 1 }
             if !can_send || sent > 3 { return .Ok(.None) }
             let image = sheet(230)

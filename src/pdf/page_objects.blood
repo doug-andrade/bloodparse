@@ -143,10 +143,10 @@ priv fn page_images(page: ListedPage, geometry: PageGeometry, clips: ObjectClips
 }
 
 /// The page's images. One the size of the page is its background, and is left out where the
-/// page has text; on a page without, it is a scan.
-pub fn page_image_refs(page: ListedPage, geometry: PageGeometry, number: u64) -> Vec<ImageRef> needs { Pdfium } {
+/// page has text; on a page without, it is a scan. If the page's text had to be loaded for that, it stays open in `text`.
+pub fn page_image_refs(page: ListedPage, geometry: PageGeometry, number: u64, mut text: Option<TextH>) -> Vec<ImageRef> needs { Pdfium } {
     let images = page_images(page, geometry, image_clips(page), IMAGE_MIN_SIZE)
-    if (images.any { i => covers_page(i.1.width(), i.1.tall(), geometry) }) && page_has_text(page.handle) {
+    if (images.any { i => covers_page(i.1.width(), i.1.tall(), geometry) }) && page_has_text(page.handle, mut text) {
         images.retain { i => !covers_page(i.1.width(), i.1.tall(), geometry) }
     }
     let out: Vec<ImageRef> = []
@@ -166,10 +166,10 @@ pub fn page_image_refs(page: ListedPage, geometry: PageGeometry, number: u64) ->
     out
 }
 
-priv fn page_has_text(page: PageH) -> bool needs { Pdfium } {
-    let .Some(text) = Pdfium.load_text(page) else { return false }
-    defer Pdfium.close_text(text)
-    let chars = read_chars(text)
+priv fn page_has_text(page: PageH, mut text: Option<TextH>) -> bool needs { Pdfium } {
+    if text.is_none() { text = Pdfium.load_text(page) }
+    let .Some(t) = text else { return false }
+    let chars = read_chars(t)
     chars.any { c => is_valid_char(c.unicode) && !is_whitespace(c.unicode) && !is_control(c.unicode) }
 }
 

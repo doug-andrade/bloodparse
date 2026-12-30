@@ -29,7 +29,7 @@ test "other files are refused, each with its reason" {
 priv fn outcome(program: str, args: Vec<str>, timeout_ms: u64) -> str needs { std.sys.Process } {
     let command = std.sys.command(program)
     command.args = args.clone()
-    let result: Result<str, ParseError> = try run_command(command, timeout_ms) { _ => }
+    let result: Result<str, ParseError> = try run_command(command, timeout_ms)
     match result {
         .Ok(out) => out
         .Err(e) => "error: ${e.message()}"
@@ -54,6 +54,21 @@ test "a command that takes too long is stopped with the programs it started" {
         assert outcome("sh", ["-c", "(sleep 1; touch $dir/late) & wait"], 100).contains("timed out")
         assert outcome("sleep", ["1.5"], 5000) == ""
         assert !std.sys.Fs.exists("$dir/late")?
+    }
+}
+
+test "the guard knows of a program before it starts" {
+    provide { std.sys.Host } {
+        let dir = make_temp_dir("bloodparse-")?
+        defer remove_dir(dir)
+        let listener = std.sys.command("/bin/sh")
+        listener.args = ["-c", "read -r group; echo $$group >$dir/told"]
+        let guard = std.sys.spawn_io(listener, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+        defer guard.abort()
+        // it has no input, its arguments as they were, and the process group that the guard was told
+        let command = std.sys.command("/bin/sh")
+        command.args = ["-c", "cat; until [ -s $dir/told ]; do sleep 0.02; done; read -r told <$dir/told; [ $$told = $$$$ ] && echo \"$$1\"", "sh", "a  'b"]
+        assert run_guarded(command, mut guard)? == "a  'b\n"
     }
 }
 

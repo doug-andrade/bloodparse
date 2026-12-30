@@ -16,6 +16,30 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+- LibreOffice no longer runs on by itself when bloodparse is stopped in the moment it starts it, which happened now and then on a
+  busy machine
+
+### Speed
+- The package for the browser is smaller: 11.9 MB in place of 13.5, or 3.9 in place of 4.3 compressed with Brotli
+
+### Speed
+- Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from
+  6.9 to 3.3, with the same output. Long scans with stored text take 10 to 15% less with PDFium
+
+### Speed
+- Less memory with the built-in OCR on Linux: 10% over 70 real PDFs, and up to 20% for a paper of 15 pages, for 3% more processor time
+
+### Speed
+- Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
+  5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
+
+### Speed
+- Pages on which only some text has no meaning, such as the letters of one font, take the built-in OCR less time, on some a quarter of
+  what it was: it leaves out lines whose text the page keeps anyway. The output is the same
+
+### Speed
+- Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
+  page is drawn while the server reads
 
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
