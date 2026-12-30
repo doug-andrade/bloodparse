@@ -92,7 +92,7 @@ priv struct PptShape {
     outline: Option<u64> = .None
 }
 
-priv struct PptReader {
+struct PptReader {
     /// Where each part starts, by its number.
     places: std.BTreeMap<u64, u64> = std.BTreeMap.new()
     signs: Vec<str> = []
@@ -119,7 +119,7 @@ priv fn PptReader.count(mut r: PptReader, n: u64) fails { OfficeError } {
     if r.read > MOST_PPT_READ { fail bad_ppt() }
 }
 
-priv fn PptReader.put(mut r: PptReader, t: str) fails { OfficeError } {
+fn PptReader.put(mut r: PptReader, t: str) fails { OfficeError } {
     r.out.push_str(t)
     r.written += t.len()
     check_written(r.written)?
@@ -525,14 +525,14 @@ priv fn PptReader.read_slide(mut r: PptReader, d: [u8], s: PptSlide, footers: Op
     z.made.insert("_rels/s$k.rels", relations.into_vec())
 }
 
-priv fn PptReader.start_part(mut r: PptReader) {
+fn PptReader.start_part(mut r: PptReader) {
     r.out = std.bytes.Bytes.new()
     r.relations = std.bytes.Bytes.new()
     r.relations.push_str("<a>")
     r.related = std.BTreeSet.new()
 }
 
-priv fn PptReader.end_part(mut r: PptReader) -> (Vec<u8>, std.bytes.Bytes) {
+fn PptReader.end_part(mut r: PptReader) -> (Vec<u8>, std.bytes.Bytes) {
     let (out, relations) = (std.mem.replace(mut r.out, std.bytes.Bytes.new()), std.mem.replace(mut r.relations, std.bytes.Bytes.new()))
     (out.into_vec(), relations)
 }

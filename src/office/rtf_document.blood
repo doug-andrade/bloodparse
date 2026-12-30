@@ -389,7 +389,7 @@ priv fn push_escaped(mut out: std.bytes.Bytes, c: u32) {
 
 priv fn as_xml(t: str) -> str {
     let out = std.bytes.Bytes.new()
-    for c in to_chars(t) { push_escaped(mut out, c) }
+    for c in to_chars(t) { push_escaped(mut out, if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }) }
     out.into_str_lossy()
 }
 

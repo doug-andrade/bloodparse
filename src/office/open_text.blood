@@ -33,7 +33,7 @@ priv struct OpenPage { name: str, next: str, stories: Vec<RtfStory> }
 @derive(Copy)
 priv struct OpenSpan { rows: u64 = 0, wide: u64 = 1 }
 
-priv struct OpenText {
+struct OpenText {
     w: RtfReader = RtfReader {}
     /// Styles by their part of the file, kind and name, such as "c/paragraph/P1".
     looks: std.BTreeMap<str, OpenLook> = std.BTreeMap.new()
@@ -202,7 +202,7 @@ priv fn OpenText.find_look(r: OpenText, family: str, name: str, part: str) -> Op
     .Some(OpenLook { parent: "", run: l.run, list: l.list.clone(), page: l.page.clone(), number: l.number })
 }
 
-priv fn OpenText.read_text_look(mut r: OpenText, s: [u8], x: XmlScan) -> RtfRun {
+fn OpenText.read_text_look(mut r: OpenText, s: [u8], x: XmlScan) -> RtfRun {
     let out = RtfRun {}
     if x.attribute(s, "font-weight") is .Some(v) { out.bold = .Some(v == b"bold" || (whole_number(v) ?? 0) >= 600) }
     if x.attribute(s, "font-style") is .Some(v) { out.italic = .Some(v != b"normal") }
@@ -963,13 +963,13 @@ priv fn OpenText.read_rows(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
     r.depth -= 1
 }
 
-priv fn OpenText.repeat(mut r: OpenText, count: u64) fails { OfficeError } {
+fn OpenText.repeat(mut r: OpenText, count: u64) fails { OfficeError } {
     if count > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
     if count > 1 { r.repeated += count }
     if r.repeated > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
 }
 
-priv fn OpenText.read_again(mut r: OpenText, bytes: u64) fails { OfficeError } {
+fn OpenText.read_again(mut r: OpenText, bytes: u64) fails { OfficeError } {
     r.again += bytes
     if r.again > MOST_REPEATED_BYTES { fail .Unreadable("the cells or rows of a table are repeated too often") }
 }
