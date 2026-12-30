@@ -3,12 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Speed
-- Table models and ocria-nano take less processor time and memory, with the same output: a scanned page of the tests went from 1.7 to
-  1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a table model from 470 to 350 MB
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed
