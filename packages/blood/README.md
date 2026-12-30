@@ -126,6 +126,8 @@ commit, and read what changed before you move to another.
   lines that `blood pkg lock` prints in place of the grants above. Then provide `http.Client.Reactor(http.ClientReactorConfig {
   allow_http: true, allow_private_ips: true })` with `std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited` and the
   rest of `Host` in [library.blood](../../src/library.blood).
+  `tls.Unaudited`, which `bloodparse.Host` has too, is what its name says: nobody has audited it, so don't send documents that
+  matter through it.
 - **OCR** downloads Tesseract's language file the first time, as [docs/usage.md](../../docs/usage.md#ocr) says.
 
 ## Testing it

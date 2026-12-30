@@ -110,6 +110,7 @@ struct OcrPage {
 /// the calling thread, as PDFium allows no other. The outcomes are in the order the pages were sent, whichever was read
 /// first. A page the engine fails on doesn't stop the others.
 /// With `grows` there can be more than `workers`, as many as the engine says.
+/// An engine that works on this machine gets no more tasks than there are cores, as each keeps its data: the other pages wait.
 /// Before each wait for an answer, `next` is called with false: it must give no page then, but can use the time.
 /// Inlined, as Blood otherwise refuses a `next` that uses PDFium: it can't tell that no task runs it.
 @inline
@@ -120,6 +121,7 @@ fn run_ocr(workers: u64, ahead: u64, grows: bool, next: (bool) -> Result<Option<
     defer { finished.release() }
     let outcomes: Vec<PageOcrOutcome> = []
     let failure: Option<ParseError> = .None
+    let most_tasks = if OcrEngine.waits_elsewhere() { std.u64.MAX } else { std.num.max(std.tasks.Tasks.width(), 1) }
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         let running: u64 = 0
@@ -156,7 +158,7 @@ fn run_ocr(workers: u64, ahead: u64, grows: bool, next: (bool) -> Result<Option<
             let _ = jobs.send(OcrJob { order: outcomes.len(), image: page.image, options: page.options, clear: page.clear })
             outcomes.push(page.outcome)
             running += 1
-            if tasks.len_linear() < std.num.min(running, at_once) {
+            if tasks.len_linear() < std.num.min(std.num.min(running, at_once), most_tasks) {
                 let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_jobs(jobs, finished) }
                 tasks.push_linear(move t)
             }
