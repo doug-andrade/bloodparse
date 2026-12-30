@@ -33,7 +33,7 @@ Each package came from PyPI into an environment of its own, and ran with its def
 | PyMuPDF4LLM, tables as HTML | `to_markdown(file, table_output="html")`, which can show merged cells. Only scored, not timed |
 | PyMuPDF4LLM with RapidOCR | The same with `rapidocr`, which its README recommends for OCR |
 | PyMuPDF4LLM, layout model off | `use_layout(False)`, its older way with rules only |
-| MarkItDown | `markitdown[pdf,docx,pptx,xlsx]`, the command `markitdown`. It has no OCR but through paid services |
+| MarkItDown | `markitdown[pdf,docx,pptx,xlsx]`, the command `markitdown`. It has no OCR of its own: a plugin sends pages to a vision model, and there are paid Azure services |
 
 PyMuPDF now asks for `pip install pymupdf`. This was measured with the older `pip install pymupdf4llm`, which installs the same packages.
 PyMuPDF4LLM can also do OCR with Tesseract's data. On a sample of 80 of the scans that scored lower than RapidOCR, alone and together with it, and asking for HTML
@@ -60,7 +60,7 @@ bloodparse also downloads 15 MB of Tesseract's data for English at the first pag
 ## Speed
 Whole runs, from the start of the command to its end. For several files that is one command after another, but for the 11 documents, which each tool gets
 at once: `batch-parse` in bloodparse and `convert_batch` in PyMuPDF4LLM, which uses several processes. The machine is a rented one, and on the same day another
-run was up to a third faster, for all tools alike. So compare the numbers of a row with each other, not with those of other pages.
+run was faster by 1 to 36%, not by the same share in each row. So compare the numbers of a row with each other, not with those of other pages.
 
 <!-- speed: written by scripts/compare_python_tools.py -->
 | Start to exit | bloodparse | bloodparse, OCR off | PyMuPDF4LLM | PyMuPDF4LLM with RapidOCR | PyMuPDF4LLM, layout model off | MarkItDown |
@@ -84,7 +84,7 @@ a scan, so their times for scans aren't those of reading one.
 Much of a short run is the time that Python takes to load the other two. A program that stays running pays that once. So this is the time inside a Python
 that has the tool loaded and has read a file before. bloodparse runs beside it as a program of its own, one of them (`pool_size=1`).
 Pages that a tool didn't end on within a minute in the accuracy test are left out for all. A few slow pages raise the mean a lot: those that need OCR in
-bloodparse and with RapidOCR, and one that takes a minute with the layout model off:
+bloodparse and with RapidOCR, and one that takes two minutes with the layout model off:
 
 <!-- loaded: written by scripts/compare_python_tools.py -->
 | Tool already loaded | bloodparse | bloodparse, OCR off | PyMuPDF4LLM | PyMuPDF4LLM with RapidOCR | PyMuPDF4LLM, layout model off | MarkItDown |
