@@ -171,6 +171,7 @@ priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32) -> bool {
     if (all.count { c => (rows.count { row => ends_with_page(row[c].text) }) * 2 > rows.len() }) > 1 { return true }
     // a register, with the pages of its entries
     if (rows.count { row => row.any { c => is_page_reference(c.text) } }) * 3 > rows.len() { return true }
+    if columns == 4 && has_marks(rows, 0) && has_marks(rows, 2) { return true }
     if columns > 2 { return false }
     // two lists beside each other, such as programmes with the time before each entry
     if rows.len() > 2 && (all.all { c => (rows.count { row => starts_with_number(row[c].text) }) * 10 > rows.len() * 6 }) { return true }
@@ -180,6 +181,21 @@ priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32) -> bool {
     let named = all.map { k => rows.count { row => row[k].text.ends_with(":") || row[k].text.ends_with("?") } }
     if named[0] * 2 > rows.len() && named[1] * 2 <= rows.len() { return true }
     is_marked_list(rows)
+}
+
+/// Whether a column has the marks of a list and the next one its texts. OCR reads marks as any sign.
+priv fn has_marks(rows: Vec<Vec<Cell>>, c: u64) -> bool {
+    let (own, short, signs, words): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for row in rows {
+        words += words_of(row[c + 1].text).len()
+        if is_blank(row[c].text) { continue }
+        own += 1
+        let cs = to_chars(row[c].text)
+        if cs.len() > 2 { continue }
+        short += 1
+        if !(cs.any { x => is_ascii_digit(x) }) && (cs.len() == 1 && cs[0] == 'o' || !(cs.any { x => is_alphabetic(x) })) { signs += 1 }
+    }
+    own > 3 && short * 10 >= own * 7 && signs * 2 >= short && 2 * words >= 5 * (rows.count { row => !is_blank(row[c + 1].text) })
 }
 
 /// Whether the first of two columns has the marks or numbers of a list.

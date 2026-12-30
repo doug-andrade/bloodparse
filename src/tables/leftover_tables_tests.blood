@@ -139,3 +139,17 @@ test "a small raised letter comes after its line" {
     // a small word above the start of a line stays above it
     assert with_raised_last([small_word(20.0, 30.0, 6.0, 12.0), words[1].clone()], [[0], [1]]) == [[0], [1]]
 }
+
+test "two lists with marks beside each other are no table" {
+    let rows: Vec<Vec<Cell>> = []
+    let plain: Vec<Vec<Cell>> = []
+    let marks = ["©", "+", "<", "o", "="]
+    let rooms = ["hall", "kitchen", "cellar", "attic", "garage"]
+    for k in 0..5u64 {
+        let (left, right) = ("Paint on the ${rooms[k]}", "Tiles on the ${rooms[4 - k]}")
+        rows.push([Cell { text: marks[k].clone() }, Cell { text: left.clone() }, Cell { text: marks[4 - k].clone() }, Cell { text: right.clone() }])
+        plain.push([Cell { text: "${(k * 7) % 5 + 12} m" }, Cell { text: left }, Cell { text: "${(k * 13) % 7 + 34} m" }, Cell { text: right }])
+    }
+    assert is_other_text(rows, 4, 0.5)
+    assert !is_other_text(plain, 4, 0.5)
+}
