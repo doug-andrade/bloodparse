@@ -427,6 +427,9 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       `tiling-pattern-tiny-steps.pdf` and `tiling-pattern-tiny-steps-large.pdf`, in LiteParse too. The program then starts itself again
       without drawing that page, so other files take no longer. Left out: screenshots, pictures for table models, and pages that
       crash PDFium while their text is read
+- [x] Limits on time and memory by default, on Linux and Mac, in batches and the Python and Node packages too (`program/limits.blood`).
+      Ordinary files take no longer than before on Linux. Left out: LibreOffice's memory, files that use up the stack, the library
+      for other Blood projects, and WebAssembly
 - [ ] Less OCR for pages where only a few characters have no meaning, such as the apostrophes of one font. The whole page is read again for
       those
   - [x] Tesseract leaves out lines whose words are dropped for the page's own text, with the same output: page 8 of arXiv 1512.03385

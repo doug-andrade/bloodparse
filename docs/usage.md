@@ -66,8 +66,8 @@ An SVG file can name pictures in other files on this computer. LiteParse shows t
 nobody can send an SVG file to see pictures they mustn't. `--svg-linked-pictures` shows them, for SVG files you trust.
 Pictures inside the SVG file itself are always shown.
 
-Some made-up SVG files fill the memory, never finish or end the program, and a `batch-parse` with it, as in LiteParse.
-Read those of strangers only one at a time, with a limit on memory and time that you set around `bp`.
+Some made-up SVG files would fill the memory or never finish. They are stopped at the
+[limits on time and memory](#limits-on-time-and-memory). A few still crash the program, and end a `batch-parse` of one job with it.
 
 ## OCR
 OCR is on unless `--no-ocr` is given, as in LiteParse, and only pages that need it are read. The engine is Tesseract
@@ -130,9 +130,30 @@ job, as in LiteParse, PDFium draws text whose font isn't in the PDF a little dif
 it differently.
 
 It helps when cores are free, and each job needs the memory of a whole program: 20 to 90 MB, and more for scans and big files.
-A file that crashes the program, which ends a batch of one job, then fails alone. Office files also need room for temporary
+A file that crashes the program, which ends a batch of one job, then fails alone, and each job has the whole
+[memory limit](#limits-on-time-and-memory). Office files also need room for temporary
 files, once for each job. `--num-workers` is shared out among the jobs, at least one each. Scans with many pages gain little,
 as OCR already uses all cores within a file.
+
+## Limits on time and memory
+A document that takes longer than 300 seconds, or needs more than 4,096 MB of memory, is stopped with an error that says which limit it
+was, and the exit code is 1. Of a computer or container with less than 5,461 MB, three quarters are the limit. LiteParse has no
+such limits.
+
+`--timeout SECONDS` and `--max-memory MB` set others for `parse`, `batch-parse`, `screenshot` and `is-complex`, and 0 takes one away.
+`BLOODPARSE_TIMEOUT` and `BLOODPARSE_MAX_MEMORY` in the environment do the same, also for the Python and Node packages. An option goes
+before the environment.
+
+- Each file of a batch has the whole time to itself. After one that is stopped, the batch goes on with the next, and counts it as
+  failed. With `--jobs`, each job may take the whole memory.
+- Each page that OCR reads, or that a table model looks at, adds 30 seconds to the 300, once it is its turn. So long scans are read to
+  their end. A time that you set yourself stays as it is.
+- Time in which the program is suspended or the computer sleeps doesn't count.
+- The memory is that of `bp` itself, with what was swapped out, but not that of LibreOffice, which has [a time limit](#all-others) of
+  its own too.
+- The limits are looked at 20 times a second, so a file can go over them a little.
+
+The library for other Blood projects and the package for the browser don't have them.
 
 ## More options
 

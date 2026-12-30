@@ -10,6 +10,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   class
 - A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
   JSON output and in the packages. Before, the rest was left out without a word
+- A document that takes longer than 5 minutes or more than 4 GB of memory is stopped, with an error that says so, and a batch goes on with
+  the next file. Each page that OCR reads adds 30 seconds. `--timeout` and `--max-memory`, or `BLOODPARSE_TIMEOUT` and
+  `BLOODPARSE_MAX_MEMORY`, set other limits, and 0 takes one away. The Python and Node packages have them too
 
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac

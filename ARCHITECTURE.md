@@ -182,6 +182,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |
+| Limits on time and memory | `program/limits.blood` and `program/limits.c`, which looks at both from a thread of its own. It starts the program again in the same place (`program/draw_guard.c`) to go on after a document that was stopped |
 | Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
 | OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood`, `ocr_nano.blood` with `nano_*.blood` |

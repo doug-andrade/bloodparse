@@ -275,7 +275,7 @@ struct DumpCommand {
     native_text: bool
 }
 
-@derive(cli.Command)
+@derive(cli.Command, Copy)
 struct ServeCommand {
     /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
     timeout: Option<u64>

@@ -36,6 +36,9 @@ with BloodParse(pool_size=4, parse_timeout=30) as parser:
     result = parser.parse("document.pdf")   # ParseTimeoutError after 30 seconds
 ```
 
+A document that takes over 5 minutes or 4 GB of memory is stopped, with a `ParseError` that says so. `BLOODPARSE_TIMEOUT` and `BLOODPARSE_MAX_MEMORY` in
+the environment set other limits, in seconds and MB, and 0 takes one away.
+
 All options are in `help(BloodParse)`. The first parse with OCR downloads Tesseract's data for the language. Office files
 need LibreOffice, but for Word, Excel and PowerPoint files as Markdown or text. The command `bloodparse` comes with the package too.
 
