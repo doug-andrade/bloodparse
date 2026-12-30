@@ -20,6 +20,12 @@ const CLOSE_LINES: f32 = 1.7
 /// How wide a column of text is at least, in heights of the letters, and how many lines a usual cell of a table has at most.
 const WIDE_COLUMN: f32 = 9.0
 const MOST_LEFT_CELL_LINES: u64 = 8
+/// What a line costs at most in a table whose cells are long texts.
+const MOST_WORDY_COST: f32 = 0.4
+/// What a line costs in a table with many empty cells at most.
+const MOST_LOOSE_COST: f32 = 1.0
+/// From how many words on a cell over many columns is a text of its own.
+const LEFT_LONG_TEXT: u64 = 14
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
@@ -78,6 +84,8 @@ priv fn is_caption_row(page: WholePage, row: Vec<PlacedCell>) -> bool {
 priv fn row_across(page: WholePage, r: TextReading) -> Option<u64> {
     for k in 0..r.rows.len() {
         let row: view Vec<PlacedCell> = r.rows[k]
+        // a name with running text over most of the columns behind it
+        if r.columns > 3 && (row.any { c => 2 * (c.to - c.from + 1) > r.columns && words_in_cell(c) > LEFT_LONG_TEXT }) { return .Some(k) }
         if row.len() != 1 { continue }
         let is_edge = k == 0 || k + 1 == r.rows.len()
         let wide = row[0].to - row[0].from + 1
@@ -111,6 +119,15 @@ priv fn ends_with_page(text: str) -> bool {
 /// Whether a text has a formula with more than a number in it.
 priv fn has_formula(text: str) -> bool { text.contains("$") && (text.contains("\\") || text.contains("_{") || text.contains("^{")) && !is_tex_number(text) }
 
+/// Whether a text only names pages, as "p. 12", "S. 58/65" or "pp. 3-9", or has the first word of that.
+priv fn is_page_reference(text: str) -> bool {
+    let words = words_of(text)
+    if words.is_empty() { return false }
+    let first = lower_text(words[0])
+    if first != "p." && first != "pp." && first != "s." && first != "pag." { return false }
+    words[1..words.len()].all { w => to_chars(w).all { c => is_ascii_digit(c) || c == '/' || c == '-' || c == ',' || c == '.' || c == 0x2013 } }
+}
+
 /// Whether a word is a mail address, and no "@" on its own.
 priv fn has_address(word: str) -> bool {
     let parts = word.split("@")
@@ -125,19 +142,23 @@ priv fn starts_with_number(text: str) -> bool {
 
 /// Whether rows are something else than a table: authors beside each other, the ")" beside the names in old contracts, a list with its
 /// marks or numbers, references, or the same line again and again.
-priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
+priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32) -> bool {
     let all = Vec.from_fn(columns) { c => c }
     if (rows.any { row => (row.count { c => words_of(c.text).any { w => has_address(w) } }) > 1 }) { return true }
     if (all.any { k => (rows.count { row => row[k].text.starts_with(")") }) > 1 }) { return true }
     if (all.any { k => is_reference_list(rows.map { row => row[k].text.clone() }) }) { return true }
-    // the parts of formulas, as in a matrix
     let filled = rows.fold(0u64) { n, row => n + (row.count { c => !is_blank(c.text) }) }
+    // the names and numbers of drawings, which stand anywhere
+    if (columns == 3 || columns == 4) && cost > MOST_LOOSE_COST && filled * 9 < rows.len() * columns * 5 { return true }
+    // the parts of formulas, as in a matrix
     if (rows.fold(0u64) { n, row => n + (row.count { c => has_formula(c.text) }) }) * 5 >= filled * 2 { return true }
     if counts_lines(rows, columns) || has_axis(rows, columns) { return true }
     if (rows.all { row => all.all { c => row[c].text == rows[0][c].text } }) { return true }
     // entries of an index in several columns
     if (all.count { c => (rows.count { row => is_entry(row[c].text) }) * 2 > rows.len() }) > 1 { return true }
     if (all.count { c => (rows.count { row => ends_with_page(row[c].text) }) * 2 > rows.len() }) > 1 { return true }
+    // a register, with the pages of its entries
+    if (rows.count { row => row.any { c => is_page_reference(c.text) } }) * 3 > rows.len() { return true }
     if columns > 2 { return false }
     // two lists beside each other, such as programmes with the time before each entry
     if rows.len() > 2 && (all.all { c => (rows.count { row => starts_with_number(row[c].text) }) * 10 > rows.len() * 6 }) { return true }
@@ -211,6 +232,8 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     // a word has about six characters, also in writing without spaces
     let words = chars.to_f32() / 6.0 / cells.to_f32()
     let (share, line_cost) = (flows.to_f32() / std.num.max(ends, 1).to_f32(), r.cost / r.lines.to_f32())
+    // tables of long texts fit their rows and columns nearly without a cost
+    if words >= 5.5 && (line_cost > MOST_WORDY_COST || (share >= 0.2 && 4 * small > cells)) { return true }
     (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
 }
 
@@ -250,7 +273,7 @@ priv fn has_axis(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
 priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, least_columns: u64) -> bool {
     let full = r.rows.count { x => x.len() > 1 }
     if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || r.cost > (LEFT_LINE_COST + LEFT_COLUMN_COST * (r.columns - 2).to_f32()).min(LEFT_MOST_COST) * r.lines.to_f32() { return false }
-    if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || is_other_text(rows, r.columns) { return false }
+    if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32()) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
     if table_block_is_prose(block) && is_columns_of_prose(block) { return false }
     true
@@ -284,7 +307,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         let .Some(r) = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2) else { continue }
         if row_across(state, r) is .Some(k) && s.cuts < LEFT_MOST_CUTS {
             let mids: Vec<f32> = []
-            for l in r.rows[k][0].lines { for w in l { mids.push(mid_of(page.words[w])) } }
+            for c in r.rows[k] { for l in c.lines { for w in l { mids.push(mid_of(page.words[w])) } } }
             let (from, to) = (mids.fold(std.f32.INFINITY) { a, b => a.min(b) } - 0.3 * high, mids.fold(-std.f32.INFINITY) { a, b => a.max(b) } + 0.3 * high)
             let (a, b) = (s.from, s.to)
             while a < s.to && lines[a][0].mid < from { a += 1 }
