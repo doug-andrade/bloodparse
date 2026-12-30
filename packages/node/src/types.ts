@@ -43,8 +43,8 @@ export interface LiteParseConfig {
   ocrPageRequestFields?: Record<number, Record<string, string>>;
   tessdataPath?: string;
   /**
-   * Language data for Tesseract: `best`, or `fast`, smaller files that read almost twice as fast, but worse on old
-   * scans and tiny print. Those are in the folder `fast` of {@link LiteParseConfig.tessdataPath}. Default `best`.
+   * Language data for Tesseract: `best`, or `fast`, smaller files that read scans in about half the processor
+   * time, but old scans and tiny print worse. Those are in the folder `fast` of {@link LiteParseConfig.tessdataPath}. Default `best`.
    */
   ocrData: "best" | "fast";
   /** Built-in OCR engine when no `ocrServerUrl` is set: "tesseract" or "ocria-nano", which needs LlamaIndex's models. Default: ocria-nano where those are installed (`lit models pull ocria-nano` of LiteParse), else "tesseract". */

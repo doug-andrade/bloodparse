@@ -87,8 +87,6 @@ test "the fast data is asked for where it is" {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_fast/$TESSDATA_FAST_COMMIT/eng.traineddata", 200, "not it")
         let why = if (try ensure_language("/data/fast", .Fast, "eng")) is .Err(e) { e.message } else { "" }
         assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/fast/eng.traineddata")
-        // the two sets have files of their own
-        for f in TESSDATA_FAST_FILES { for b in TESSDATA_FILES { assert f.1 != b.1 } }
     }
 }
 

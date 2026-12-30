@@ -211,6 +211,10 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       took 19.4 s and take 8.6 s, 49 slides of another 9.9 and 5.2 s, a report of the IPCC 6.7 and 3.6 s. Dense scans gain
       little. Data that also has the engine from before Tesseract 4 is still loaded for every page, as that engine learns from
       each page and could read the next one differently. Nothing is kept from one document to the next
+- [x] `--ocr-data fast` has the built-in OCR read with Tesseract's smaller language data. 16 scanned pages took 26.2 s of processor time
+      and take 12.9, a scan of 12 dense pages 38.1 and 18.2 (13.8 and 7.2 s from start to end), and 11 digital PDFs to Markdown 25.4 and
+      17.5, with up to 38% less memory. It isn't the default, as old scans and tiny print are read worse. Left: sharing the lines of a single page between
+      processor cores, which is done only with the data `best`, and scores in other languages than English
 - [x] Reading a few pages of a long manual no longer waits for its bookmarks. The first page of Intel's manual (5,364 pages,
       4,106 bookmarks) as text takes 0.12 s in place of 1.85 s, as text doesn't show them, and as JSON or Markdown 0.48 s.
       It needs a million bookmarks times pages, a file of at most 32 MB that isn't encrypted, and a page tree without

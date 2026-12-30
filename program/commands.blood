@@ -39,7 +39,7 @@ struct ParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
-    /// Language data for Tesseract: best, or fast (smaller files that read almost twice as fast, worse on old scans and tiny print)
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
     @cli.Command(default: "best") ocr_data: str = "best"
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
@@ -121,7 +121,7 @@ struct BatchParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
-    /// Language data for Tesseract: best, or fast (smaller files that read almost twice as fast, worse on old scans and tiny print)
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
     @cli.Command(default: "best") ocr_data: str = "best"
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>

@@ -7,7 +7,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - `--ocr-data fast`, and `ocr_data` and `ocrData` in the Python and Node packages: the built-in OCR reads with Tesseract's smaller language
-  data, almost twice as fast, with less memory and a download of 4 MB in place of 15 for English. It is worse on old scans and tiny print,
+  data. Scans take about half the processor time, and less memory, with a download of 4 MB in place of 15 for English. It is worse on old scans and tiny print,
   so the default stays as it was
 
 ## 0.1.2 - 2026-12-30

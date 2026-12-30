@@ -317,8 +317,8 @@ def test_excel_files_without_libreoffice(tmp_path):
 
 
 def test_the_language_data_for_ocr():
-    assert LiteParse().config.ocr_data == "best"
-    assert LiteParse(ocr_data="fast").config.ocr_data == "fast"
+    assert LiteParse().get_config().ocr_data == "best"
+    assert LiteParse(ocr_data="fast").get_config().ocr_data == "fast"
     with pytest.raises(ValueError, match="invalid ocr_data: small"):
         LiteParse(ocr_data="small")
 

@@ -127,8 +127,8 @@ class BloodParse:
             ocr_language: Language code for OCR (e.g., "eng", "fra")
             tessdata_path: Path to tessdata directory for Tesseract
             ocr_data: Language data for Tesseract: ``"best"``, or ``"fast"``,
-                smaller files that read almost twice as fast, but worse on old
-                scans and tiny print. Those are in the folder ``fast`` of
+                smaller files that read scans in about half the processor
+                time, but old scans and tiny print worse. Those are in the folder ``fast`` of
                 ``tessdata_path``. Default ``"best"``.
             ocr_backend: Built-in OCR engine when no ``ocr_server_url`` is set:
                 ``"tesseract"`` or ``"ocria-nano"``, which needs LlamaIndex's
