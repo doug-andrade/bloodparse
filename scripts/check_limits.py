@@ -24,8 +24,9 @@ def check_stopped(found, why):
 
 
 class Service:
-    def __init__(self, *options):
-        self.process = subprocess.Popen([BP, "serve", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(self, *options, **variables):
+        self.process = subprocess.Popen([BP, "serve", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        env={**os.environ, **variables})
 
     def ask(self, request, data=b""):
         text = json.dumps(request).encode()
@@ -47,6 +48,24 @@ def check_batch(folder, jobs):
         assert errors.count(f"error parsing {folder / 'in' / name}.pdf: {LATE}\n") == 1 and not (to / f"{name}.txt").exists(), errors
     for name in ("a", "c"):
         assert errors.count(f"{name}.pdf →") == 1 and "says line 19" in (to / f"{name}.txt").read_text(), errors
+
+
+def check_children(folder):
+    office = folder / "libreoffice"
+    office.write_text("#!/bin/sh\nsleep 20\n")
+    office.chmod(0o755)
+    (folder / "a.rtf").write_text("{\\rtf1 text}")
+    service = Service("--timeout=1", PATH=f"{folder}:{os.environ['PATH']}")
+    counts = []
+    for _ in range(4):
+        assert service.ask({"op": "parse", "path": str(folder / "a.rtf")}) == {"error": LATE}
+        time.sleep(0.5)
+        listed = subprocess.run(["ps", "-A", "-o", "ppid=,stat="], capture_output=True, text=True).stdout.split("\n")
+        counts.append(sum(line.split()[0] == str(service.process.pid) and "Z" in line.split()[1] for line in listed if line))
+    service.process.stdin.close()
+    assert service.process.wait(10) == 0
+    # those of the last stop may still be there
+    assert counts[3] <= counts[0], f"dead children after each stop: {counts}"
 
 
 def main():
@@ -106,6 +125,8 @@ def main():
         service.process.stdin.close()
         assert service.process.wait(10) == 0
         print("ok   serve")
+        check_children(folder)
+        print("ok   serve leaves no dead LibreOffice behind")
 
 
 if __name__ == "__main__":

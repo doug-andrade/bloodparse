@@ -153,11 +153,12 @@ before the environment.
 
 - Each file of a batch has the whole time to itself. After one that is stopped, the batch goes on with the next, and counts it as
   failed. With `--jobs`, each job may take the whole memory.
-- Each page that OCR reads, or that a table model looks at, adds 30 seconds to the 300, once it is its turn. So long scans are read to
-  their end. A time that you set yourself stays as it is.
+- Each page that OCR reads, or that a table model looks at, adds 60 seconds to the 300, once it is its turn. So long scans are read to
+  their end. Those of `screenshot` add none, and it writes its pictures at the end, so give it more time for thousands of pages. A time that you set yourself stays as it is.
 - Time in which the program is suspended or the computer sleeps doesn't count.
 - The memory is that of `bp` itself, with what was swapped out, but not that of LibreOffice, which has [a time limit](#all-others) of
   its own too.
+- With `--image-output-dir`, some images of a document that is stopped can be there already, the last one cut off.
 - The limits are looked at 20 times a second, so a file can go over them a little.
 
 The library for other Blood projects and the package for the browser don't have them.

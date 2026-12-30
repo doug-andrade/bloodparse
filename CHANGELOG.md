@@ -7,7 +7,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - A document that takes longer than 5 minutes or more than 4 GB of memory is stopped, with an error that says so, and a batch goes on with
-  the next file. Each page that OCR reads adds 30 seconds. `--timeout` and `--max-memory`, or `BLOODPARSE_TIMEOUT` and
+  the next file. Each page that OCR reads adds 60 seconds. `--timeout` and `--max-memory`, or `BLOODPARSE_TIMEOUT` and
   `BLOODPARSE_MAX_MEMORY`, set other limits, and 0 takes one away. The Python and Node packages have them too
 
 ## 0.1.1 - 2026-12-30

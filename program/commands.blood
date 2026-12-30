@@ -99,7 +99,7 @@ struct ParseCommand {
     @cli.Command(default: "auto") pdf_reader: str = "auto"
     /// Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides
     include_hidden: bool
-    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
     max_memory: Option<u64>
@@ -175,7 +175,7 @@ struct BatchParseCommand {
     @cli.Command(default: "auto") pdf_reader: str = "auto"
     /// Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides
     include_hidden: bool
-    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
     max_memory: Option<u64>
@@ -197,7 +197,7 @@ struct ScreenshotCommand {
     @cli.Command(short: "q") quiet: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
     max_memory: Option<u64>
@@ -221,7 +221,7 @@ struct IsComplexCommand {
     svg_linked_pictures: bool
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
-    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
     max_memory: Option<u64>
@@ -277,7 +277,7 @@ struct DumpCommand {
 
 @derive(cli.Command, Copy)
 struct ServeCommand {
-    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 30 more for each page that OCR or a table model reads]
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
     max_memory: Option<u64>

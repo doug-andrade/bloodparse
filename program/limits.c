@@ -34,8 +34,8 @@ uint64_t bloodparse_seconds_lost(void);
 #define SECOND 1000000000ull
 #define MEGABYTE 1048576ull
 #define LOOK_EVERY (SECOND / 20)
-/* A page can take a slow computer this long. A made-up file with many pages gets it for each too, but only as it gets on. */
-#define PAGE_SECONDS 30
+/* A page can take a slow computer this long, and an OCR server may take it for each request. A made-up file with many pages gets it for each too, but only as it gets on. */
+#define PAGE_SECONDS 60
 /* what to do at a limit */
 enum { END = 0, NEXT_FILE = 1, ANSWER = 2 };
 

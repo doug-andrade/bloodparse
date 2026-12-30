@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __APPLE__
@@ -296,6 +297,8 @@ int bloodparse_guard_drawing(void) {
     unsigned long long length;
     if (from && sscanf(from, "%d/%20llu", &resumed, &length) == 2) resumed_length = length; else resumed = -1;
     if (resumed >= 0) fcntl(resumed, F_SETFD, FD_CLOEXEC);
+    /* the children of the program before are this one's, such as a LibreOffice that was stopped. It has none of its own yet */
+    if (from) while (waitpid(-1, NULL, WNOHANG) > 0);
     unsetenv("BLOODPARSE_UNDRAWN");
     unsetenv("BLOODPARSE_RESUME");
     return 0;
