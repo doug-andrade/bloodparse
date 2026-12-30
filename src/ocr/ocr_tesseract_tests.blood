@@ -49,12 +49,12 @@ test "the folder with the language data" {
 }
 
 /// Why there is no data for the language, or nothing if there is.
-priv fn why_missing(dir: str, language: str) -> str needs { http.Client, std.sys.Fs } {
+priv fn why_missing(dir: str, language: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } {
     if (try ensure_language(dir, language)) is .Err(e) { e.message } else { "" }
 }
 
 test "data that is there is not downloaded" {
-    provide { std.sys.MemFs, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         std.sys.Fs.make_dir_all("/data")?
         std.sys.Fs.write("/data/xyz.traineddata", std.bytes.of_str("stub"))?
         assert why_missing("/data", "xyz") == ""
@@ -64,14 +64,14 @@ test "data that is there is not downloaded" {
 }
 
 test "only data that exists is asked for" {
-    provide { std.sys.MemFs, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         assert why_missing("/data", "../xyz").contains("there is no Tesseract data for language \"../xyz\"")
         assert http.ClientStubCtrl.requests().is_empty()
     }
 }
 
 test "a download that isn't the file expected is not kept" {
-    provide { std.sys.MemFs, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/eng.traineddata", 200, "not it")
         let why = why_missing("/data", "eng")
         assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/eng.traineddata")
@@ -81,7 +81,7 @@ test "a download that isn't the file expected is not kept" {
 }
 
 test "a download that fails says how" {
-    provide { std.sys.MemFs, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/eng.traineddata", 503, "")
         assert why_missing("/data", "eng").contains("HTTP 503")
     }
@@ -99,12 +99,67 @@ test "a download that is too large is given up" {
 }
 
 test "a link that leads nowhere is not taken for data" {
-    provide { std.sys.Host, http.Client.Stub(no_server()) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         let dir = std.r#test.TempDir.with_prefix("tessdata")?
         defer std.r#test.TempDir.close(move dir)?
         std.sys.Fs.symlink("nowhere", dir.join("eng.traineddata"))?
         assert !why_missing(dir.path(), "eng").is_empty()
         assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+/// Lets go of the lock of a program that downloads to `path`, after a moment and with `data` there if there is any.
+priv fn finish_soon(move lock: std.os.Fd, path: str, data: str) needs { std.tasks.Tasks, std.sys.Fs } {
+    let _ = try std.tasks.sleep(std.time.millis(120))
+    if !data.is_empty() { let _ = try std.sys.Fs.write_atomic(path, std.bytes.of_str(data)) }
+    let _ = try std.sys.Fs.close(move lock)
+}
+
+/// Asks for the data of a language that another program downloads, which leaves `left`. Gives what came of it, and the
+/// number of requests.
+priv fn beside_another(left: str) -> (str, u64) needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, http.Client, http.ClientStubCtrl } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("tessdata")?
+    defer std.r#test.TempDir.close(move dir)?
+    let folder = dir.path().clone()
+    let path = dir.join("eng.traineddata")?
+    let lock = std.sys.Fs.open(folder, .Read)?
+    let locked = try std.sys.Fs.lock(lock, .Exclusive)
+    let why = ""
+    scope {
+        let asker: std.tasks.Task<str, std.tasks.NoError> = fork { why_missing(folder, "eng") }
+        finish_soon(move lock, path, left)
+        why = std.tasks.Task.join_ok(move asker)
+    }
+    locked?
+    (why, http.ClientStubCtrl.requests().len())
+}
+
+test "what another program downloads isn't downloaded again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        assert beside_another("stub")? == ("", 0)
+    }
+}
+
+test "where another program's download fails, this one tries too" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/eng.traineddata", 503, "")
+        let (why, asked) = beside_another("")?
+        assert why.contains("HTTP 503") && asked == 1
+    }
+}
+
+test "the lock on the folder doesn't outlast a download" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        let dir = std.r#test.TempDir.with_prefix("tessdata")?
+        defer std.r#test.TempDir.close(move dir)?
+        // twice, as a download that failed has to let go too
+        for _ in 0..2 {
+            assert !why_missing(dir.path(), "eng").is_empty()
+            let fd = std.sys.Fs.open(dir.path(), .Read)?
+            let free = (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_ok()
+            std.sys.Fs.close(move fd)?
+            assert free
+        }
     }
 }
 
@@ -133,7 +188,7 @@ priv fn read_words_once(data_dir: str, languages: str, image: OcrPixels, dpi: f3
 }
 
 test "Tesseract reads a scan" {
-    provide { std.sys.Host, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
         assert OcrEngine.prefers_grayscale()
         let image = picture_of("receipt_scan.pdf")?
         let words = OcrEngine.recognize(image, OcrOptions { language: "en", dpi: 150.0 })?
@@ -162,7 +217,7 @@ test "threads that share the lines of a page change nothing" {
 }
 
 test "Tesseract's failures are errors" {
-    provide { std.sys.Host, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
         let options = OcrOptions { language: "eng", dpi: 150.0 }
         let empty = try OcrEngine.recognize(OcrPixels { data: [], width: 0, height: 0, grayscale: true, dpi: 150.0 }, options)
         assert empty is .Err(e) && e.message == "Invalid dimensions"

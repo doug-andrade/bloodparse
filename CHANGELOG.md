@@ -3,6 +3,12 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Speed
+- Programs that start at the same time, such as one for each document in Python or Node, download Tesseract's file for a language
+  once and not once each
+
 ## 0.1.1 - 2026-12-30
 
 ### Added

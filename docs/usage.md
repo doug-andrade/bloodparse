@@ -81,11 +81,11 @@ The text stored under a scan stays if it is as good as what OCR reads. If some o
 the page instead. `--no-ocr` doesn't look at the picture, so with it blacked-out text is printed too.
 
 Tesseract needs a file for each language, which is downloaded the first time it is used: 15 MB for English, 2 to 101 MB
-for others. The files are kept in `~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that
-`--tessdata-path` or the variable `TESSDATA_PREFIX` names. They come from
-[tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash isn't the expected one is refused.
-Without a direct connection, for example behind a proxy, save the file there yourself. `--ocr-language fra` reads French,
-and `--ocr-language fra+eng` both.
+for others. If several programs need it at the same time, one downloads it and the others wait. The files are kept in
+`~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
+`TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
+isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
+`--ocr-language fra` reads French, and `--ocr-language fra+eng` both.
 
 ### With ocria-nano
 
