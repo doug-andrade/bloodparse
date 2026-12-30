@@ -427,3 +427,40 @@ test "20 characters are enough text, and a tenth of what OCR read is hardly any"
     p.text_items = [TextItem { text: "a" }]
     assert is_mostly_ocr(p, Vec.filled(5, line.clone())) && !is_mostly_ocr(p, Vec.filled(4, line.clone()))
 }
+
+priv fn text_in(font: str, text: str, y: f32) -> TextItem { TextItem { text: text.clone(), x: 10.0, y, width: 80.0, height: 10.0, font_name: .Some(font.clone()) } }
+
+/// A page with one sound font, and one whose letters have no meaning.
+priv fn half_garbled_page() -> Page {
+    let page = Page { page_number: 1, page_width: 200.0, page_height: 200.0, text_items: [] }
+    for i in 0..4 { page.text_items.push(text_in("Sound", "The quick brown fox jumps over the lazy dog again", i.to_f32() * 12.0)) }
+    page.text_items.push(text_in("Broken", "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}", 60.0))
+    page
+}
+
+test "only a page that keeps some fonts tells the engine where its text stays" {
+    let page = half_garbled_page()
+    assert garbled_scope(page) is .Fonts(_)
+    let staying = staying_text(page, false, 144.0)
+    assert staying.letters == 160 && staying.boxes.len() == 4 && staying.reach.is_none()
+    assert staying.boxes[1] == [20.0, 24.0, 180.0, 44.0]
+    // slanted text covers nothing, but counts as text of the page
+    page.text_items[1].rotation = 30.0
+    let slanted = staying_text(page, false, 144.0)
+    assert slanted.letters == 160 && slanted.boxes.len() == 3
+    // what is read decides whether text in another script stays
+    page.text_items.push(text_in("Broken", "\u{E2A}\u{E27}\u{E31}\u{E2A}\u{E14}\u{E35}\u{E0A}\u{E32}\u{E27}\u{E42}\u{E25}\u{E01}\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22}\u{E17}\u{E35}\u{E48}\u{E2D}\u{E48}\u{E32}\u{E19}\u{E44}\u{E14}\u{E49}\u{E07}\u{E48}\u{E32}\u{E22}\u{E21}\u{E32}\u{E01}\u{E01}\u{E27}\u{E48}\u{E32}", 72.0))
+    assert staying_text(page, false, 144.0).boxes.is_empty()
+    assert staying_text(full_page(1), true, 144.0).boxes.is_empty()
+    // where the page was judged by other signs, its text is in the picture, and all near it is dropped
+    let other = staying_text(full_page(1), false, 144.0)
+    assert !other.boxes.is_empty() && other.reach == .Some(4.0)
+}
+
+test "lines are only left out where the page has far more text than was read" {
+    let staying = StayingText { letters: 160 }
+    let rest = [reading("fourteen chars", [0.0, 0.0, 50.0, 10.0])]
+    assert staying.outweighs(rest, 1586)
+    assert !staying.outweighs(rest, 1587)
+    assert !staying.outweighs([], 0)
+}

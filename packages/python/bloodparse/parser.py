@@ -1,4 +1,4 @@
-"""The class ``LiteParse``. Ported from LiteParse packages/python/liteparse/parser.py, with the program ``bloodparse`` in
+"""The class ``BloodParse``. Ported from LiteParse packages/python/liteparse/parser.py, with the program ``bloodparse`` in
 place of its Rust bindings."""
 
 from pathlib import Path
@@ -39,7 +39,7 @@ def _document(file_data: Union[str, Path, bytes]) -> Document:
     return Document(absolute, b"", absolute)
 
 
-class LiteParse:
+class BloodParse:
     """
     A document parser with the options and results of LiteParse's own class.
 
@@ -47,8 +47,8 @@ class LiteParse:
     and stops it again. ``pool_size`` keeps some running instead.
 
     Example:
-        >>> from bloodparse import LiteParse
-        >>> parser = LiteParse()
+        >>> from bloodparse import BloodParse
+        >>> parser = BloodParse()
         >>> result = parser.parse("document.pdf")
         >>> print(result.text)
     """
@@ -269,7 +269,7 @@ class LiteParse:
         if self._pool is not None:
             self._pool.warm_up()
 
-    def __enter__(self) -> "LiteParse":
+    def __enter__(self) -> "BloodParse":
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -463,4 +463,8 @@ class LiteParse:
         return public_config(self._config)
 
     def __repr__(self) -> str:
-        return "LiteParse()"
+        return "BloodParse()"
+
+
+#: The name in LiteParse's package, for code that comes from there.
+LiteParse = BloodParse

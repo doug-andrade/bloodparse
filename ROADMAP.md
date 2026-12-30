@@ -143,6 +143,12 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       real scans went from 213 to 175 MiB (LiteParse 187), Apple's 10-K as Markdown from 51 to 47 (50), 11 documents in one
       run from 107 to 96 (98) and a volume of the CFR from 359 to 275 (296). That takes 1 to 3% more time for Markdown of the
       11 documents and of a file of 13 MB, and none that could be measured for the others
+- [x] Less memory while an OCR server reads, with the output unchanged. A page's picture and PNG are let go of once its
+      request is written, the request isn't copied for each attempt, and PDFium draws into the picture that is sent, where
+      a copy was made. With more than one request at once, the next page is drawn while the server reads. A made-up scan
+      of 30 pages, with a server that takes half a second a page, went from 79-83 to 58-59 MiB with 3 requests at once and
+      from 46-48 to 36-37 MiB with one; 300 pages with 32 at once went from 620 to 223 MiB. With 3 at once the 30 pages took
+      5.7 s in place of 6.1
 - [x] A run no longer waits for hours for an OCR server that is down: once the server has refused every connection for five
       minutes, the pages left are sent once instead of ten times. A scan of 100 pages fails after 312 seconds, not 2,291;
       one of 12 pages takes the same 270 as before. Any answer, error or dropped connection in the run turns this off;
@@ -232,6 +238,13 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       in LiteParse's format go row by row, and a script's model is opened for its first line. With LlamaIndex's models one scanned page took 1.2 s
       of processor time in place of 1.7 and 244 MB in place of 310, six took 7.6 in place of 10.0 and 635 MB in place of 695, and Apple's
       10-K without OCR took as long as before with 350 MB in place of 470
+- [x] A smaller module for the browser: HarfBuzz, which PDFium uses only to leave letters out of fonts it saves, isn't linked in, as nothing asks
+      for that. 13.5 MB went to 11.9, and with Brotli 4.31 to 3.91
+- [x] Four slow spots on pages with thousands of lines and boxes, found by timing 4,218 real PDFs, with the output unchanged: white borders are
+      looked up only if they may be rules, crowded lines are joined into figures spot by spot, two halves of a cut table are ruled out
+      sooner, and filled cells are gone over once. In processor time to Markdown, arXiv 2506.02303v1 went from 22.3 to 11.6 s,
+      2607.28494v2 from 6.9 to 3.3 s and a map of Brooklyn from 1.64 to 0.96 s. PDFium also loads the text of a scanned page
+      once in place of twice (10 to 15% less on long scans)
 - [x] Finding what is underlined, struck through or linked compares only what is at the same height. Topographic maps, with
       thousands of drawn lines and texts on a page, took 3.4, 3.5 and 4.9 seconds of processor time and take 1.0, 1.0 and
       2.0; two with fewer lines gained about a third. Ordinary documents take as long as before
@@ -420,14 +433,25 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       without drawing that page, so other files take no longer. Left out: screenshots, pictures for table models, and pages that
       crash PDFium while their text is read
 - [ ] Less OCR for pages where only a few characters have no meaning, such as the apostrophes of one font. The whole page is read again for
-      those: on arXiv 2005.14165, two such pages take 1.9 and 1.2 s by themselves, and most with a chart 0.2 s. Painting over the lines that are fine would
-      do, if what is read of the others gets no worse
+      those
+  - [x] Tesseract leaves out lines whose words are dropped for the page's own text, with the same output: page 8 of arXiv 1512.03385
+        takes 0.9 instead of 3.2 s
+  - [ ] Keep a line of which one character has no meaning. All of it goes now, so on page 28 of arXiv 2005.14165 most lines have to be read
+        (2.7 s)
 - [ ] Our own PDF reader, in place of PDFium for the text (`--pdf-reader`, [ARCHITECTURE.md](ARCHITECTURE.md#our-own-pdf-reader)). On
       by default (`auto`), but in WebAssembly. Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
       with the same characters as PDFium on every one, and left the others to PDFium (`scripts/compare_readers.py`)
   - [x] Text, also from right to left, with the fonts in the file, those that PDFium has itself and those of the machine, links,
         bookmarks, tags, lines, places of pictures, colours with a profile, encrypted files, and whether a page needs OCR
   - [x] Two pages at once, or one with `--num-workers 1`, from 8 pages on
+  - [x] Long manuals and standards of 8 to 32 MB (`is_light_file`), which went to PDFium before to save memory. Without OCR, in
+        processor time and peak memory: the Intel manual (5,364 pages) as text 9.1 s and 373 MB before, 4.0 s and 331 MB after, as Markdown
+        20.6 to 14.1 s and 929 to 811 MB; ISO 32000 as text 1.7 to 0.7 s and 81 to 77 MB. Of 55 files of 8 to 48 MB, 8 real ones and 2 made-up
+        ones go to our reader now, with 1.9 to 3.0 times less processor time as text, with less memory in every format, and the others stay with PDFium.
+        Fewer than one page for each 40,000 bytes asked for, such as one page of a manual, stays with it too
+  - [ ] Files over 32 MB, and large ones with many pictures, without more memory than PDFium takes. A document of 1,131 pages and 47.6 MB would take
+        1.2 s of processor time in place of 3.9 as text, but 139 MB in place of 119, as our reader holds the whole file. For papers with
+        pictures it would be enough to leave the pictures out
   - [ ] Vertical text, ready-made maps for Chinese, Japanese and Korean
   - [ ] Form fields, annotations and the other extras, image files
   - [ ] Pictures of pages, for OCR and screenshots

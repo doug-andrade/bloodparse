@@ -12,6 +12,10 @@ const FIG_MIN_AREA_PT2: f32 = 1500.0
 const FIG_MAX_FRACTION: f32 = 0.95
 const FIG_CLUSTER_GAP_PT: f32 = 10.0
 const FIG_GRID_CELL_PT: f32 = 64.0
+/// Boxes that start in the same square of this size are within the gap of each other, whatever their size.
+const FIG_SPOT_PT: f32 = 8.0
+/// From so many boxes on, those of a square are taken by their spots.
+const FIG_CROWD: u64 = 200
 /// The squares get larger while the paths together touch more of them than this, and than 16 each. LiteParse keeps them
 /// small, and runs out of memory on a page many miles long, where a single line can touch half a billion.
 const FIG_GRID_MAX_TOUCHED: u64 = 100000
@@ -127,8 +131,70 @@ priv fn cluster_boxes(boxes: Vec<Rect>, page_width: f32, page_height: f32) -> Ve
             for col in left..=right { cells.push_entry(row * g.columns + col, i) }
         }
     }
-    for cell in cells.values_view() { join_near(mut parent, boxes, cell) }
+    for cell in cells.values_view() {
+        if cell.len() < FIG_CROWD { join_near(mut parent, boxes, cell) } else { join_spots(mut parent, boxes, cell) }
+    }
     parent
+}
+
+/// Boxes that are near each other, and how far they reach together.
+priv struct BoxSpot { boxes: Vec<u64>, reach: Reach }
+
+/// What `join_near` does, for the thousands of lines that a chart has within a square of the page. Most start in a few spots,
+/// which are joined as a whole: two of them as soon as a box of one is near a box of the other.
+priv fn join_spots(mut parent: Vec<u64>, boxes: Vec<Rect>, at: Vec<u64>) {
+    let spots: Vec<BoxSpot> = []
+    for own in move boxes_by_spot(boxes, at) {
+        for i in own { uf_union(mut parent, i, own[0]) }
+        let reach = common_reach(boxes, own)
+        spots.push(BoxSpot { boxes: own, reach })
+    }
+    let rest = Vec.from_fn(spots.len()) { k => k }
+    let joined: Vec<u64> = []
+    while !rest.is_empty() {
+        joined.push(rest[rest.len() - 1])
+        rest.truncate(rest.len() - 1)
+        while !joined.is_empty() && !rest.is_empty() {
+            let a = joined[joined.len() - 1]
+            joined.truncate(joined.len() - 1)
+            let left: u64 = 0
+            for k in 0..rest.len() {
+                let b = rest[k]
+                // boxes in other squares may link them already
+                let (from, to) = (uf_find(mut parent, spots[a].boxes[0]), uf_find(mut parent, spots[b].boxes[0]))
+                if from == to || are_near_spots(boxes, spots[a], spots[b]) {
+                    parent[from] = to
+                    joined.push(b)
+                } else {
+                    rest[left] = b
+                    left += 1
+                }
+            }
+            rest.truncate(left)
+        }
+        joined.clear()
+    }
+}
+
+/// The boxes `at`, those that start in the same spot together. One without a place or with a side below zero is by itself, as it may
+/// not be near the others.
+priv fn boxes_by_spot(boxes: Vec<Rect>, at: Vec<u64>) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let places: Map<(i64, i64), u64> = Map.new()
+    for i in at {
+        let b = boxes[i]
+        if !(b.x.abs() < 1.0e6 && b.y.abs() < 1.0e6 && b.width >= 0.0 && b.height >= 0.0) { out.push([i]); continue }
+        let spot = ((b.x / FIG_SPOT_PT).floor().to_i64(), (b.y / FIG_SPOT_PT).floor().to_i64())
+        if places.lookup(spot) is .Some(k) { out[k].push(i) } else {
+            places.insert(spot, out.len())
+            out.push([i])
+        }
+    }
+    out
+}
+
+priv fn are_near_spots(boxes: Vec<Rect>, a: BoxSpot, b: BoxSpot) -> bool {
+    a.boxes.any { i => !b.reach.is_far_from(boxes[i], FIG_CLUSTER_GAP_PT) && b.boxes.any { j => is_near(boxes[i], boxes[j], FIG_CLUSTER_GAP_PT) } }
 }
 
 /// Joins those of the boxes `at` that are near each other, or linked by others there. A group grows from one box, and

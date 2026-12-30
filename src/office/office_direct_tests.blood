@@ -16,7 +16,7 @@ test "which reader takes a file" {
 
 test "sheets become pages" {
     let d = OfficeDocument { total_pages: 3, pages: [OfficePage { label: .Some("A"), content: "a\n" }, OfficePage { content: "b\n" }] }
-    let r = office_result(d, true, false)
+    let r = office_result(d, OfficeOptions {}, false)
     assert r.total_pages == 3 && r.markdown == "a\n\nb\n" && r.pages[0].page_label == .Some("A") && r.pages[1].page_number == 2 && r.pages[1].text == "b\n"
 }
 

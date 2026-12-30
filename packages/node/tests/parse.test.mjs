@@ -111,6 +111,25 @@ test("a damaged file has warnings", async () => {
   assert.deepEqual(warnings, [[], result.warnings]);
 });
 
+test("a document longer than the limit has a warning", async () => {
+  const count = 1002;
+  const kids = Array.from({ length: count }, (_, n) => `${n + 3} 0 R`).join(" ");
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${count} >>`];
+  for (let n = 0; n < count; n++) objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>");
+  let data = "%PDF-1.7\n";
+  let table = "0000000000 65535 f \n";
+  objects.forEach((text, n) => {
+    table += `${String(data.length).padStart(10, "0")} 00000 n \n`;
+    data += `${n + 1} 0 obj\n${text}\nendobj\n`;
+  });
+  const size = objects.length + 1;
+  data += `xref\n0 ${size}\n${table}trailer\n<< /Root 1 0 R /Size ${size} >>\nstartxref\n${data.length}\n%%EOF\n`;
+  const result = await new LiteParse(QUIET).parse(Buffer.from(data));
+  assert.deepEqual([result.pages.length, result.totalPages, result.warnings.length], [1000, count, 1]);
+  assert.match(result.warnings[0].message, /^only the first 1000 of 1002 pages were read\. --max-pages 1002 /);
+  assert.deepEqual((await new LiteParse({ ...QUIET, maxPages: count }).parse(Buffer.from(data))).warnings, []);
+});
+
 test("wrong batches are refused", async () => {
   const first = (options, batches) => new LiteParse({ ...QUIET, ...options }).parseBatches(pdf("outline"), batches).next();
   await assert.rejects(first({ targetPages: "1" }), /cannot be combined with target_pages/);

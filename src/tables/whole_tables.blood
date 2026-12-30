@@ -83,6 +83,10 @@ priv struct TextLevels {
     mids: Vec<f32>
     at: Vec<Vec<PlacedPiece>>
     cells: Vec<Option<LevelCell>>
+    /// The cells with text and their columns, height by height, and where those of each height start, with the end of the last.
+    /// Empty until all cells are known.
+    own: Vec<(u64, LevelCell)>
+    starts: Vec<u64>
     spans: Vec<f32>
     /// The part of the width that lines are drawn over between this height and the next.
     ruled: Vec<f32>
@@ -343,7 +347,7 @@ priv fn text_levels(words: Vec<PageWord>, placed: Vec<PlacedPiece>, columns: u64
     let mids: Vec<f32> = []
     for y in ys { if mids.is_empty() || y - mids[mids.len() - 1] > 0.12 * high { mids.push(y) } }
     let n = mids.len()
-    let out = TextLevels { columns, high, mids, at: Vec.from_fn(n) { _ => [] }, cells: Vec.filled(n * columns, .None), spans: Vec.filled(n, 0.0), ruled: Vec.filled(n, 0.0), steps: [0.0], doubled: 0 }
+    let out = TextLevels { columns, high, mids, at: Vec.from_fn(n) { _ => [] }, cells: Vec.filled(n * columns, .None), own: [], starts: [0], spans: Vec.filled(n, 0.0), ruled: Vec.filled(n, 0.0), steps: [0.0], doubled: 0 }
     let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
     for p in placed {
         let i = level_at(out.mids, p.piece.mid)
@@ -447,8 +451,15 @@ priv fn text_levels(words: Vec<PageWord>, placed: Vec<PlacedPiece>, columns: u64
         if end - k > 1 { out.steps.push(steps[end - 1]) }
         k = end
     }
+    for i in 0..n {
+        for c in 0..columns { if out.cells[i * columns + c] is .Some(cell) { out.own.push((c, cell)) } }
+        out.starts.push(out.own.len())
+    }
     out
 }
+
+/// The cells with text at height `i`, from the left, each with its column.
+priv fn TextLevels.at_height(t: TextLevels, i: u64) -> [(u64, LevelCell)] { t.own[t.starts[i]..t.starts[i + 1]] }
 
 /// How uneven the cells of a row stand: at the top, in the middle or at the bottom.
 priv fn unevenness(first: Vec<Option<f32>>, last: Vec<f32>, side: u64, high: f32) -> f32 {
@@ -492,12 +503,12 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
         if start < std.f32.INFINITY {
             if i > 0 {
                 // a value below a value starts a row, also where the texts beside them stand close
-                let has_numbers = (Vec.from_fn(m) { c => c }).any { c => t.cells[i * m + c] is .Some(cell) && cell.is_value && above[c] is .Some(a) && a.is_value }
-                for c in 0..m { if t.cells[i * m + c] is .Some(cell) && above[c] is .Some(a) {
+                let has_numbers = t.at_height(i).any { o => o.1.is_value && above[o.0] is .Some(a) && a.is_value }
+                for (c, cell) in t.at_height(i) { if above[c] is .Some(a) {
                     if step > 0.0 && !cell.has_room && !(cell.is_value && a.is_value) && (cell.mid - a.mid) / high <= step + 0.03 && a.from == cell.from && a.to == cell.to { start += COST_CLOSE_ROWS } else if cell.goes_on || cell.is_tight { start += COST_PARTED }
                 } }
                 // each text goes on with a small letter
-                if (t.at[i].len() > 1 && (Vec.from_fn(m) { c => c }).all { c => if t.cells[i * m + c] is .Some(cell) { cell.is_small && (cell.is_note || !cell.has_room || (i < 3 && !is_full)) && above[c] is .Some(a) && !a.is_small } else { true } }) { start += COST_GO_ON }
+                if (t.at[i].len() > 1 && t.at_height(i).all { o => o.1.is_small && (o.1.is_note || !o.1.has_room || (i < 3 && !is_full)) && above[o.0] is .Some(a) && !a.is_small }) { start += COST_GO_ON }
                 if is_ruled && t.ruled[i - 1] < 0.3 && !has_numbers { start += COST_NO_RULE * few }
             }
             let end = std.num.min(n, i + MOST_ROW_LINES)
@@ -517,13 +528,16 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
             }
             let sum = start
             let spans = 0.0f32
+            let filled: u64 = 0
             let is_title = t.at[i].len() == 1 && t.at[i][0].to > t.at[i][0].from
             for e in i..end {
                 if e > i { sum += COST_RULE_IN_ROW * few * (t.ruled[e - 1] - 0.25).max(0.0) }
                 spans += t.spans[e]
-                for c in 0..m {
-                    let .Some(cell) = t.cells[e * m + c] else { continue }
-                    if first[c].is_none() { first[c] = .Some(cell.mid) } else {
+                for (c, cell) in t.at_height(e) {
+                    if first[c].is_none() {
+                        first[c] = .Some(cell.mid)
+                        filled += 1
+                    } else {
                         let gap = (cell.mid - last[c]) / high
                         if step > 0.0 { if gap > step + 0.03 { sum += COST_FAR_LINE * (0.6 + 2.0 * (gap - step)).min(1.5) } } else { sum += COST_FAR_LINE }
                         if cell.is_value && was_value[c] { sum += COST_TWO_NUMBERS } else if cell.is_value && i == 0 && count[c] == 1 { sum += COST_BELOW_NAME } else if cell.has_room && (i > 0 || count[c] > 2) { sum += COST_SHORT_LINE } else if cell.has_room && is_full && !cell.is_note && !cell.is_tight { sum += COST_BELOW_FULL }
@@ -536,11 +550,8 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
                 // nothing below makes it less
                 if !is_less(whole_cost(t, sum, cut), most) { break }
                 if (only > 0 && e + 1 != only) || sum >= best[e + 1] { continue }
-                let (filled, least) = (0u64, n)
-                for k in count { if k > 0 {
-                    filled += 1
-                    least = std.num.min(least, k)
-                } }
+                let least = n
+                for k in count { if k > 0 { least = std.num.min(least, k) } }
                 let cost = sum
                 if i > 0 && e > i {
                     let (lined, short) = (0u64, false)
@@ -575,7 +586,7 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
         }
         // rows from here cost too much, but what was tried counts the same
         if start == std.f32.INFINITY && most < std.f32.INFINITY { page.looks += (std.num.min(n, i + MOST_ROW_LINES) - i) * m }
-        for c in 0..m { if t.cells[i * m + c] is .Some(cell) { above[c] = .Some(cell) } }
+        for (c, cell) in t.at_height(i) { above[c] = .Some(cell) }
     }
     let rows: Vec<(u64, u64)> = []
     // no rows were found that cost less

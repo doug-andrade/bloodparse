@@ -65,8 +65,8 @@ vendor/resvg/licenses.txt.
 scripts/build_tesseract.sh builds Tesseract (https://github.com/tesseract-ocr/tesseract), licensed under
 Apache-2.0, and Leptonica (https://github.com/DanBloomberg/leptonica), Copyright (C) 2001-2020 Leptonica, licensed
 under a BSD 2-clause license, into the program. A copy of the program has to come with both licenses.
-Tesseract is changed by scripts/tesseract_lines.patch, scripts/tesseract_pictures.patch and
-scripts/tesseract_loading.patch, under the same license.
+Tesseract is changed by scripts/tesseract_lines.patch, scripts/tesseract_pictures.patch,
+scripts/tesseract_loading.patch and scripts/tesseract_covered.patch, under the same license.
 On Linux, scripts/build_start_libraries.sh puts parts of GCC's libstdc++ and libgcc (https://gcc.gnu.org) into the program,
 Copyright (C) Free Software Foundation, Inc., licensed under the GNU General Public License 3.0 or later with the GCC Runtime
 Library Exception 3.1. packages/licenses/gcc-runtime.txt has both texts.

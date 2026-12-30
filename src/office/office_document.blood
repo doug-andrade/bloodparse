@@ -12,7 +12,7 @@ pub struct OfficeOptions {
     images: bool = true
     /// Read hidden sheets, rows and columns too.
     hidden: bool = false
-    max_pages: u64 = 1000
+    max_pages: u64 = DEFAULT_MAX_PAGES
 }
 
 /// A sheet, a slide, or the whole of a text document.
@@ -24,7 +24,7 @@ pub struct OfficePage {
 
 pub struct OfficeDocument {
     pages: Vec<OfficePage> = []
-    /// How many there are, also past `max_pages`.
+    /// How many there are, also past `max_pages`. Hidden slides past a limit below the default count too, as nobody looks at them.
     total_pages: u64 = 0
     /// What was left out, for the user.
     notes: Vec<str> = []

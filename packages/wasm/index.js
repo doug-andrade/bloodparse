@@ -41,7 +41,7 @@ async function pdfOf(bytes) {
   }
 }
 
-export class LiteParse {
+export class BloodParse {
   #config;
   #engine;
   #onOcrPage;
@@ -93,6 +93,9 @@ export class LiteParse {
   free() {}
 }
 
+/** The name in LiteParse's package, for code that comes from there. */
+export { BloodParse as LiteParse };
+
 const SESSION = Symbol("made by openBatchSession");
 
 /** A document that is parsed a few pages at a time. */
@@ -106,7 +109,7 @@ export class ParseSession {
   #running = Promise.resolve();
 
   constructor(key, config, engine, data, size, overview) {
-    if (key !== SESSION) throw new Error("use LiteParse.openBatchSession");
+    if (key !== SESSION) throw new Error("use BloodParse.openBatchSession");
     this.#config = config;
     this.#engine = engine;
     this.#data = data;
@@ -152,7 +155,7 @@ export class ParseSession {
 }
 
 if (Symbol.dispose) {
-  for (const type of [LiteParse, ParseSession]) {
+  for (const type of [BloodParse, ParseSession]) {
     Object.defineProperty(type.prototype, Symbol.dispose, { value: type.prototype.free });
   }
 }
