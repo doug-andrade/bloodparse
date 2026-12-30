@@ -1,0 +1,102 @@
+/// Small OpenDocument texts made up here.
+namespace bloodparse;
+
+/// A text with these styles of its own, this content, and more parts, such as the styles that all share.
+priv fn made_open_text(styles: str, body: str, more: [(str, str)]) -> Vec<u8> {
+    let parts: Vec<(str, str)> = [
+        ("mimetype", "application/vnd.oasis.opendocument.text")
+        ("content.xml", "<?xml version='1.0' encoding='UTF-8'?><office:document-content><office:automatic-styles>$styles</office:automatic-styles><office:body><office:text>$body</office:text></office:body></office:document-content>")
+    ]
+    for m in more { parts.push((m.0.clone(), m.1.clone())) }
+    made_zip(parts, true)
+}
+
+priv fn read_made_text(d: [u8], options: OfficeOptions) -> str {
+    match (try read_office(d, options)) {
+        .Ok(r) => r.pages[0].content.clone()
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+priv fn text_of_open(styles: str, body: str) -> str { read_made_text(made_open_text(styles, body, []), OfficeOptions {}) }
+
+priv const MADE_LOOKS: str = r"<style:style style:name='B' style:family='text'><style:text-properties fo:font-weight='bold'/></style:style><style:style style:name='I' style:family='text' style:parent-style-name='B'><style:text-properties fo:font-style='italic'/></style:style><style:style style:name='U' style:family='text'><style:text-properties style:text-position='super 58%'/></style:style><style:style style:name='H' style:family='text'><style:text-properties text:display='none'/></style:style>"
+
+test "text of an OpenDocument file with its looks" {
+    assert text_of_open(MADE_LOOKS, "<text:h text:outline-level='2'>Head</text:h><text:p>a <text:span text:style-name='B'>bold</text:span> <text:span text:style-name='I'>both</text:span> x<text:span text:style-name='U'>2<text:span text:style-name='N'>3</text:span></text:span></text:p>")
+        == "## Head\n\na **bold** ***both*** x<sup>23</sup>\n"
+    // spaces in a row are one, others have an element, and a place to divide a word doesn't show
+    assert text_of_open("", "<text:p> a \n  b<text:s text:c='2'/>c<text:tab/>d&#173;e&amp;<text:line-break/>f</text:p>") == "a b c\td\u{0065}&  \nf\n"
+    let hidden = made_open_text(MADE_LOOKS, "<text:p>a<text:span text:style-name='H'>b</text:span></text:p>", [])
+    assert read_made_text(hidden, OfficeOptions {}) == "a\n" && read_made_text(hidden, OfficeOptions { hidden: true }) == "ab\n"
+    // how a word is read comes before it, as in Word files
+    assert text_of_open("", "<text:p><text:ruby><text:ruby-base>B</text:ruby-base><text:ruby-text>r</text:ruby-text></text:ruby></text:p>") == "(r)B\n"
+}
+
+priv fn open_item(t: str) -> str { "<text:list-item><text:p>$t</text:p></text:list-item>" }
+
+priv fn open_cell(t: str, more: str) -> str { "<table:table-cell $more><text:p>$t</text:p></table:table-cell>" }
+
+test "lists of an OpenDocument text" {
+    let styles = "<text:list-style style:name='L'><text:list-level-style-number text:level='1' style:num-suffix='.' style:num-format='1'/><text:list-level-style-bullet text:level='2' text:bullet-char='x'/></text:list-style><text:list-style style:name='M'><text:list-level-style-number text:level='1' style:num-suffix=')' style:num-format='a'/></text:list-style>"
+    assert text_of_open(styles, "<text:list text:style-name='L'>${open_item("a")}<text:list-item><text:p>b</text:p><text:list>${open_item("c")}</text:list></text:list-item></text:list>") == "1. a\n2. b\n   - c\n"
+    // one that goes on, one that starts anew, and one that goes on with a list that is named
+    let two = "<text:list xml:id='l1' text:style-name='L'>${open_item("a")}</text:list><text:p>x</text:p>"
+    assert text_of_open(styles, "$two<text:list text:continue-numbering='true' text:style-name='L'>${open_item("b")}</text:list>") == "1. a\n\nx\n\n2. b\n"
+    assert text_of_open(styles, "$two<text:list text:style-name='L'>${open_item("b")}</text:list>") == "1. a\n\nx\n\n1. b\n"
+    assert text_of_open(styles, "$two<text:list text:style-name='L'>${open_item("b")}</text:list><text:p>y</text:p><text:list text:continue-list='l1' text:style-name='L'>${open_item("c")}</text:list>") == "1. a\n\nx\n\n1. b\n\ny\n\n2. c\n"
+    // an item with a number of its own, and one with the look of another list
+    assert text_of_open(styles, "<text:list text:style-name='L'>${open_item("a")}<text:list-item text:start-value='7'><text:p>b</text:p></text:list-item></text:list>").contains("7. b")
+    assert text_of_open(styles, "<text:list text:style-name='L'>${open_item("a")}<text:list-item text:style-override='M'><text:p>b</text:p></text:list-item></text:list>").contains("b) b")
+}
+
+test "tables of an OpenDocument text" {
+    assert text_of_open("", "<table:table><table:table-header-rows><table:table-row>${open_cell("a", "")}${open_cell("b", "")}</table:table-row></table:table-header-rows><table:table-row>${open_cell("c", "table:number-columns-repeated='2'")}</table:table-row></table:table>") == "| a | b |\n|---|---|\n| c | c |\n"
+    // cells over two columns and over two rows
+    let wide = text_of_open("", "<table:table><table:table-row>${open_cell("a", "table:number-columns-spanned='2'")}<table:covered-table-cell/>${open_cell("b", "table:number-rows-spanned='2'")}</table:table-row><table:table-row>${open_cell("c", "")}${open_cell("d", "")}<table:covered-table-cell/></table:table-row></table:table>")
+    assert wide == "| a |  | b |\n|---|---|---|\n| c | d |  |\n"
+}
+
+test "links, notes, comments, boxes and forms of an OpenDocument text" {
+    assert text_of_open("", "<text:p><text:a xlink:href='http://x.org/'>l</text:a><text:note text:note-class='footnote'><text:note-citation>1</text:note-citation><text:note-body><text:p>n</text:p></text:note-body></text:note></text:p>") == "[l](http://x.org/)[^1]\n\n[^1]: n\n"
+    let said = text_of_open("", "<text:p>a <office:annotation office:name='c'><dc:creator>Ann</dc:creator><text:p>why</text:p></office:annotation>word<office:annotation-end office:name='c'/></text:p>")
+    assert said.contains("- Comment on \"word\" by Ann: why")
+    assert text_of_open("", "<text:p>p<draw:frame><draw:text-box><text:p>box</text:p></draw:text-box></draw:frame></text:p>") == "p\n\nbox\n"
+    assert text_of_open("", "<text:p><draw:frame><draw:image xlink:href='a.png'/><svg:desc>a cat</svg:desc></draw:frame></text:p>").contains("a cat")
+    let mark = "field:type='vnd.oasis.opendocument.field.FORM"
+    assert text_of_open("", "<text:p><field:fieldmark ${mark}CHECKBOX'/>a <field:fieldmark ${mark}CHECKBOX'><field:param field:name='Checkbox_Checked' field:value='true'/></field:fieldmark>b</text:p>") == "☐a ☒b\n"
+    assert text_of_open("", "<text:p><field:fieldmark ${mark}DROPDOWN'><field:param field:name='Dropdown_ListEntry' field:value='one'/><field:param field:name='Dropdown_ListEntry' field:value='two'/><field:param field:name='Dropdown_Selected' field:value='1'/></field:fieldmark></text:p>") == "two\n"
+    // what was deleted while changes were tracked
+    assert text_of_open("", "<text:tracked-changes><text:changed-region><text:deletion><text:p>gone</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>a<text:change/>b</text:p>") == "ab\n"
+}
+
+test "equations and charts of an OpenDocument text" {
+    let object = "<text:p><draw:frame><draw:object xlink:href='./O'/></draw:frame></text:p>"
+    let math = "<math><semantics><mfrac><mi>a</mi><msup><mi>b</mi><mn>2</mn></msup></mfrac><annotation>a over b^2</annotation></semantics></math>"
+    assert read_made_text(made_open_text("", object, [("O/content.xml", math)]), OfficeOptions {}).contains("\\frac{a}{b^{2}}")
+    let chart = "<office:document-content><office:body><office:chart><chart:chart><chart:title><text:p>Sales</text:p></chart:title><table:table><table:table-row>${open_cell("q", "")}${open_cell("n", "")}</table:table-row><table:table-row>${open_cell("1", "")}${open_cell("5", "")}</table:table-row></table:table></chart:chart></office:chart></office:body></office:document-content>"
+    let shown = read_made_text(made_open_text("", object, [("O/content.xml", chart)]), OfficeOptions {})
+    assert shown.contains("*Chart: Sales*") && shown.contains("| q | n |\n|---|---|\n| 1 | 5 |")
+}
+
+test "headers and footers of an OpenDocument text come once" {
+    let styles = "<office:document-styles><office:master-styles><style:master-page style:name='Standard'><style:header><text:p>top</text:p></style:header><style:footer><text:p>end <text:page-number>3</text:page-number></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>"
+    let shown = read_made_text(made_open_text("", "<text:p>a</text:p>", [("styles.xml", styles)]), OfficeOptions {})
+    assert shown.starts_with("top\n\na\n\nend") && !shown.contains("3")
+}
+
+test "OpenDocument texts that LibreOffice must read, and harmful ones" {
+    let locked = "<manifest:manifest><manifest:file-entry><manifest:encryption-data/></manifest:file-entry></manifest:manifest>"
+    assert read_made_text(made_open_text("", "<text:p>a</text:p>", [("META-INF/manifest.xml", locked)]), OfficeOptions {}).contains("password")
+    let empty: Vec<(str, str)> = [("mimetype", "application/vnd.oasis.opendocument.text")]
+    assert read_made_text(made_zip(empty, true), OfficeOptions {}).starts_with("error: ")
+    assert text_of_open("", "<text:section>".repeat(200)).starts_with("error: ")
+    // rows that are repeated, each of which is long
+    let rows = "<table:table><table:table-row table:number-rows-repeated='100000'><table:table-cell><text:p>${"<text:number/>".repeat(1000)}</text:p></table:table-cell></table:table-row></table:table>"
+    assert text_of_open("", rows).contains("repeated too often")
+    // a long value of a form's field that is shown again and again
+    let form = "<office:forms><form:form><form:text form:id='c' form:value='${"&quot;".repeat(1 << 20)}'/></form:form></office:forms>"
+    assert text_of_open("", "$form<text:p>${"<draw:control draw:control='c'/>".repeat(50)}</text:p>").contains("more than 256 MB")
+    // boxes within each other
+    assert text_of_open("", "${"<text:p>a<draw:frame><draw:text-box>".repeat(60)}${"</draw:text-box></draw:frame></text:p>".repeat(60)}").contains("a")
+}

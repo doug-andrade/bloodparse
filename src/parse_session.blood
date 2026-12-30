@@ -45,7 +45,7 @@ pub fn open_session(path: str, config: LiteParseConfig, batch_size: u64) -> Pars
     if is_pdf(path) { return start_session(path, .None, config, batch_size)? }
     check_input(path)?
     check_ported(config)?
-    if reads_directly(path, config)? && parse_office(read_office_file(path)?, config)? is .Some(r) { return office_session(move r, config, batch_size) }
+    if reads_directly(path, config)? && parse_office(path, read_office_file(path)?, config)? is .Some(r) { return office_session(move r, config, batch_size) }
     start_session("", .Some(convert_file(path, config.password, config.svg_linked_pictures)?), without_metadata(config), batch_size)?
 }
 
@@ -56,7 +56,7 @@ pub fn open_data_session(data: [u8], config: LiteParseConfig, batch_size: u64) -
     if is_pdf(name) { return start_session("", .Some(data.to_vec()), config, batch_size)? }
     check_input(name)?
     check_ported(config)?
-    if reads_directly(name, config)? && parse_office(data, config)? is .Some(r) { return office_session(move r, config, batch_size) }
+    if reads_directly(name, config)? && parse_office(name, data, config)? is .Some(r) { return office_session(move r, config, batch_size) }
     start_session("", .Some(convert_data(data, name, config.password, config.svg_linked_pictures)?), without_metadata(config), batch_size)?
 }
 

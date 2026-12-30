@@ -179,7 +179,12 @@ fn office_link(text: str, url: str) -> str { apply_link(text, url.replace("<", "
 /// Reads a Word, Excel or PowerPoint file from memory without LibreOffice. `Unreadable` means that LibreOffice may still
 /// open it.
 pub fn read_office(d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    if is_rtf(d) { return read_rtf(d, options)? }
+    if is_compound_file(d) { return read_old_office(d, options)? }
     let z = ZipPackage.open(d)?
+    if is_open_sheets(mut z, d)? { return read_open_sheets(mut z, d, options)? }
+    if is_open_text(mut z, d)? { return read_open_text_file(mut z, d, options)? }
+    if is_open_slides(mut z, d)? { return read_open_slides(mut z, d, options)? }
     let main = first_of_kind(read_relations(mut z, d, "")?, "officeDocument") ?? "xl/workbook.xml"
     let .Some(s) = z.read_large_xml(d, main)? else { fail bad_package() }
     let x = XmlScan {}

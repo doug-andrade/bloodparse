@@ -76,7 +76,7 @@ pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>
     check_input(path)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
-    if reads_directly(path, config)? && parse_office(read_office_file(path)?, config)? is .Some(r) { return r }
+    if reads_directly(path, config)? && parse_office(path, read_office_file(path)?, config)? is .Some(r) { return r }
     parse_converted(convert_file(path, config.password, config.svg_linked_pictures)?, config, net, health)?
 }
 
@@ -98,7 +98,7 @@ pub fn parse_file_alone(path: str, config: LiteParseConfig, angle: AngleWay) -> 
     if !is_pdf(path) {
         if !((try reads_directly(path, config)) is .Ok(true)) { return .None }
         let data: Option<Vec<u8>> = try read_office_file(path)
-        return match move (try parse_office(data?, config)) { .Ok(r) => move r, .Err(_) => .None }
+        return match move (try parse_office(path, data?, config)) { .Ok(r) => move r, .Err(_) => .None }
     }
     let document = read_document_alone(.File(path.clone()), config, angle)?
     log_reading(document.read, [], config)
@@ -146,7 +146,7 @@ pub fn parse_data_with(data: [u8], config: LiteParseConfig, net: Option<TableNet
     check_input(name)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
-    if reads_directly(name, config)? && parse_office(data, config)? is .Some(r) { return r }
+    if reads_directly(name, config)? && parse_office(name, data, config)? is .Some(r) { return r }
     parse_converted(convert_data(data, name, config.password, config.svg_linked_pictures)?, config, net, OcrServerHealth.new())?
 }
 
@@ -199,12 +199,14 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         // else the threads that send pictures would keep the room of several each
         Pdfium.return_large_blocks()
         let server = s.clone()
+        let url = s.url.clone()
+        let headers = s.headers.clone()
         // The table model's pictures are drawn between those for OCR, so more at once would change them. Duplicate requests are
         // many at once already. And every request holds a thread.
         if config.num_workers == AS_MANY_WORKERS_AS_FIT && net.is_none() && config.ocr_hedge_delays_ms.is_empty() && std.tasks.Tasks.carrier_limit() >= 2 * MOST_REQUESTS_AT_ONCE {
             server.grows_from = .Some(config.ocr_workers(std.tasks.Tasks.width()))
         }
-        return provide { OcrEngine.Server(move server, health) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+        return provide { OcrEngine.Server(move server, health) } { parse_with_cache(.Server(url, headers), input, config, net, range, mut open, mut outside)? }
     }
     if config.ocr_enabled && config.effective_ocr_backend() == .OcriaNano {
         // missing models are an error also if no page needs them, but one in the options comes first
@@ -213,9 +215,18 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         let _ = target_pages(config)?
         if !OnnxRuntime.is_usable() { fail .Ocr("ocria-nano only works in the program bloodparse, not in others that use its library") }
         let dir = try { checked_nano_dir()? } catch { e => fail .Ocr(e.message) }
-        return provide { OcrEngine.Nano(dir) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+        return provide { OcrEngine.Nano(dir.clone()) } { parse_with_cache(.Nano(dir), input, config, net, range, mut open, mut outside)? }
     }
-    provide { OcrEngine.Tesseract(tessdata_dir(config), config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    let dir = tessdata_dir(config)
+    provide { OcrEngine.Tesseract(dir.clone(), config.ocr_data, config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_cache(.Tesseract(dir), input, config, net, range, mut open, mut outside)? }
+}
+
+/// The same with the OCR engine that is in place, which is `reader`, and with the folder for what it reads if there is one.
+priv fn parse_with_cache(move reader: OcrReader, input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, range: Option<PageRange>, mut open: OpenDocument, mut outside: Option<OutsideOcr>) -> ParseResult needs { Pdfium, OcrEngine, OnnxRuntime, GlyphShapes, PageDrawing, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let .Some(dir) = config.ocr_cache else { return parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    if !config.ocr_enabled { return parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    try { make_cache_dir(dir)? } catch { e => fail .Ocr("can't make the folder $dir for what OCR reads: ${e.kind.message()}") }
+    provide { OcrEngine.Cached(dir.clone(), move reader, config.quiet) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
 }
 
 /// The same with the OCR engine that is in place, whichever the configuration names, or with `outside`.
@@ -374,6 +385,8 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         warn_of_tls(config)
         let pages = std.mem.take(mut document.read.pages)
         let read = document.read
+        // what our reader let go of, before PDFium draws pages
+        give_back_memory(pages.len())
         let outcomes = if open.doc.is_some() { [] } else if outside is .Some(_) { outside_outcomes(input, pages, read.flattened, read.known, config, mut outside)? } else { ocr_document(input, pages, read.flattened, read.known, config, mut inputs)? }
         for p in pages {
             if PageDrawing.trouble(p.page_number) is .Some(why) { report.warnings.push(ParseWarning { page_number: .Some(p.page_number.to_u32()), message: "OCR left out the page, as $why" }) }
@@ -661,15 +674,19 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
     if input.len() > most {
         if is_only { fail .Other("bloodparse's own PDF reader can't read this file: it is larger than 1 GB") }
         asked = .Some(std.num.min(if targets is .Some(t) { t.len() } else { std.u64.MAX }, max_pages))
-        if asked is .Some(n) && open.own.is_none() && !is_light_file(input, n) { return .None }
+        // the bytes of a file that aren't in memory yet, but for pictures
+        if !(input is .File(_)) { return .None }
+        most = if asked is .Some(n) && open.own.is_none() && is_light_file(input, n) { MOST_LIGHT_FILE_BYTES } else { MOST_SHARED_FILE_BYTES }
     }
     if repaired {
         if is_only { fail .Other("bloodparse's own PDF reader can't read this file: ${Refusal.Damaged.message()}") }
         return .None
     }
     if open.own.is_none() {
-        open.own = match move (try OwnFile.open(input, config)) {
+        open.own = match move (try OwnFile.open(input, config, most)) {
             .Ok(.Some(f)) => .Some(.Ok(move f))
+            // it may be light for another part, with more pages
+            .Err(.TooLarge) if asked.is_some() => return .None
             .Err(why) => .Some(.Err(why))
             // as PDFium says it of a file that isn't there
             .Ok(.None) => {
@@ -680,7 +697,7 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
     }
     match open.own {
         .Some(.Ok(f)) => {
-            if asked is .Some(n) && !has_light_pages(input.len(), std.num.min(n, f.page_count())) {
+            if asked is .Some(n) && f.held_len() > MOST_SHARED_FILE_BYTES && !has_light_pages(input.len(), std.num.min(n, f.page_count())) {
                 open.own = .None
                 return .None
             }

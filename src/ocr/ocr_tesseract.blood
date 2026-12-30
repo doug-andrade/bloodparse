@@ -12,8 +12,8 @@ priv const MIN_CONFIDENCE: f32 = 0.3
 priv struct LanguageData { checked: Map<str, Option<str>> }
 
 /// Reads pages with Tesseract, whose language data is in the folder `data_dir`. What isn't there yet is downloaded.
-/// `workers` is the most threads that read at once: where there are fewer pages, they share the lines of a page.
-pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs { Tesseract, http.Client, std.tasks.Tasks, std.sys.Fs } {
+/// `which` says which data that is. `workers` is the most threads that read at once: where there are fewer pages, they share the lines of a page.
+pub layer OcrEngine.Tesseract(move data_dir: str, which: OcrData, workers: u64): OcrEngine needs { Tesseract, http.Client, std.tasks.Tasks, std.sys.Fs } {
     let data: std.sync.Shared<std.sync.Mutex<LanguageData>> = std.sync.Shared.new_mutex<LanguageData>(LanguageData { checked: Map.new() });
     // Tesseract turns a page into black and white first, so it needs no colors
     fn prefers_grayscale() -> bool { true }
@@ -21,11 +21,11 @@ pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
         let kept = OcrKept {}
         defer close_tesseract(mut kept)
-        let languages = check_languages(data, data_dir, options.language)?
+        let languages = check_languages(data, data_dir, which, options.language)?
         read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
     }
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
-        let languages = check_languages(data, data_dir, options.language)?
+        let languages = check_languages(data, data_dir, which, options.language)?
         read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
     }
     fn close_kept(mut kept: OcrKept) { close_tesseract(mut kept) }
@@ -35,14 +35,14 @@ pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs
 pub struct LoadedTesseract { priv handle: TessH, priv languages: str }
 
 /// Tesseract's names for the wanted languages, whose data is there afterwards.
-priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, wanted: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
+priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, which: OcrData, wanted: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
     let languages = normalize_languages(wanted)
     for language in languages.split("+") {
         // the other pages wait here for the download
         let failure = std.sync.Shared.with_mutex<LanguageData, Option<str>>(data, |mut d: LanguageData| {
             if !d.checked.contains(language) {
                 let found: Option<str> = .None
-                if (try ensure_language(data_dir, language)) is .Err(e) { found = .Some(e.message.clone()) }
+                if (try ensure_language(data_dir, which, language)) is .Err(e) { found = .Some(e.message.clone()) }
                 d.checked.insert(language.clone(), move found)
             }
             d.checked.lookup(language) ?? .None
@@ -83,10 +83,10 @@ priv fn normalize_languages(languages: str) -> str {
 }
 
 /// The folder with the language data: the configured one, else the one that TESSDATA_PREFIX names, else the one that
-/// LiteParse uses too.
+/// LiteParse uses too. The files of both sets have the same names, so those of the fast one are in a folder `fast` in it.
 pub fn tessdata_dir(c: LiteParseConfig) -> str needs { std.sys.Env } {
-    if c.tessdata_path is .Some(dir) { return dir.clone() }
-    std.sys.Env.var("TESSDATA_PREFIX") ?? default_tessdata_dir(std.os.target() == .MacOs)
+    let dir = c.tessdata_path.clone() ?? std.sys.Env.var("TESSDATA_PREFIX") ?? default_tessdata_dir(std.os.target() == .MacOs)
+    if c.ocr_data == .Fast { std.path.join(dir, "fast") } else { dir }
 }
 
 priv fn default_tessdata_dir(macos: bool) -> str needs { std.sys.Env } {
@@ -99,25 +99,30 @@ priv fn default_tessdata_dir(macos: bool) -> str needs { std.sys.Env } {
     if cache is .Some(c) { std.path.join(c, "tessdata") } else { "tessdata" }
 }
 
-/// Makes sure that `dir` has the data of a language.
-priv fn ensure_language(dir: str, language: str) needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
+/// Makes sure that `dir` has the data of a language, of the set `which`.
+priv fn ensure_language(dir: str, which: OcrData, language: str) needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
     let path = std.path.join(dir, "$language.traineddata")
     if has_file(path) { return }
     let hash = ""
-    for f in TESSDATA_FILES { if f.0 == language { hash = f.1.clone() } }
+    if which == .Fast {
+        for f in TESSDATA_FAST_FILES { if f.0 == language { hash = f.1.clone() } }
+    } else {
+        for f in TESSDATA_FILES { if f.0 == language { hash = f.1.clone() } }
+    }
     if hash.is_empty() {
         fail OcrFailure { message: "there is no Tesseract data for language \"$language\": neither $path nor a file to download" }
     }
     let turn = wait_for_turn(std.path.parent(path) ?? ".", path)
-    let got = try download_language(language, hash, path)
+    let got = try download_language(which, language, hash, path)
     if move turn is .Some(fd) { let _ = try std.sys.Fs.close(move fd) }
     got?
 }
 
 /// Downloads the data of a language, whose file has this hash, to `path`, unless it is there by now.
-priv fn download_language(language: str, hash: str, path: str) needs { http.Client, std.sys.Fs } fails { OcrFailure } {
+priv fn download_language(which: OcrData, language: str, hash: str, path: str) needs { http.Client, std.sys.Fs } fails { OcrFailure } {
     if has_file(path) { return }
-    let url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/$language.traineddata"
+    let files = if which == .Fast { "tessdata_fast/$TESSDATA_FAST_COMMIT" } else { "tessdata_best/$TESSDATA_COMMIT" }
+    let url = "https://raw.githubusercontent.com/tesseract-ocr/$files/$language.traineddata"
     // Blood's TLS is unaudited, so the file has to prove itself
     let bytes = download(url, MAX_LANGUAGE_BYTES) catch { e => fail download_failure(language, url, path, e.message) }
     if git_hash(bytes) != hash { fail download_failure(language, url, path, "the file isn't the one expected") }

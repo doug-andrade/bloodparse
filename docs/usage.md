@@ -13,13 +13,13 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file, without
-LibreOffice and in milliseconds.
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`, `.ppt`) are read straight from the file, without LibreOffice and in milliseconds.
+So are RTF files (`.rtf`), OpenDocument texts, spreadsheets and presentations (`.odt`, `.ott`, `.ods`, `.ots`, `.odp`, `.otp`) and CSV and TSV files.
 
 An Office file doesn't say where its words stand. So in JSON each page has the text that `--format text` gives and an empty list
 `text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is
-one. `total_pages` counts them without the hidden ones. `width` and `height` are those of the slides, or of the first page of a Word
-document. They are 0 for a sheet, and where the file doesn't say them.
+one. `total_pages` counts them without the hidden ones. `width` and `height` are those of the slides of a `.pptx` file, or of the
+first page of a `.docx` file, and 0 for all others.
 
 The JSON has `"has_places": false` then, which it doesn't have otherwise (`result.has_places` in Python, `result.hasPlaces` in Node),
 and the command line says so on stderr, once for a batch, unless `--quiet` is given. In the packages, code that looks into `text_items` / `textItems` of such a page gets a warning:
@@ -39,6 +39,15 @@ numbers that Word gives them, and tables, links, quotes, bold and italic text ar
 Text boxes and the numbers of charts come after the paragraph they belong to. Each header comes once, at the start, and each footer once after the text,
 without page numbers. Then come footnotes and endnotes, and comments with the words they are about.
 
+Files of Word 97 to 2003 (`.doc`) are read the same way. Those of Word 95 and before, and those with a password, still go to LibreOffice.
+Fields such as the name of the file or the date show what was saved in it. Equations in them are pictures.
+
+RTF files (`.rtf`) are read the same way. Those with Chinese, Japanese or Korean text in an old encoding, as programs before Unicode
+wrote it, still go to LibreOffice.
+
+OpenDocument texts (`.odt`, `.ott`) are read the same way too. Those with a password go to
+LibreOffice.
+
 Changes that are tracked are read as accepted. Hidden text is left out; `--include-hidden` reads it.
 
 ### Excel
@@ -57,6 +66,13 @@ with a name, or where Excel and LibreOffice give different results, LibreOffice 
 is also so for a total without a number format over cells with a currency, a date or a percentage: give the total a format of its own.
 If LibreOffice isn't installed, the formulas themselves are shown then, with a message that says so.
 
+Files of Excel 97 to 2003 (`.xls`) are read the same way. Those of Excel 95 and before, and those with a password, still go to LibreOffice.
+Formulas show the results that were saved in the file, where LibreOffice worked them out anew, so `TODAY()` is the day it was saved. One
+without a result shows `=?` if LibreOffice isn't there to work it out. The descriptions of pictures aren't read.
+
+OpenDocument spreadsheets (`.ods`, `.ots`), as LibreOffice and Google Sheets save them, are read the same way too. Everything looks as
+the file says that it was shown, dates included.
+
 ### PowerPoint
 Each slide is a page. Its title is a heading; a slide without one is called "Slide 7" in Markdown. Then come its texts, from the
 top and from the left, with bullets and numbers as the slide, its layout or its master has them, and tables, links and equations.
@@ -66,8 +82,21 @@ their own, then comments with who wrote them.
 The number and date of each slide are left out, and a footer comes only once. Hidden slides are left out with a note that says so,
 and so are hidden shapes; `--include-hidden` reads both.
 
+Files of PowerPoint 97 to 2003 (`.ppt`) are read the same way. Those of PowerPoint 95 and before, and those with a password, still go to LibreOffice.
+Charts and equations in them are pictures.
+
+OpenDocument presentations (`.odp`, `.otp`) are read the same way too, with the numbers of their charts. Those with a password go to LibreOffice.
+
+### CSV and TSV
+The whole file is one page with one table, whose first line is the header. Lines with one value above it become paragraphs, and after
+empty lines, lines of another shape start a new table. Every value stays as the file has it: `00123` keeps its zeros and `=1+1` isn't worked out.
+Only `="00123"` loses its `="`, as in Excel. Empty lines and columns are left out.
+
+Values may be separated by commas, semicolons, tabs or `|`: the one that fits the first 100 lines best is taken, or what a first line such as
+`sep=;` says. In a `.tsv` file they are tabs. Text is UTF-8, UTF-16 if the file starts with its mark, or else Windows-1252, and then a note says so.
+
 ### All others
-LibreOffice makes a PDF of an OpenDocument, RTF, CSV or older Word, Excel or PowerPoint file first, as in LiteParse. Install it with
+LibreOffice makes a PDF of OpenDocument drawings and of Office files of 1995 and before first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.
@@ -101,6 +130,13 @@ for others. If several programs need it at the same time, one downloads it and t
 `TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
 isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
 `--ocr-language fra` reads French, and `--ocr-language fra+eng` both.
+
+### With smaller language data
+`--ocr-data fast` takes the files of [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) in place of those, also by the
+same people. They are smaller, 4 MB for English, and need less memory. Scans take about half the processor time, and digital
+PDFs, of which OCR reads only some pages, about a third less. A single page gains less in seconds, as it is then read on one processor core. On ordinary pages they were as
+good in our tests, which were in English only. On old scans the order of the text was worse, and in tiny print fewer words were right. They are kept in the
+folder `fast` of the one that the other files are in, also where `--tessdata-path` names that. They are downloaded and checked in the same way.
 
 ### With ocria-nano
 
@@ -142,6 +178,18 @@ trust. For a server elsewhere, use a tunnel, such as `ssh -L`, and the tunnel's 
 Unlike in LiteParse, `HTTP_PROXY` and `HTTPS_PROXY` are ignored, and the headers `Host`, `Content-Length` and
 `Transfer-Encoding` can't be set, so a server that goes by the host name needs that name in the URL. What else differs a
 little is listed in [ROADMAP.md](../ROADMAP.md#small-differences-from-liteparse-that-are-left).
+
+### Keeping what OCR read
+`--ocr-cache DIR` keeps what the engine or the server read of each picture in a folder, and looks there first the next time. So
+the same pages take a fraction of the time when they are parsed again, in another format or with other pages beside them, and a
+run that broke off goes on where it was. The output is the same. It works with every engine, and several programs can share a folder.
+
+The pages are still drawn, as the picture says whether anything changed. Other language data, another resolution or language, another
+address or header for the server, or another version of bloodparse, has pages read anew. What these don't tell, such as another model behind the
+same address, isn't noticed: take a new folder then. Pages that failed aren't kept.
+
+**The files have the text of your documents.** Only you can read them, also in a folder that others may look into. Nothing is ever
+deleted from the folder. It takes up to a few hundred KB for a page of dense text, and most pages far less. Delete it whenever you like.
 
 ## Several files at once
 On Linux, in a folder of 300 files or more, `batch-parse` reads small files at once where cores are free, if they need neither PDFium nor OCR nor
@@ -188,8 +236,8 @@ give something else, that is a bug, so please report it. `--pdf-reader blood` re
 
 Some things still need PDFium: the pictures for OCR, screenshots and table models, and the options for form fields,
 annotations, image files and most other extras. With `auto`, PDFium does all that. `blood` refuses it, but for the pictures for OCR, which
-PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium,
-but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
+PDFium draws there too. Our reader holds the file in memory, a large one without its pictures, and PDFium doesn't. So `auto` leaves files to PDFium that have more than 8 MB
+besides their pictures, but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
 counts for the pages that are asked for: one page of a manual is PDFium's. Bytes that are in memory anyway, as when they come from stdin, go to our reader up to 256 MB. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
 with very many characters or lines take more, up to 18 MB in our tests. The packages also ask PDFium for the number of pages and the bookmarks before they read in batches, and it
 looks for what a damaged file has lost, with each setting. An installed table model and `LITEPARSE_FONT_DB_DIR` need PDFium for every page. Among the pages that go to PDFium are those with filled-in form fields and with vertical text.

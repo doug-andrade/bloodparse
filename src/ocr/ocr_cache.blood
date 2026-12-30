@@ -1,0 +1,197 @@
+/// Keeps what OCR read in a folder (`ocr_cache`), so that the same picture of a page isn't read twice: when a document is
+/// parsed again, with other pages or another format, or after a run that broke off. LiteParse has nothing like it.
+///
+/// A file in the folder is named after a hash of the picture and of all that can change what is read from it. It starts with
+/// a hash of its own text, so one that is damaged counts as missing.
+namespace bloodparse;
+
+/// Part of every name, so a new version of this program, whose engines may read otherwise, starts anew.
+/// `ocr_cache_tests.blood` checks that it is the version in package.blood.
+priv const CACHE_VERSION: str = "0.1.2"
+
+/// Which engine reads, as far as the files' names have to tell.
+pub enum OcrReader {
+    /// The folder with the language data.
+    Tesseract(str)
+    /// The folder with the models.
+    Nano(str)
+    /// The address, and the headers, which may choose a model.
+    Server(str, Vec<HttpHeader>)
+}
+
+@derive(std.Json)
+priv struct CachedReading { reading: OcrResultJson, line: Option<u64> = .None }
+
+/// The engine below it, but for pictures it has read before.
+pub layer OcrEngine.Cached(move dir: str, move reader: OcrReader, quiet: bool): OcrEngine needs { OcrEngine, std.sys.Fs, std.sys.Stdio } {
+    let warned: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    fn prefers_grayscale() -> bool { OcrEngine.prefers_grayscale() }
+    fn replaces_good_text() -> bool { OcrEngine.replaces_good_text() }
+    fn waits_elsewhere() -> bool { OcrEngine.waits_elsewhere() }
+    fn grows() -> bool { OcrEngine.grows() }
+    fn at_once() -> u64 { OcrEngine.at_once() }
+    fn has_room() -> bool { OcrEngine.has_room() }
+    fn has_room_soon() -> bool { OcrEngine.has_room_soon() }
+    fn picture_drawn(bytes: u64) { OcrEngine.picture_drawn(bytes) }
+    fn picture_dropped(bytes: u64) { OcrEngine.picture_dropped(bytes) }
+    fn close_kept(mut kept: OcrKept) { OcrEngine.close_kept(mut kept) }
+    fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
+        let name = cache_name(reader, image, options)
+        if name is .Some(n) && readings_in(std.path.join(dir, n)) is .Some(found) { return found }
+        let read = OcrEngine.recognize(image, options)?
+        keep_readings(dir, if name.is_some() { name } else { cache_name(reader, image, options) }, read, warned, quiet)
+        read
+    }
+    fn recognize_next(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
+        let name = cache_name(reader, image, options)
+        if name is .Some(n) && readings_in(std.path.join(dir, n)) is .Some(found) { return found }
+        let read = OcrEngine.recognize_next(image, options, mut kept)?
+        keep_readings(dir, if name.is_some() { name } else { cache_name(reader, image, options) }, read, warned, quiet)
+        read
+    }
+    fn recognize_last(move image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
+        let name = cache_name(reader, image, options)
+        if name is .Some(n) && readings_in(std.path.join(dir, n)) is .Some(found) {
+            OcrEngine.picture_dropped(image.data.len())
+            return found
+        }
+        // the first run downloads the language data only now, and its picture is gone afterwards
+        if name.is_none() {
+            let read = OcrEngine.recognize_next(image, options, mut kept)?
+            keep_readings(dir, cache_name(reader, image, options), read, warned, quiet)
+            return read
+        }
+        let read = OcrEngine.recognize_last(move image, options, mut kept)?
+        keep_readings(dir, name, read, warned, quiet)
+        read
+    }
+}
+
+/// Makes the folder. Only its owner may look into one that is new, as the files have the text of documents.
+fn make_cache_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dir))) is .Ok(s) {
+        if s.kind == .Dir { return }
+    }
+    let parent = std.path.parent(dir) ?? ""
+    if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+    match (try std.sys.Fs.create_dir_mode(dir, 0o700)) {
+        .Ok(_) => {}
+        // another program made it in the meantime, or it is a file
+        .Err(e) => if !((try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dir))) is .Ok(s) && s.kind == .Dir) { fail e }
+    }
+}
+
+/// The name of the file for this picture, or `.None` if the engine's data isn't there or can't be read.
+priv fn cache_name(reader: OcrReader, image: OcrPixels, options: OcrOptions) -> Option<str> needs { std.sys.Fs } {
+    let h = std.crypto.Blake2b.new()
+    add_text(mut h, CACHE_VERSION)
+    match reader {
+        .Tesseract(dir) => {
+            add_text(mut h, "tesseract")
+            let languages = normalize_languages(options.language)
+            add_text(mut h, languages)
+            for l in languages.split("+") { add_sample(mut h, std.path.join(dir, "$l.traineddata"))? }
+        }
+        .Nano(dir) => {
+            add_text(mut h, "ocria-nano")
+            let entries = (try std.sys.Fs.list(dir)).ok()?
+            let names = entries.filter { e => e.name.ends_with(".onnx") || e.name.ends_with(".txt") || e.name.ends_with(".json") }.map { e => e.name.clone() }
+            names.sort()
+            for n in names {
+                add_text(mut h, n)
+                add_sample(mut h, std.path.join(dir, n))?
+            }
+        }
+        .Server(url, headers) => {
+            add_text(mut h, "server")
+            add_text(mut h, url)
+            add_text(mut h, "${headers.len()}")
+            for sent in headers {
+                add_text(mut h, sent.name)
+                add_text(mut h, sent.value)
+            }
+        }
+    }
+    add_text(mut h, options.language)
+    let names: Vec<str> = []
+    for n in options.request_fields.keys() { names.push(n.clone()) }
+    names.sort()
+    add_text(mut h, "${names.len()}")
+    for n in names {
+        add_text(mut h, n)
+        add_text(mut h, options.request_fields.lookup(n) ?? "")
+    }
+    let s = options.staying
+    add_text(mut h, "${options.dpi} ${options.tiling} ${options.native_text} ${s.letters} ${s.reach ?? -1.0} ${s.boxes.len()}")
+    for b in s.boxes { add_text(mut h, "${b[0]} ${b[1]} ${b[2]} ${b[3]}") }
+    add_text(mut h, "${image.width} ${image.height} ${image.grayscale} ${image.dpi}")
+    h.update(image.data)
+    .Some("${cache_hex(h.finish(), 32)}.json")
+}
+
+/// With its length before it, so that two texts can't pass for others of the same letters.
+priv fn add_text(mut h: std.crypto.Blake2b, s: str) {
+    h.update(std.bytes.of_str("${s.len()}:"))
+    h.update(std.bytes.of_str(s))
+}
+
+/// Pieces of the file from all over it, with its length. Data that was trained again differs everywhere, and reading 15 MB
+/// for each page would take longer than some pages do.
+priv fn add_sample(mut h: std.crypto.Blake2b, path: str) -> Option<()> needs { std.sys.Fs } {
+    let fd = (try std.sys.Fs.open(path, .ReadNonBlock)).ok()?
+    defer std.sys.Fs.close_quiet(move fd)
+    let len = (try std.sys.Fs.size(fd)).ok()?
+    add_text(mut h, "$len")
+    let piece = std.bytes.Bytes.new()
+    for i in 0..SAMPLES {
+        piece.clear()
+        let _ = (try std.sys.Fs.read_at(fd, len / SAMPLES * i, SAMPLE_BYTES, mut piece)).ok()?
+        h.update(piece.view_of())
+    }
+    .Some(())
+}
+
+priv const SAMPLES: u64 = 16
+priv const SAMPLE_BYTES: u64 = 4096
+
+priv fn cache_hex(bytes: [u8], count: u64) -> str {
+    let out = ""
+    for b in bytes[0..count] { out.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    out
+}
+
+/// What the file holds, or `.None` if it isn't there or not as it was written.
+priv fn readings_in(path: str) -> Option<Vec<OcrResult>> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(path)).ok()?
+    let parts = (try text.split_once("\n")).ok()?
+    if parts.before != sum_of(parts.after) { return .None }
+    let kept: Vec<CachedReading> = (try std.json.decode<Vec<CachedReading>>(parts.after)).ok()?
+    let out: Vec<OcrResult> = []
+    for k in kept {
+        let r = k.reading.result()
+        r.line = k.line
+        out.push(r)
+    }
+    .Some(out)
+}
+
+priv fn sum_of(body: str) -> str { cache_hex(std.crypto.blake2b_512(std.bytes.of_str(body)), 16) }
+
+priv fn keep_readings(dir: str, name: Option<str>, read: Vec<OcrResult>, warned: std.sync.Atomic<bool>, quiet: bool) needs { std.sys.Fs, std.sys.Stdio } {
+    let .Some(n) = name else { return }
+    let body = std.json.encode(read.map { r => CachedReading { reading: OcrResultJson.from_result(r), line: r.line } })
+    // whole or not at all, also with several programs at once
+    if (try write_private(std.path.join(dir, n), std.bytes.of_str("${sum_of(body)}\n$body"))) is .Err(e) {
+        if !quiet && !warned.swap(true, .SeqCst) { std.sys.Stdio.eprintln("$LOG_PREFIX warning: can't keep what OCR read in $dir: ${e.kind.message()}") }
+    }
+}
+
+/// Writes a file that only its owner may read, also in a folder that others may look into.
+priv fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o600)?
+    if (try f.write_all(bytes)) is .Err(e) {
+        f.abort()
+        fail e
+    }
+    f.commit()?
+}

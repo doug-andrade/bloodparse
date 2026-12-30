@@ -5,10 +5,61 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 0.1.2 - 2026-12-30
 
+### Added
+- Excel files whose formulas have no saved results, as scripts write them: common formulas, such as SUM, IF and VLOOKUP, are worked
+  out without LibreOffice. A file with any other formula still goes to LibreOffice
+- `--ocr-data fast`, and `ocr_data` and `ocrData` in the Python and Node packages: the built-in OCR reads with Tesseract's smaller language
+  data. Scans take about half the processor time, and less memory, with a download of 4 MB in place of 15 for English. It is worse on old scans and tiny print,
+  so the default stays as it was
+- `--ocr-cache DIR` (`ocr_cache` in Python, `ocrCache` in Node) keeps what OCR read in a folder of your choice, so that parsing the same
+  pages again takes a fraction of the time: 25 scanned pages took 24.8 seconds and then 0.4. Off by default, as the files have the text
+  of your documents
+
+### Changed
+- JSON of Word, Excel and PowerPoint files comes straight from the file, as Markdown and text do, in milliseconds and without LibreOffice.
+  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer text items**, as such a file
+  doesn't say where its words stand. It says `"has_places": false` then, and the packages warn who looks for them: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
+  "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
+  LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
+- **Older Office files (`.doc`, `.xls`, `.ppt`), RTF, OpenDocument (`.odt`, `.ods`, `.odp`), CSV and TSV files are read directly too,** in milliseconds and
+  without LibreOffice. Headings, lists with their numbers, tables, links, notes and comments are kept, as in `.docx`, `.xlsx` and `.pptx` files.
+  `--office-reader libreoffice` gives what it gave before, and files of Office 95 and before still need LibreOffice. In seconds:
+  - a typical `.doc` file takes 0.002 where it took 0.41, a `.ppt` 0.002 where it took 0.45, an `.odp` 0.003 where it took 0.64, and an
+    `.odt` 0.002 where it took 0.58
+  - an `.xls` file of 4.7 MB takes 0.02 in place of 13, and 25 MB of memory in place of 200. Tables wider than a page come out whole, and
+    formulas show the results saved in the file
+  - an `.ods` file of 60,000 rows takes 0.2 in place of 13, and 48 MB in place of 325
+  - an RTF report of 2.9 MB takes 0.02 in place of 7, and 12 MB in place of 237
+  - a CSV file of 50,000 lines takes 0.03 in place of 7, and 15 MB in place of 227. Every value stays as it is in the file, where columns ran
+    together, long numbers lost digits and `00123` became `123`. Semicolons, tabs, `|`, UTF-16 and Windows-1252 work too
+
 ### Fixed
 - With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
   most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
   and the number stays at the first one for the rest of the run
+- A number of 16 digits in an Excel file that is just under a 5 at its end, such as 0.7030407620656315, is shown as Excel shows it,
+  0.703040762065631 and not ...632
+- Ticked and empty boxes of older forms in Word files, and what was chosen from a list, no longer vanish from Markdown and text where the
+  program that saved the file also marked an empty text for them
+
+### Speed
+- The package for the browser reads PDFs with bloodparse's own reader by default, with the same output: in Node the 11 PDFs of the
+  benchmark take 27 to 57% of the processor time to plain text, and 500 other real files 59% (72% to Markdown). Small files that our
+  reader has to leave to PDFium take about 5% longer. `pdfReader: "pdfium"` goes back to PDFium
+- Table models and ocria-nano take less processor time and memory, with the same output: a scanned page of the tests went from 1.7 to
+  1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a table model from 470 to 350 MB
+- On Linux, `batch-parse` reads small files at once by itself in folders of 300 files or more, for 2 to 4 MB more memory. 500 PDFs of a
+  few pages to Markdown took 0.8 s in place of 2.3 on 4 cores. Folders of longer files take as long as before
+- A PDF with the same logo, or note in the margin that is a picture, on page after page isn't read by the built-in OCR for it on each:
+  NIST SP 800-53 with its 492 pages takes under half the time. Few files gain
+- The built-in OCR takes 15 to 23% less processor time, with the same words, places and confidences
+- The command `bloodparse` that `pip` installs starts several times faster
+- Programs that start at the same time, such as one for each document in Python or Node, download Tesseract's file for a language
+  once and not once each
+- PDFs of more than 8 MB that are mostly pictures, such as papers with photos, are read by bloodparse's own reader too, with the same
+  output
+- Less memory on Linux: what PDFium lets go of is given back at once. With OCR, 39 large PDFs took 10% less in all and none took more, and with
+  PDFium's reader digital PDFs take 9 to 28% less, for 1 to 4% more processor time
 
 ## 0.1.1 - 2026-12-30
 

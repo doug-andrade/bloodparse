@@ -35,6 +35,8 @@ test "the folder with the language data" {
     provide { std.sys.Env.Fixed(env_of([("TESSDATA_PREFIX", "/prefix"), ("HOME", "/home/me")])?) } {
         assert tessdata_dir(c) == "/custom/tessdata"
         assert tessdata_dir(LiteParseConfig {}) == "/prefix"
+        assert tessdata_dir(LiteParseConfig { tessdata_path: .Some("/custom/tessdata"), ocr_data: .Fast }) == "/custom/tessdata/fast"
+        assert tessdata_dir(LiteParseConfig { ocr_data: .Fast }) == "/prefix/fast"
         assert default_tessdata_dir(false) == "/home/me/.tesseract-rs/tessdata"
         assert default_tessdata_dir(true) == "/home/me/Library/Application Support/tesseract-rs/tessdata"
     }
@@ -50,7 +52,7 @@ test "the folder with the language data" {
 
 /// Why there is no data for the language, or nothing if there is.
 priv fn why_missing(dir: str, language: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } {
-    if (try ensure_language(dir, language)) is .Err(e) { e.message } else { "" }
+    if (try ensure_language(dir, .Best, language)) is .Err(e) { e.message } else { "" }
 }
 
 test "data that is there is not downloaded" {
@@ -77,6 +79,14 @@ test "a download that isn't the file expected is not kept" {
         assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/eng.traineddata")
         assert !std.sys.Fs.exists("/data/eng.traineddata")?
         assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "the fast data is asked for where it is" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_fast/$TESSDATA_FAST_COMMIT/eng.traineddata", 200, "not it")
+        let why = if (try ensure_language("/data/fast", .Fast, "eng")) is .Err(e) { e.message } else { "" }
+        assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/fast/eng.traineddata")
     }
 }
 
@@ -188,7 +198,7 @@ priv fn read_words_once(data_dir: str, languages: str, image: OcrPixels, dpi: f3
 }
 
 test "Tesseract reads a scan" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1) } {
         assert OcrEngine.prefers_grayscale()
         let image = picture_of("receipt_scan.pdf")?
         let words = OcrEngine.recognize(image, OcrOptions { language: "en", dpi: 150.0 })?
@@ -217,7 +227,7 @@ test "threads that share the lines of a page change nothing" {
 }
 
 test "Tesseract's failures are errors" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1) } {
         let options = OcrOptions { language: "eng", dpi: 150.0 }
         let empty = try OcrEngine.recognize(OcrPixels { data: [], width: 0, height: 0, grayscale: true, dpi: 150.0 }, options)
         assert empty is .Err(e) && e.message == "Invalid dimensions"

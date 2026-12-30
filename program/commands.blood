@@ -39,6 +39,10 @@ struct ParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
+    @cli.Command(default: "best") ocr_data: str = "best"
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse
@@ -93,7 +97,7 @@ struct ParseCommand {
     extract_vector_graphics: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
+    /// What reads Office and CSV files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
@@ -119,6 +123,10 @@ struct BatchParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
+    @cli.Command(default: "best") ocr_data: str = "best"
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse per file
@@ -165,7 +173,7 @@ struct BatchParseCommand {
     extract_content_bounds: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
+    /// What reads Office and CSV files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
@@ -321,6 +329,13 @@ priv fn backend(name: Option<str>) -> Option<OcrBackend> fails { CommandError } 
     }
 }
 
+priv fn ocr_data(s: str) -> OcrData fails { CommandError } {
+    let name = std.text.ascii_lower_str(s)
+    if name == "best" { return .Best }
+    if name == "fast" { return .Fast }
+    fail .Usage("invalid value '$s' for '--ocr-data <OCR_DATA>': expected best or fast")
+}
+
 priv fn office_reader(s: str) -> OfficeReader fails { CommandError } {
     let name = std.text.ascii_lower_str(s)
     if name == "auto" { return .Auto }
@@ -353,8 +368,10 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         target_pages: c.target_pages.clone()
         continue_on_page_error: c.continue_on_page_error
@@ -399,8 +416,10 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         continue_on_page_error: c.continue_on_page_error
         dpi: c.dpi

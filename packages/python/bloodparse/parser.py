@@ -63,6 +63,8 @@ class BloodParse:
         ocr_page_request_fields: Optional[Dict[int, Dict[str, str]]] = None,
         ocr_language: Optional[str] = None,
         tessdata_path: Optional[str] = None,
+        ocr_data: Optional[str] = None,
+        ocr_cache: Optional[Union[str, Path]] = None,
         ocr_backend: Optional[str] = None,
         max_pages: Optional[int] = None,
         target_pages: Optional[str] = None,
@@ -125,6 +127,14 @@ class BloodParse:
                 (default: none)
             ocr_language: Language code for OCR (e.g., "eng", "fra")
             tessdata_path: Path to tessdata directory for Tesseract
+            ocr_data: Language data for Tesseract: ``"best"``, or ``"fast"``,
+                smaller files that read scans in about half the processor
+                time, but old scans and tiny print worse. Those are in the folder ``fast`` of
+                ``tessdata_path``. Default ``"best"``.
+            ocr_cache: Folder that keeps what OCR read, so that parsing the
+                same pages again takes a fraction of the time. It is made if
+                it isn't there. Its files have the text of your documents,
+                and nothing deletes them. Default: none
             ocr_backend: Built-in OCR engine when no ``ocr_server_url`` is set:
                 ``"tesseract"`` or ``"ocria-nano"``, which needs LlamaIndex's
                 models. Default: ocria-nano where those are installed
@@ -220,7 +230,7 @@ class BloodParse:
             svg_linked_pictures: Let SVG files show pictures out of other files
                 on this computer. Only for SVG files you trust. LiteParse
                 always shows them. Default False.
-            office_reader: What reads Word, Excel and PowerPoint files. ``"auto"`` reads them
+            office_reader: What reads Office and CSV files. ``"auto"`` reads them
                 directly, which takes milliseconds: one page for a document, a page for each sheet
                 or slide, each with its text and no ``text_items``. For whatever needs pages it has
                 LibreOffice make a PDF, which takes seconds. ``"libreoffice"`` always does, as LiteParse, and

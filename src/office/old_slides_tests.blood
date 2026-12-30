@@ -1,0 +1,150 @@
+/// Small .ppt files made up here.
+namespace bloodparse;
+
+/// A record of this kind and number. One that holds others says so in its head.
+priv fn ppt_record(kind: u64, number: u64, holds_others: bool, body: [u8]) -> Vec<u8> {
+    one_after_another([made16([number << 4 | (if holds_others { 15 } else { 0 }), kind]), made32([body.len()]), body.to_vec()])
+}
+
+priv fn ppt_group(kind: u64, number: u64, parts: Vec<Vec<u8>>) -> Vec<u8> { ppt_record(kind, number, true, one_after_another(parts)) }
+
+priv fn ppt_words(kind: u64, number: u64, t: str) -> Vec<u8> {
+    let units: Vec<u64> = []
+    for u in std.utf16.utf8_to_utf16(t) { units.push(u.to_u64()) }
+    ppt_record(kind, number, false, made16(units))
+}
+
+/// A text of this kind, and what follows it.
+priv fn ppt_said(kind: u64, t: str, more: Vec<Vec<u8>>) -> Vec<u8> { one_after_another([ppt_record(0xF9F, 0, false, made32([kind])), ppt_words(0xFA0, 0, t), one_after_another(more)]) }
+
+/// A shape of this type at this height, 100 high and wide. `holder` is the kind of its placeholder, or 0.
+priv fn ppt_shape(shape: u64, top: u64, holder: u64, parts: Vec<Vec<u8>>) -> Vec<u8> {
+    let data = if holder == 0 { no_change() } else { ppt_group(0xF011, 0, [ppt_record(0xBC3, 0, false, one_after_another([made32([0]), made16([holder, 0])]))]) }
+    ppt_group(0xF004, 0, [ppt_record(0xF00A, shape, false, made32([1, 0xA00])), ppt_record(0xF010, 0, false, made16([top, 0, 100, top + 100])), data, one_after_another(parts)])
+}
+
+priv fn ppt_box(top: u64, holder: u64, text: Vec<u8>) -> Vec<u8> { ppt_shape(202, top, holder, [ppt_group(0xF00D, 0, [text.clone()])]) }
+
+/// The shape that a group starts with, which stands for the group.
+priv fn ppt_first(options: Vec<u8>) -> Vec<u8> { ppt_group(0xF004, 0, [ppt_record(0xF00A, 0, false, made32([1, 1])), options.clone()]) }
+
+priv fn ppt_drawn(shapes: Vec<Vec<u8>>) -> Vec<u8> { ppt_group(0x40C, 0, [ppt_group(0xF002, 0, [ppt_group(0xF003, 0, [ppt_first(no_change()), one_after_another(shapes)])])]) }
+
+/// A slide with the master 7, and notes with this number.
+priv fn ppt_slide(notes: u64, shapes: Vec<Vec<u8>>, more: Vec<Vec<u8>>) -> Vec<u8> {
+    ppt_group(0x3EE, 0, [ppt_record(0x3EF, 0, false, made32([0, 0, 0, 7, notes, 0])), ppt_drawn(shapes), one_after_another(more)])
+}
+
+/// A file with these slides, whose master has a place for a footer, each with the texts of its outline.
+priv fn ppt_file(slides: Vec<(Vec<u8>, Vec<u8>)>, notes: Vec<u8>, more: Vec<Vec<u8>>) -> Vec<u8> {
+    // the levels of the master: the first has a bullet, and the second says nothing
+    let levels = one_after_another([made16([2]), made32([1]), made16([1]), made32([0]), made32([0]), made32([0])])
+    let parts: Vec<Vec<u8>> = [ppt_group(0x3F8, 0, [ppt_record(0xFA3, 1, false, levels), ppt_drawn([ppt_box(0, 9, no_change())])]), notes.clone()]
+    let list: Vec<Vec<u8>> = []
+    for i in 0..slides.len() {
+        parts.push(slides[i].0.clone())
+        list.push(ppt_record(0x3F3, 0, false, made32([i + 4, 0, 0, 256 + i, 0])))
+        list.push(slides[i].1.clone())
+    }
+    let masters = ppt_group(0xFF0, 1, [ppt_record(0x3F3, 0, false, made32([2, 0, 0, 7, 0]))])
+    let pages = ppt_group(0xFF0, 2, [ppt_record(0x3F3, 0, false, made32([3, 0, 0, 9, 0]))])
+    let out = ppt_group(0x3E8, 0, [one_after_another(more), masters, ppt_group(0xFF0, 0, list), pages])
+    let places: Vec<u64> = [(parts.len() + 1) << 20 | 1, 0]
+    for p in parts {
+        places.push(out.len())
+        out.append_copy(p)
+    }
+    let at = out.len()
+    out.append_copy(ppt_record(0x1772, 0, false, made32(places)))
+    let edit = out.len()
+    out.append_copy(ppt_record(0xFF5, 0, false, made32([0, 0, 0, at, 1, 9, 0])))
+    fill_up(mut out, 4096)
+    let user = ppt_record(0xFF6, 0, false, made32([20, 0xE391_C05F, edit]))
+    fill_up(mut user, 4096)
+    made_streams([("PowerPoint Document", out), ("Current User", user)])
+}
+
+priv fn ppt_pages(d: [u8], options: OfficeOptions) -> str {
+    match (try read_office(d, options)) {
+        .Ok(r) => {
+            let out: Vec<str> = []
+            for p in r.pages { out.push(p.content.clone()) }
+            std.text.join(out, "===\n")
+        }
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+priv fn ppt_one(shapes: Vec<Vec<u8>>) -> str { ppt_pages(ppt_file([(ppt_slide(0, shapes, []), no_change())], no_change(), []), OfficeOptions {}) }
+
+test "title and levels of an old slide" {
+    // paragraphs: "a" at the first level, "b" at the second, and "c" without a bullet
+    let style = ppt_record(0xFA1, 0, false, one_after_another([made32([2]), made16([0]), made32([0]), made32([2]), made16([1]), made32([0]), made32([2]), made16([0]), made32([1]), made16([0]), made32([6, 0])]))
+    let slide = [ppt_box(500, 14, ppt_said(1, "a\rb\rc", [style])), ppt_box(0, 13, ppt_said(0, "Top\u{000B}line", []))]
+    assert ppt_one([slide[0].clone(), slide[1].clone()]) == "## Top line\n\n- a\n  - b\n\nc\n"
+    // text that isn't in a placeholder has no bullets, and letters of one byte are read too
+    assert ppt_one([ppt_shape(202, 0, 0, [ppt_group(0xF00D, 0, [ppt_record(0xF9F, 0, false, made32([4])), ppt_record(0xFA8, 0, false, b"caf\xE9\rx")])])]) == "## Slide 1\n\ncafé\n\nx\n"
+}
+
+test "bold, links, signs and the number in an old slide" {
+    // "a" is plain, "b" bold, "c" raised, and "*" stands for the number of the slide
+    let style = ppt_record(0xFA1, 0, false, one_after_another([made32([6]), made16([0]), made32([0]), made32([1, 0]), made32([1, 1]), made16([1]), made32([1, 0x8_0000]), made16([30]), made32([3, 0])]))
+    let sign = ppt_record(0xFD8, 0, false, made32([4]))
+    assert ppt_one([ppt_box(0, 0, ppt_said(4, "abc *", [style, sign]))]) == "## Slide 1\n\na**b**<sup>c</sup> 1\n"
+    // nothing but the number
+    assert ppt_one([ppt_box(0, 0, ppt_said(4, "*", [ppt_record(0xFD8, 0, false, made32([0]))]))]) == "## Slide 1\n"
+    let link = ppt_group(0x409, 0, [ppt_group(0xFD7, 0, [ppt_record(0xFD3, 0, false, made32([5])), ppt_words(0xFBA, 1, "http://x.org/")])])
+    let click = [ppt_group(0xFF2, 0, [ppt_record(0xFF3, 0, false, made32([0, 5, 4, 0]))]), ppt_record(0xFDF, 0, false, made32([2, 4]))]
+    let slide = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a bc d", [click[0].clone(), click[1].clone()]))], [])
+    assert ppt_pages(ppt_file([(slide.clone(), no_change())], no_change(), [link]), OfficeOptions {}) == "## Slide 1\n\na [bc](http://x.org/) d\n"
+    // a link that has only a name
+    link = ppt_group(0x409, 0, [ppt_group(0xFD7, 0, [ppt_record(0xFD3, 0, false, made32([5])), ppt_words(0xFBA, 0, "mailto:a@b.c")])])
+    assert ppt_pages(ppt_file([(slide, no_change())], no_change(), [link]), OfficeOptions {}).contains("[bc](mailto:a@b.c)")
+}
+
+test "footers of old slides" {
+    let slide = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a", []))], [])
+    let short = ppt_group(0xFD9, 3, [ppt_record(0xFDA, 0, false, made16([0, 0x20])), ppt_words(0xFBA, 2, "foot")])
+    assert ppt_pages(ppt_file([(slide, no_change())], no_change(), [short.clone()]), OfficeOptions {}) == "## Slide 1\n\na\n\nfoot\n"
+    // a character that stands for it, and a slide without one
+    let named = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a *", [ppt_record(0xFFA, 0, false, made32([2]))]))], [])
+    assert ppt_pages(ppt_file([(named.clone(), no_change())], no_change(), [short]), OfficeOptions {}) == "## Slide 1\n\na foot\n\nfoot\n"
+    assert ppt_pages(ppt_file([(named, no_change())], no_change(), []), OfficeOptions {}) == "## Slide 1\n\na\n"
+}
+
+test "outlines, notes and hidden old slides" {
+    // the shape shows the second text of the outline
+    let shown = ppt_shape(202, 0, 14, [ppt_group(0xF00D, 0, [ppt_record(0xF9E, 0, false, made32([1]))])])
+    let notes = ppt_group(0x3F0, 0, [ppt_drawn([ppt_box(0, 12, ppt_said(2, "said", []))])])
+    let hide = ppt_record(0x3F9, 0, false, one_after_another([made32([0, 0]), made16([0, 4, 0, 0])]))
+    let first = (ppt_slide(9, [shown], []), one_after_another([ppt_said(0, "T", []), ppt_said(1, "body", [])]))
+    let second = (ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "unseen", []))], [hide]), no_change())
+    let d = ppt_file([first, second], notes, [])
+    assert ppt_pages(d, OfficeOptions {}) == "## Slide 1\n\n- body\n\n### Notes\n\nsaid\n"
+    assert ppt_pages(d, OfficeOptions { hidden: true }).ends_with("===\n## Slide 2\n\nunseen\n")
+}
+
+test "tables and pictures of old slides" {
+    let cells: Vec<Vec<u8>> = [ppt_first(ppt_record(0xF122, 1, false, one_after_another([made16([0x39F]), made32([1])])))]
+    for (x, y, t) in [(0u64, 0u64, "a"), (100, 0, "b"), (0, 50, "c"), (100, 50, "d")] {
+        cells.push(ppt_group(0xF004, 0, [ppt_record(0xF00A, 1, false, made32([1, 2])), ppt_record(0xF00F, 0, false, made32([x, y, x + 100, y + 50])), ppt_group(0xF00D, 0, [ppt_said(4, t, [])])]))
+    }
+    assert ppt_one([ppt_group(0xF003, 0, cells)]) == "## Slide 1\n\n| a | b |\n|---|---|\n| c | d |\n"
+    let about = made16([0x61, 0x20, 0x63, 0x61, 0x74, 0])
+    let options = ppt_record(0xF00B, 2, false, one_after_another([made16([0x4104]), made32([1]), made16([0xC381]), made32([about.len()]), about]))
+    assert ppt_one([ppt_shape(75, 0, 0, [options])]).contains("a cat")
+}
+
+test "damaged old presentations go to LibreOffice" {
+    let d = ppt_file([(ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a", []))], []), no_change())], no_change(), [])
+    assert ppt_pages(d, OfficeOptions {}) == "## Slide 1\n\na\n"
+    // groups within groups without an end
+    let deep = ppt_first(no_change())
+    for _ in 0..100u64 { deep = ppt_group(0xF003, 0, [ppt_first(no_change()), deep]) }
+    assert ppt_one([deep]).contains("too deep")
+    let locked = ppt_record(0xFF6, 0, false, made32([20, 0xF3D1_C4DF, 0]))
+    fill_up(mut locked, 4096)
+    let empty: Vec<u8> = Vec.filled(4096, 0)
+    assert ppt_pages(made_streams([("PowerPoint Document", empty.clone()), ("Current User", locked)]), OfficeOptions {}).contains("password")
+    assert ppt_pages(made_streams([("PowerPoint Document", empty.clone()), ("Current User", empty)]), OfficeOptions {}).contains("damaged")
+}

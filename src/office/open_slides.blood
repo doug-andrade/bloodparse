@@ -1,0 +1,879 @@
+/// Reads OpenDocument presentations (.odp) without LibreOffice. It writes what is in them as the parts of a new presentation,
+/// in memory, as `old_slides.blood` does, and `slides.blood` reads that. The format is OASIS's Open Document Format for Office
+/// Applications 1.3.
+namespace bloodparse;
+
+priv const SLIDES_TYPE: [u8] = b"application/vnd.oasis.opendocument.presentation"
+
+/// How deep shapes, lists and texts may lie within each other.
+priv const MOST_ODP_DEPTH: u64 = 60
+/// How many rows and columns the numbers of a chart may have together.
+priv const MOST_ODP_CHART: u64 = 100_000
+
+/// The mark of a level of a list, as newer files write it, without the number that it starts with.
+priv struct OpenMark { mark: str = "<buChar/>", start: u64 = 1 }
+
+/// What the style of a page says.
+@derive(Copy)
+priv struct OpenPageLook { hidden: bool = false, footer: bool = false }
+
+/// What a shape says about itself.
+priv struct OpenShape { about: str = "", place: str = "", hidden: bool = false }
+
+/// The last number of a list at one level of a box.
+priv struct OpenCount { mark: str, start: u64, last: u64 }
+
+priv struct OpenSlides {
+    /// It has the part that is written, and its relations.
+    w: PptReader = PptReader {}
+    /// It has the fonts of signs, and counts what is repeated.
+    t: OpenText = OpenText {}
+    /// How paragraphs and text look, by the part of the file, the kind and the name of a style, such as "c/text/T1".
+    runs: std.BTreeMap<str, RtfRun> = std.BTreeMap.new()
+    /// Paragraphs that have no mark, also in a list.
+    plain: std.BTreeSet<str> = std.BTreeSet.new()
+    lists: std.BTreeMap<str, Vec<OpenMark>> = std.BTreeMap.new()
+    pages: std.BTreeMap<str, OpenPageLook> = std.BTreeMap.new()
+    footers: std.BTreeMap<str, str> = std.BTreeMap.new()
+    /// The master pages that have a place for it.
+    with_footer: std.BTreeSet<str> = std.BTreeSet.new()
+    /// Which part is being read: "c" for the content, "s" and "" for the styles.
+    part: str = ""
+    /// The numbers of the addresses that are linked to.
+    links: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    link: u64 = 0
+    run: RtfRun = RtfRun {}
+    /// The text since the last change of its look.
+    words: std.bytes.Bytes = std.bytes.Bytes.new()
+    space: bool = true
+    /// The lists of the box, by their levels. As in LibreOffice, they go on after paragraphs without a mark.
+    counts: Vec<OpenCount> = []
+    /// Whether the shape had anything but the number of the slide.
+    said: bool = false
+    comments: std.bytes.Bytes = std.bytes.Bytes.new()
+    depth: u64 = 0
+    charts: u64 = 0
+    /// The parts of the new presentation.
+    z: ZipPackage
+}
+
+/// Whether the package says that it is a presentation, or a template of one.
+fn is_open_slides(mut z: ZipPackage, d: [u8]) -> bool fails { OfficeError } {
+    let .Some(p) = z.find("mimetype") else { return false }
+    if p.size >= 200 { return false }
+    let kind = z.read(d, p)?
+    let known: [u8] = kind
+    known.starts_with(SLIDES_TYPE)
+}
+
+fn read_open_slides(mut z: ZipPackage, d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    if z.read_xml(d, "META-INF/manifest.xml")? is .Some(m) && std.text.from_utf8_lossy(m).contains("encryption-data") { fail .Unreadable("the file is protected by a password") }
+    let r = OpenSlides { z: ZipPackage { parts: [], places: std.BTreeMap.new(), unpacked: std.BTreeMap.new() } }
+    if z.read_large_xml(d, "styles.xml")? is .Some(s) {
+        let x = XmlScan {}
+        while x.next_element(s) {
+            if x.is(s, "document-styles") { continue }
+            if x.is(s, "styles") { r.read_styles(s, mut x)? }
+            else if x.is(s, "master-styles") { r.read_masters(s, mut x) }
+            else { x.skip(s) }
+        }
+        if x.broken { fail damaged_part() }
+    }
+    r.part = "c"
+    let .Some(s) = z.read_large_xml(d, "content.xml")? else { fail damaged_part() }
+    let (list, targets) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    list.push_str("<presentation>")
+    targets.push_str("<a>")
+    let (x, found, k) = (XmlScan {}, false, 0u64)
+    while x.next_element(s) {
+        if x.is(s, "document-content") || x.is(s, "body") { continue }
+        if x.is(s, "presentation") {
+            found = true
+            continue
+        }
+        if !found && x.is(s, "automatic-styles") { r.read_styles(s, mut x)? }
+        else if found && x.is(s, "footer-decl") {
+            let name = x.text_of(s, "name")
+            let (out, none) = (std.bytes.Bytes.new(), "-")
+            read_open_text(s, mut x, mut out, mut none)?
+            r.footers.insert(name, std.text.from_utf8_lossy(out))
+        } else if found && x.is(s, "page") {
+            if k == MOST_PAGES { fail .TooLarge("the file has more than $MOST_PAGES slides") }
+            // the reader counts those past the last one that it reads
+            if k >= options.max_pages && !tells_of_limit(options.max_pages) { break }
+            list.push_str("<sldId r:id=\"$k\"/>")
+            targets.push_str("<Relationship Id=\"$k\" Type=\"slide\" Target=\"s$k\"/>")
+            r.read_page(s, mut x, mut z, d, k, k < options.max_pages)?
+            k += 1
+        } else { x.skip(s) }
+    }
+    if x.broken || !found { fail damaged_part() }
+    list.push_str("</presentation>")
+    if !r.w.people.is_empty() {
+        let people = std.bytes.Bytes.new()
+        people.push_str("<a>")
+        for (name, id) in r.w.people.entries_cloned() { people.push_str("<cmAuthor id=\"$id\" name=\"$name\"/>") }
+        people.push_str("</a>")
+        r.z.made.insert("people", people.into_vec())
+        targets.push_str("<Relationship Id=\"p\" Type=\"commentAuthors\" Target=\"people\"/>")
+    }
+    targets.push_str("</a>")
+    r.z.made.insert("_rels/main.rels", targets.into_vec())
+    read_presentation(mut r.z, d, "main", list, options)?
+}
+
+priv fn OpenSlides.read_masters(mut r: OpenSlides, s: [u8], mut x: XmlScan) {
+    let (name, depth) = ("", 1u64)
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                // the notes have places of their own
+                if x.is(s, "notes") {
+                    x.skip(s)
+                    continue
+                }
+                depth += 1
+                if x.is(s, "master-page") { name = x.text_of(s, "name") } else if x.is(s, "footer") { r.with_footer.insert(name.clone()) }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => return
+        }
+    }
+}
+
+/// Reads the styles in the element that just started.
+priv fn OpenSlides.read_styles(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Done => return
+            .End => return
+            .Text => {}
+            .Start => {
+                if x.is(s, "style") { r.read_style(s, mut x) }
+                else if x.is(s, "list-style") {
+                    let name = x.text_of(s, "name")
+                    let marks = read_open_marks(s, mut x)
+                    r.lists.insert("${r.part}/$name", marks)
+                } else { x.skip(s) }
+            }
+        }
+    }
+}
+
+priv fn OpenSlides.read_style(mut r: OpenSlides, s: [u8], mut x: XmlScan) {
+    let family = x.text_of(s, "family")
+    if family != "paragraph" && family != "text" && family != "drawing-page" {
+        x.skip(s)
+        return
+    }
+    let (name, parent) = (x.text_of(s, "name"), x.text_of(s, "parent-style-name"))
+    let key = "${r.part}/$family/$name"
+    let run = RtfRun {}
+    let page = OpenPageLook {}
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                if x.is(s, "text-properties") { run = r.t.read_text_look(s, x) }
+                else if x.is(s, "paragraph-properties") { if x.attribute(s, "enable-numbering") == .Some(b"false") { r.plain.insert(key.clone()) } }
+                else if x.is(s, "drawing-page-properties") { page = OpenPageLook { hidden: x.attribute(s, "visibility") == .Some(b"hidden"), footer: x.is_on(s, "display-footer") } }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => return
+        }
+    }
+    if family == "drawing-page" {
+        r.pages.insert(name, page)
+        return
+    }
+    if !parent.is_empty() { run = over_open(run, r.look_of(family, parent)) }
+    r.runs.insert(key, run)
+}
+
+/// What a style says, and where it says nothing, what is behind it.
+priv fn over_open(own: RtfRun, behind: RtfRun) -> RtfRun {
+    let out = over_run(own, behind)
+    out.script = if own.script != 0 { own.script } else { behind.script }
+    out.signs = if own.signs.is_some() { own.signs } else { behind.signs }
+    out
+}
+
+/// The look of a style, as this part of the file sees it: its own, or one that all share.
+priv fn OpenSlides.look_of(r: OpenSlides, family: str, name: str) -> RtfRun {
+    if name.is_empty() { return RtfRun {} }
+    let own = r.runs.get_cloned("${r.part}/$family/$name")
+    if own is .Some(o) { return o }
+    r.runs.get_cloned("/$family/$name") ?? RtfRun {}
+}
+
+/// Reads the marks of the list style that just started, by their levels.
+priv fn read_open_marks(s: [u8], mut x: XmlScan) -> Vec<OpenMark> {
+    let out: Vec<OpenMark> = []
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                let number = x.is(s, "list-level-style-number")
+                if !number && !x.is(s, "list-level-style-bullet") && !x.is(s, "list-level-style-image") { continue }
+                let level = x.number_of(s, "level") ?? 0
+                if level == 0 || level > 10 { continue }
+                while out.len() < level { out.push(OpenMark { mark: "<buNone/>" }) }
+                let format = x.attribute(s, "num-format") ?? b""
+                if number && !format.is_empty() {
+                    let kind = if format == b"I" { "romanUc" } else if format == b"i" { "romanLc" } else if format == b"A" { "alphaUc" } else if format == b"a" { "alphaLc" } else { "arabic" }
+                    let after = x.text_of(s, "num-suffix")
+                    let sign = if after.contains(")") { if x.text_of(s, "num-prefix").contains("(") { "ParenBoth" } else { "ParenR" } } else if after.is_empty() { "Plain" } else { "Period" }
+                    out[level - 1] = OpenMark { mark: "$kind$sign", start: std.num.min(x.number_of(s, "start-value") ?? 1, 1_000_000) }
+                } else if !number { out[level - 1] = OpenMark {} }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => break
+        }
+    }
+    out
+}
+
+/// Reads the page that just started as a slide, or only whether it is hidden.
+priv fn OpenSlides.read_page(mut r: OpenSlides, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], k: u64, wanted: bool) fails { OfficeError } {
+    let look = r.pages.get_cloned(x.text_of(s, "style-name")) ?? OpenPageLook {}
+    let show = if look.hidden { "0" } else { "1" }
+    if !wanted {
+        x.skip(s)
+        r.z.made.insert("s$k", one_part("<sld show=\"$show\"/>"))
+        return
+    }
+    r.w.number = k + 1
+    r.w.footer = if look.footer && r.with_footer.contains(x.text_of(s, "master-page-name")) { r.footers.get_cloned(x.text_of(s, "use-footer-name")) ?? "" } else { "" }
+    r.comments = std.bytes.Bytes.new()
+    r.w.start_part()
+    r.w.put("<sld show=\"$show\"><cSld><spTree>")?
+    let notes: Option<XmlScan> = .None
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if x.is(s, "notes") {
+                    notes = .Some(x)
+                    x.skip(s)
+                } else { let _ = r.read_open_shape(s, mut x, mut z, d)? }
+            }
+        }
+    }
+    if !r.w.footer.is_empty() { r.w.put("<sp><nvSpPr><nvPr><ph type=\"ftr\"/></nvPr></nvSpPr><spPr><xfrm><off x=\"0\" y=\"1000000000000\"/><ext cx=\"0\" cy=\"0\"/></xfrm></spPr><txBody><p><r><t>${as_xml(r.w.footer)}</t></r></p></txBody></sp>")? }
+    r.w.put("</spTree></cSld></sld>")?
+    let (slide, relations) = r.w.end_part()
+    r.z.made.insert("s$k", slide)
+    if notes is .Some(n) {
+        r.w.start_part()
+        r.w.put("<notes><cSld><spTree>")?
+        let from = r.w.out.len()
+        let y = n
+        while true {
+            match y.next(s) {
+                .Done => break
+                .End => break
+                .Text => {}
+                .Start => { let _ = r.read_open_shape(s, mut y, mut z, d)? }
+            }
+        }
+        let empty = r.w.out.len() == from
+        r.w.put("</spTree></cSld></notes>")?
+        let (page, more) = r.w.end_part()
+        if !empty {
+            relations.push_str("<Relationship Id=\"n\" Type=\"notesSlide\" Target=\"n$k\"/>")
+            more.push_str("</a>")
+            r.z.made.insert("n$k", page)
+            r.z.made.insert("_rels/n$k.rels", more.into_vec())
+        }
+    }
+    if !r.comments.is_empty() {
+        r.comments.push_str("</a>")
+        r.w.written += r.comments.len()
+        check_written(r.w.written)?
+        relations.push_str("<Relationship Id=\"c\" Type=\"comments\" Target=\"c$k\"/>")
+        r.z.made.insert("c$k", std.mem.replace(mut r.comments, std.bytes.Bytes.new()).into_vec())
+    }
+    relations.push_str("</a>")
+    r.z.made.insert("_rels/s$k.rels", relations.into_vec())
+}
+
+priv fn one_part(t: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str(t)
+    out.into_vec()
+}
+
+priv fn OpenSlides.deeper(mut r: OpenSlides) fails { OfficeError } {
+    r.depth += 1
+    if r.depth > MOST_ODP_DEPTH { fail .Unreadable("the shapes or lists of a slide lie too deep within each other") }
+}
+
+/// Reads the shape that just started, or a group of them, and gives its place.
+priv fn OpenSlides.read_open_shape(mut r: OpenSlides, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) -> Option<ShapeBox> fails { OfficeError } {
+    if x.is(s, "annotation") {
+        r.read_open_comment(s, mut x)?
+        return .None
+    }
+    let group = x.is(s, "g")
+    if !group && !x.is(s, "a") && !x.is(s, "frame") && !is_open_shape(s, x) {
+        x.skip(s)
+        return .None
+    }
+    r.deeper()?
+    let all: Option<ShapeBox> = .None
+    if x.is(s, "a") {
+        // what is linked is the shape in it
+        let before = r.link
+        r.link = r.link_to(x.text_of(s, "href"))
+        while true {
+            match x.next(s) {
+                .Done => break
+                .End => break
+                .Text => {}
+                .Start => all = r.read_open_shape(s, mut x, mut z, d)?
+            }
+        }
+        r.link = before
+        r.depth -= 1
+        return all
+    }
+    let shape = OpenShape { about: as_xml(about_frame(s, x)), hidden: x.attribute(s, "display") == .Some(b"none") }
+    if group {
+        r.w.put("<grpSp><nvGrpSpPr><cNvPr${shape.names()}/></nvGrpSpPr>")?
+        while true {
+            match x.next(s) {
+                .Done => break
+                .End => break
+                .Text => {}
+                .Start => {
+                    if r.read_open_shape(s, mut x, mut z, d)? is .Some(b) {
+                        if all is .Some(a) { all = .Some(ShapeBox { left: std.num.min(a.left, b.left), top: std.num.min(a.top, b.top), right: std.num.max(a.right, b.right), bottom: std.num.max(a.bottom, b.bottom) }) }
+                        else { all = .Some(b) }
+                    }
+                }
+            }
+        }
+        r.w.put("<grpSpPr>${place_xml(all)}</grpSpPr></grpSp>")?
+        r.depth -= 1
+        return all
+    }
+    all = open_place(s, x)
+    shape.place = place_xml(all)
+    let class = x.text_of(s, "class")
+    // numbers, dates and empty places for text
+    if x.is_on(s, "placeholder") || class == "page-number" || class == "date-time" || class == "header" || class == "page" || class == "handout" { x.skip(s) }
+    else if x.is(s, "frame") { r.read_open_frame(s, mut x, mut z, d, shape, class)? }
+    else { r.read_open_box(s, mut x, shape, "")? }
+    r.depth -= 1
+    all
+}
+
+priv fn OpenShape.names(o: OpenShape) -> str { "${if o.hidden { " hidden=\"1\"" } else { "" }} descr=\"${o.about}\"" }
+
+/// Reads a frame. What it holds are ways to show the same thing, and the first that is known counts.
+priv fn OpenSlides.read_open_frame(mut r: OpenSlides, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], shape: OpenShape, class: str) fails { OfficeError } {
+    let shown = false
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if shown {
+                    x.skip(s)
+                    continue
+                }
+                if x.is(s, "text-box") {
+                    shown = true
+                    r.read_open_box(s, mut x, shape, class)?
+                    continue
+                }
+                if x.is(s, "table") {
+                    shown = true
+                    r.w.put("<graphicFrame><nvPr><cNvPr${shape.names()}/></nvPr>${shape.place}<tbl>")?
+                    r.read_open_rows(s, mut x)?
+                    r.w.put("</tbl></graphicFrame>")?
+                    continue
+                }
+                if x.is(s, "object") {
+                    shown = r.read_open_object(s, x, mut z, d, shape)?
+                    if !shown && shape.about.is_empty() {
+                        // another program's, of which there is a picture too
+                        shown = true
+                        r.w.put("<graphicFrame><nvPr><cNvPr${shape.names()}/></nvPr>${shape.place}<oleObj/></graphicFrame>")?
+                    }
+                } else if x.is(s, "object-ole") {
+                    shown = true
+                    r.w.put("<graphicFrame><nvPr><cNvPr${shape.names()}/></nvPr>${shape.place}<oleObj/></graphicFrame>")?
+                } else if x.is(s, "image") || x.is(s, "plugin") {
+                    shown = true
+                    r.w.put("<pic><nvPicPr><cNvPr${shape.names()}/></nvPicPr>${shape.place}</pic>")?
+                }
+                x.skip(s)
+            }
+        }
+    }
+}
+
+/// Reads the text of the box or shape that just started.
+priv fn OpenSlides.read_open_box(mut r: OpenSlides, s: [u8], mut x: XmlScan, shape: OpenShape, class: str) fails { OfficeError } {
+    let holder = match class { "title" => "title", "footer" => "ftr", "subtitle" | "outline" | "notes" => "body", _ => "" }
+    let from = r.w.out.len()
+    r.said = false
+    r.w.put("<sp><nvSpPr><cNvPr${shape.names()}/><nvPr>${if holder.is_empty() { "" } else { "<ph type=\"$holder\"/>" }}</nvPr></nvSpPr><spPr>${shape.place}</spPr><txBody>")?
+    r.read_open_texts(s, mut x)?
+    r.w.put("</txBody></sp>")?
+    if !r.said { r.w.out.truncate(from) }
+}
+
+/// Reads paragraphs and lists, up to the end of the element that just started.
+priv fn OpenSlides.read_open_texts(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    r.counts = []
+    while true {
+        match x.next(s) {
+            .Done => return
+            .End => return
+            .Text => {}
+            .Start => {
+                if x.is(s, "p") || x.is(s, "h") { r.read_open_line(s, mut x, 0, "<buNone/>")? }
+                else if x.is(s, "list") { r.read_open_list(s, mut x, "", 0)? }
+                else { x.skip(s) }
+            }
+        }
+    }
+}
+
+priv fn OpenSlides.read_open_list(mut r: OpenSlides, s: [u8], mut x: XmlScan, around: str, level: u64) fails { OfficeError } {
+    r.deeper()?
+    let name = x.text_of(s, "style-name")
+    if name.is_empty() { name = around.clone() }
+    let own = r.lists.get_view("${r.part}/$name")
+    let marks = if own.is_some() { own } else { r.lists.get_view("/$name") }
+    let mark = OpenMark {}
+    if marks is .Some(all) { mark = if level < all.len() { all[level].clone() } else { OpenMark { mark: "<buNone/>" } } }
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                let item = x.is(s, "list-item")
+                if !item && !x.is(s, "list-header") {
+                    x.skip(s)
+                    continue
+                }
+                let anew = x.number_of(s, "start-value")
+                let first = item
+                while true {
+                    match x.next(s) {
+                        .Done => break
+                        .End => break
+                        .Text => {}
+                        .Start => {
+                            if x.is(s, "p") || x.is(s, "h") {
+                                let shown = "<buNone/>"
+                                if first && !r.is_plain(x.text_of(s, "style-name")) {
+                                    let n = r.next_number(level, mark, anew)
+                                    shown = if mark.mark.starts_with("<") { mark.mark.clone() } else { "<buAutoNum type=\"${mark.mark}\" startAt=\"$n\" fixed=\"1\"/>" }
+                                }
+                                r.read_open_line(s, mut x, level, shown)?
+                                first = false
+                            } else if x.is(s, "list") { r.read_open_list(s, mut x, name, level + 1)? }
+                            else { x.skip(s) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    r.depth -= 1
+}
+
+/// Whether paragraphs of this style have no mark, also in a list.
+priv fn OpenSlides.is_plain(r: OpenSlides, style: str) -> bool { r.plain.contains("${r.part}/paragraph/$style") }
+
+/// The number of the next paragraph of a list. What was counted below its level starts again after it.
+priv fn OpenSlides.next_number(mut r: OpenSlides, level: u64, mark: OpenMark, anew: Option<u64>) -> u64 {
+    let k = std.num.min(level, 9)
+    r.counts.truncate(k + 1)
+    while r.counts.len() <= k { r.counts.push(OpenCount { mark: "", start: 0, last: 0 }) }
+    let n = if anew is .Some(n) { n } else if r.counts[k].mark == mark.mark && r.counts[k].start == mark.start { r.counts[k].last + 1 } else { mark.start }
+    let last = std.num.min(n, 1_000_000)
+    r.counts[k] = OpenCount { mark: mark.mark.clone(), start: mark.start, last }
+    last
+}
+
+/// Reads the paragraph that just started.
+priv fn OpenSlides.read_open_line(mut r: OpenSlides, s: [u8], mut x: XmlScan, level: u64, mark: str) fails { OfficeError } {
+    let name = x.text_of(s, "style-name")
+    r.w.put("<p><pPr lvl=\"$level\">$mark</pPr>")?
+    r.run = r.look_of("paragraph", name)
+    r.space = true
+    r.read_open_words(s, mut x)?
+    r.end_open_run()?
+    r.w.put("</p>")?
+}
+
+/// Reads what a paragraph or a part of one holds, up to its end.
+priv fn OpenSlides.read_open_words(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    r.deeper()?
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => r.push_open_words(s[x.from..x.to], x.raw)?
+            .Start => {
+                if x.is(s, "span") || x.is(s, "a") {
+                    r.end_open_run()?
+                    let (run, link) = (r.run, r.link)
+                    if x.is(s, "a") { r.link = r.link_to(x.text_of(s, "href")) }
+                    else { r.run = over_open(r.look_of("text", x.text_of(s, "style-name")), run) }
+                    r.read_open_words(s, mut x)?
+                    r.end_open_run()?
+                    r.run = run
+                    r.link = link
+                } else if x.is(s, "s") {
+                    // more spaces than that have no meaning
+                    for _ in 0..std.num.min(x.number_of(s, "c") ?? 1, 1000) { r.words.push_byte(' ') }
+                    check_written(r.w.written + r.words.len())?
+                    r.space = false
+                    x.skip(s)
+                } else if x.is(s, "tab") || x.is(s, "line-break") {
+                    r.words.push_byte(if x.is(s, "tab") { '\t' } else { '\n' })
+                    r.space = false
+                    x.skip(s)
+                } else if x.is(s, "page-number") {
+                    r.words.push_str("${r.w.number}")
+                    r.space = false
+                    x.skip(s)
+                } else if x.is(s, "footer") {
+                    r.words.push_str(as_xml(r.w.footer))
+                    check_written(r.w.written + r.words.len())?
+                    r.space = false
+                    x.skip(s)
+                } else if x.is(s, "date-time") || x.is(s, "header") || x.is(s, "annotation") || x.is(s, "ruby-text") || x.is(s, "event-listeners") { x.skip(s) }
+                else { r.read_open_words(s, mut x)? }
+            }
+        }
+    }
+    r.depth -= 1
+}
+
+/// Adds text in which spaces and line ends in a row count as one space, and as none at the start of the paragraph.
+priv fn OpenSlides.push_open_words(mut r: OpenSlides, t: [u8], raw: bool) fails { OfficeError } {
+    let from: u64 = 0
+    while from < t.len() {
+        let to = std.num.min(from + 65_536, t.len())
+        if to < t.len() {
+            // neither a character nor one that is written as "&quot;" may be cut
+            while to > from + 1 && t[to] >= 0x80 && t[to] < 0xC0 { to -= 1 }
+            for k in 1..std.num.min(12, to - from) { if t[to - k] == '&' { to -= k } }
+        }
+        r.push_open_piece(t[from..to], raw)?
+        from = to
+    }
+}
+
+priv fn OpenSlides.push_open_piece(mut r: OpenSlides, t: [u8], raw: bool) fails { OfficeError } {
+    let out = std.bytes.Bytes.new()
+    push_xml_text(mut out, t, raw)
+    for c in to_chars(std.text.from_utf8_lossy(out)) {
+        // where a word may be divided at the end of a line
+        if c == 0xAD { continue }
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            if r.space { continue }
+            r.space = true
+            r.words.push_byte(' ')
+        } else {
+            r.space = false
+            r.said = true
+            push_escaped(mut r.words, c)
+        }
+    }
+    check_written(r.w.written + r.words.len())?
+}
+
+/// Writes the text since the last change of its look.
+priv fn OpenSlides.end_open_run(mut r: OpenSlides) fails { OfficeError } {
+    if r.words.is_empty() { return }
+    let words = std.mem.replace(mut r.words, std.bytes.Bytes.new()).into_str_lossy()
+    let run = r.run
+    let more = ""
+    if run.signs is .Some(f) && f.to_u64() < r.t.w.fonts.len() { more.push("<sym typeface=\"${as_xml(r.t.w.fonts[f.to_u64()].name)}\"/>") }
+    if r.link != 0 { more.push("<hlinkClick r:id=\"h${r.link}\"/>") }
+    let look = "<rPr b=\"${if run.bold == .Some(true) { "1" } else { "0" }}\" i=\"${if run.italic == .Some(true) { "1" } else { "0" }}\"${if run.strike == .Some(true) { " strike=\"sngStrike\"" } else { "" }} baseline=\"${if run.script == 1 { "30000" } else if run.script == 2 { "-25000" } else { "0" }}\">$more</rPr>"
+    let first = true
+    for part in words.split("\n") {
+        if !first { r.w.put("<br/>")? }
+        first = false
+        if !part.is_empty() { r.w.put("<r>$look<t>$part</t></r>")? }
+    }
+}
+
+/// The number of a link to this address, or 0 for one that leads nowhere outside.
+priv fn OpenSlides.link_to(mut r: OpenSlides, address: str) -> u64 {
+    let to = if address.starts_with("../") { address[3..].clone() } else { address.clone() }
+    if to.is_empty() || to.starts_with("#") || to.len() > MOST_ADDRESS { return 0 }
+    let id = r.links.get_cloned(to) ?? r.links.len() + 1
+    if !r.w.related.contains(id) {
+        r.w.related.insert(id)
+        r.w.relations.push_str("<Relationship Id=\"h$id\" Type=\"hyperlink\" Target=\"${as_xml(to)}\" TargetMode=\"External\"/>")
+        r.w.written += to.len()
+    }
+    r.links.insert(to, id)
+    id
+}
+
+/// Reads the rows of the table, or the group of rows, that just started.
+priv fn OpenSlides.read_open_rows(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    r.deeper()?
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if x.is(s, "table-rows") || x.is(s, "table-header-rows") || x.is(s, "table-row-group") {
+                    r.read_open_rows(s, mut x)?
+                    continue
+                }
+                if !x.is(s, "table-row") {
+                    x.skip(s)
+                    continue
+                }
+                let count = x.number_of(s, "number-rows-repeated") ?? 1
+                r.t.repeat(count)?
+                let (start, end) = (x, x)
+                for k in 0..count {
+                    if k > 0 { r.t.read_again(end.at - start.at)? }
+                    end = start
+                    r.w.put("<tr>")?
+                    r.read_open_cells(s, mut end)?
+                    r.w.put("</tr>")?
+                }
+                if count == 0 { end.skip(s) }
+                x = end
+            }
+        }
+    }
+    r.depth -= 1
+}
+
+priv fn OpenSlides.read_open_cells(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Done => return
+            .End => return
+            .Text => {}
+            .Start => {
+                let covered = x.is(s, "covered-table-cell")
+                if !covered && !x.is(s, "table-cell") {
+                    x.skip(s)
+                    continue
+                }
+                let count = x.number_of(s, "number-columns-repeated") ?? 1
+                r.t.repeat(count)?
+                let (start, end) = (x, x)
+                for k in 0..count {
+                    if k > 0 { r.t.read_again(end.at - start.at)? }
+                    end = start
+                    if covered {
+                        r.w.put("<tc hMerge=\"1\"/>")?
+                        end.skip(s)
+                        continue
+                    }
+                    r.w.put("<tc><txBody>")?
+                    r.read_open_texts(s, mut end)?
+                    r.w.put("</txBody></tc>")?
+                }
+                if count == 0 { end.skip(s) }
+                x = end
+            }
+        }
+    }
+}
+
+/// Reads an equation or a chart, which is in the element that started or in a part of its own. False if it is neither.
+priv fn OpenSlides.read_open_object(mut r: OpenSlides, s: [u8], x: XmlScan, mut z: ZipPackage, d: [u8], shape: OpenShape) -> bool fails { OfficeError } {
+    let to = x.text_of(s, "href")
+    if to.is_empty() {
+        let y = x
+        return y.next(s) == .Start && y.is(s, "math") && r.push_open_equation(s, mut y, shape)?
+    }
+    let name = if to.starts_with("./") { to[2..].clone() } else { to.clone() }
+    if name.len() > 200 { return false }
+    let .Some(c) = z.read_xml(d, "$name/content.xml")? else { return false }
+    let y = XmlScan {}
+    if !y.next_element(c) { return false }
+    if y.is(c, "math") { return r.push_open_equation(c, mut y, shape)? }
+    let .Some(title) = open_chart_title(c)? else { return false }
+    r.charts += 1
+    let id = r.charts
+    let part = open_chart(c, title)?
+    r.w.written += part.len()
+    check_written(r.w.written)?
+    r.z.made.insert("chart$id", part)
+    r.w.relations.push_str("<Relationship Id=\"d$id\" Type=\"chart\" Target=\"chart$id\"/>")
+    r.w.put("<graphicFrame><nvPr><cNvPr${shape.names()}/></nvPr>${shape.place}<chart r:id=\"d$id\"/></graphicFrame>")?
+    true
+}
+
+priv fn OpenSlides.push_open_equation(mut r: OpenSlides, s: [u8], mut x: XmlScan, shape: OpenShape) -> bool fails { OfficeError } {
+    let xml = read_open_math(s, mut x, 0)
+    if xml.is_empty() { return false }
+    r.w.put("<sp><nvSpPr><cNvPr${shape.names()}/></nvSpPr><spPr>${shape.place}</spPr><txBody><p><oMath>$xml</oMath></p></txBody></sp>")?
+    true
+}
+
+/// The column of a range such as "local-table.$B$2:.$B$5", or 0 if it isn't one column.
+priv fn column_of_range(t: str) -> u64 {
+    let all: Vec<u64> = []
+    for end in t.split(":") {
+        let n: u64 = 0
+        let known = false
+        for b in std.bytes.of_str(end) {
+            if b == '.' {
+                n = 0
+                known = true
+            } else if known && b >= 'A' && b <= 'Z' && n < 100_000 { n = n * 26 + (b - 'A').to_u64() + 1 }
+        }
+        all.push(n)
+    }
+    if all.len() == 2 && all[0] == all[1] && all[0] > 0 { all[0] - 1 } else { 0 }
+}
+
+/// The numbers of a chart as the part of a new presentation. They stand in a table, with a column for each series.
+priv fn open_chart(s: [u8], title: str) -> Vec<u8> fails { OfficeError } {
+    let rows: Vec<Vec<str>> = []
+    let x = XmlScan {}
+    let (inside, cells) = (false, 0u64)
+    // the columns of the places and the values of each series, if they are in this table
+    let series: Vec<(u64, u64)> = []
+    let places: u64 = 0
+    while x.next_element(s) {
+        if x.is(s, "series") && series.len() < 1000 {
+            let c = column_of_range(x.text_of(s, "values-cell-range-address"))
+            // the first one's places are those of the others too
+            let y = x
+            if y.next(s) == .Start && y.is(s, "domain") { places = column_of_range(y.text_of(s, "cell-range-address")) }
+            if c != 0 { series.push((places, c)) }
+        }
+        if x.is(s, "table") {
+            if inside { break }
+            inside = true
+        } else if inside && x.is(s, "table-row") { rows.push([]) }
+        else if inside && x.is(s, "table-cell") && !rows.is_empty() {
+            cells += 1
+            if cells > MOST_ODP_CHART { break }
+            let value = x.text_of(s, "value")
+            if value.is_empty() || value == "NaN" {
+                let (out, none) = (std.bytes.Bytes.new(), "-")
+                read_open_text(s, mut x, mut out, mut none)?
+                value = if value == "NaN" { "" } else { std.text.from_utf8_lossy(out) }
+            } else { x.skip(s) }
+            rows[rows.len() - 1].push(value)
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<a><title><p><r><t>${as_xml(title)}</t></r></p></title><plotArea>")
+    let wide = if rows.is_empty() { 0u64 } else { rows[0].len() }
+    if series.is_empty() { for c in 1..std.num.max(wide, 1) { series.push((0, c)) } }
+    for (p, c) in series {
+        if c >= wide { continue }
+        out.push_str("<ser><tx><v>${as_xml(rows[0][c])}</v></tx><cat>")
+        for k in 1..rows.len() { if p < rows[k].len() && !rows[k][p].is_empty() { out.push_str("<pt idx=\"$k\"><v>${as_xml(rows[k][p])}</v></pt>") } }
+        out.push_str("</cat><val>")
+        for k in 1..rows.len() { if c < rows[k].len() && !rows[k][c].is_empty() { out.push_str("<pt idx=\"$k\"><v>${as_xml(rows[k][c])}</v></pt>") } }
+        out.push_str("</val></ser>")
+        check_written(out.len())?
+    }
+    out.push_str("</plotArea></a>")
+    out.into_vec()
+}
+
+/// Reads the comment that just started.
+priv fn OpenSlides.read_open_comment(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    let (by, words) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let none = "-"
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if x.is(s, "creator") { read_open_text(s, mut x, mut by, mut none)? }
+                else if x.is(s, "p") || x.is(s, "list") {
+                    if !words.is_empty() { words.push_byte(' ') }
+                    read_open_text(s, mut x, mut words, mut none)?
+                } else { x.skip(s) }
+            }
+        }
+    }
+    let author = as_xml(std.text.from_utf8_lossy(by))
+    let id = r.w.people.get_cloned(author) ?? r.w.people.len()
+    r.w.people.insert(author, id)
+    if r.comments.is_empty() { r.comments.push_str("<a>") }
+    r.comments.push_str("<cm authorId=\"$id\"><text>${as_xml(std.text.from_utf8_lossy(words))}</text></cm>")
+    check_written(r.w.written + r.comments.len())?
+}
+
+/// A length such as "2.54cm" in the units of newer files, of which an inch has 914,400.
+priv fn open_length(v: [u8]) -> f64 {
+    let n: u64 = 0
+    while n < v.len() && n < 30 && (v[n] >= '0' && v[n] <= '9' || v[n] == '.' || v[n] == '-') { n += 1 }
+    let number = std.num.parse_f64_bytes(v[..n]) catch { _ => 0.0 }
+    let unit = v[n..]
+    let size = if unit.starts_with(b"cm") { 360_000.0f64 } else if unit.starts_with(b"mm") { 36_000.0 } else if unit.starts_with(b"in") { 914_400.0 } else if unit.starts_with(b"pt") { 12_700.0 } else if unit.starts_with(b"pc") { 152_400.0 } else { 9_525.0 }
+    std.num.clamp(number * size, -1.0e12, 1.0e12)
+}
+
+/// Where the shape that just started is.
+priv fn open_place(s: [u8], x: XmlScan) -> Option<ShapeBox> {
+    if x.attribute(s, "x1") is .Some(a) {
+        let (x1, y1) = (open_length(a), open_length(x.attribute(s, "y1") ?? b""))
+        let (x2, y2) = (open_length(x.attribute(s, "x2") ?? b""), open_length(x.attribute(s, "y2") ?? b""))
+        return .Some(ShapeBox { left: std.num.min(x1, x2).to_i64(), top: std.num.min(y1, y2).to_i64(), right: std.num.max(x1, x2).to_i64(), bottom: std.num.max(y1, y2).to_i64() })
+    }
+    let (wide, high) = (open_length(x.attribute(s, "width") ?? b""), open_length(x.attribute(s, "height") ?? b""))
+    let (left, top) = (open_length(x.attribute(s, "x") ?? b""), open_length(x.attribute(s, "y") ?? b""))
+    if x.attribute(s, "transform") is .Some(t) {
+        let (turn, right, down) = (0.0f64, 0.0f64, 0.0f64)
+        let text = std.text.from_utf8_lossy(t)
+        turn = std.num.parse_f64(open_pair(text, "rotate").0) catch { _ => 0.0 }
+        let two = open_pair(text, "translate")
+        right = open_length(std.bytes.of_str(two.0))
+        down = open_length(std.bytes.of_str(two.1))
+        // the four corners after the turn
+        let (sine, cosine) = (std.f64.sin(turn), std.f64.cos(turn))
+        left = right + std.num.min(0.0, wide * cosine) + std.num.min(0.0, high * sine)
+        top = down + std.num.min(0.0, -wide * sine) + std.num.min(0.0, high * cosine)
+        let turned = wide * cosine.abs() + high * sine.abs()
+        high = wide * sine.abs() + high * cosine.abs()
+        wide = turned
+    } else if x.attribute(s, "x").is_none() && x.attribute(s, "width").is_none() { return .None }
+    .Some(ShapeBox { left: left.to_i64(), top: top.to_i64(), right: (left + wide).to_i64(), bottom: (top + high).to_i64() })
+}
+
+/// The two parts in the brackets after a name, such as those of "translate (2cm 3cm)".
+priv fn open_pair(t: str, name: str) -> (str, str) {
+    let none = t.len()
+    let from = (std.text.find(t, name) ?? none) + name.len()
+    let to = if from < none { std.text.find_from(t, ")", from) ?? none } else { none }
+    if to == none { return ("", "") }
+    let inside = t[from..to].clone().replace("(", " ").replace(",", " ")
+    let all: Vec<str> = []
+    for p in inside.split(" ") { if !p.is_empty() && all.len() < 2 { all.push(p.clone()) } }
+    (if all.len() > 0 { all[0].clone() } else { "" }, if all.len() > 1 { all[1].clone() } else { "" })
+}
+
+priv fn place_xml(place: Option<ShapeBox>) -> str {
+    let .Some(b) = place else { return "" }
+    "<xfrm><off x=\"${b.left}\" y=\"${b.top}\"/><ext cx=\"${std.num.max(b.right - b.left, 0)}\" cy=\"${std.num.max(b.bottom - b.top, 0)}\"/></xfrm>"
+}

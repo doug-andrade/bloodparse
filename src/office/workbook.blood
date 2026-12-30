@@ -114,9 +114,13 @@ fn read_workbook(mut z: ZipPackage, d: [u8], name: str, options: OfficeOptions) 
         out.pages.push(OfficePage { label: .Some(entry.name.clone()), content })
     }
     if book.missing > 0 { out.notes.push("${book.missing} ${if book.missing == 1 { "sheet has" } else { "sheets have" }} no content in the file") }
-    if hidden_sheets > 0 { out.notes.push("$hidden_sheets hidden ${if hidden_sheets == 1 { "sheet was" } else { "sheets were" }} left out (--include-hidden shows them)") }
-    if hidden_cells > 0 { out.notes.push("$hidden_cells ${if hidden_cells == 1 { "cell" } else { "cells" }} in hidden rows or columns ${if hidden_cells == 1 { "was" } else { "were" }} left out (--include-hidden shows them)") }
+    note_hidden(mut out.notes, hidden_sheets, hidden_cells)
     out
+}
+
+fn note_hidden(mut notes: Vec<str>, hidden_sheets: u64, hidden_cells: u64) {
+    if hidden_sheets > 0 { notes.push("$hidden_sheets hidden ${if hidden_sheets == 1 { "sheet was" } else { "sheets were" }} left out (--include-hidden shows them)") }
+    if hidden_cells > 0 { notes.push("$hidden_cells ${if hidden_cells == 1 { "cell" } else { "cells" }} in hidden rows or columns ${if hidden_cells == 1 { "was" } else { "were" }} left out (--include-hidden shows them)") }
 }
 
 priv fn results_for(mut results: Vec<SheetResults>, i: u64) -> SheetResults {
@@ -314,6 +318,10 @@ priv fn push_comments(mut z: ZipPackage, d: [u8], relations: [Relation], people:
         // each thread is here once more, for older programs
         for c in read_notes(s)? { if !threads.contains((c.row.to_u64() << 16) + c.column.to_u64()) { all.push(c.clone()) } }
     }
+    push_comment_list(mut all, hidden, options, mut out)?
+}
+
+fn push_comment_list(mut all: Vec<SheetComment>, hidden: HiddenPlaces, options: OfficeOptions, mut out: std.bytes.Bytes) fails { OfficeError } {
     if all.is_empty() { return }
     if !options.markdown { out.push_byte('\n') }
     all.sort_by_key({ c => (c.row.to_u64() << 16) + c.column.to_u64() })

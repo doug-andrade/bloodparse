@@ -23,14 +23,14 @@ fn reads_directly(name: str, c: LiteParseConfig) -> bool fails { ParseError } {
     false
 }
 
-/// Parses an Office file from its bytes, or gives nothing if LibreOffice has to try.
-fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { ParseError } {
+/// Parses the Office file `name` from its bytes, or gives nothing if LibreOffice has to try.
+fn parse_office(name: str, data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { ParseError } {
     let start = std.sys.Clock.now()
     let options = OfficeOptions {
         markdown: c.output_format == .Markdown, links: c.extract_links, images: c.image_mode != .Off
         hidden: c.include_hidden_cells, max_pages: c.max_pages
     }
-    let document = try { read_office(data, options)? } catch {
+    let document = try { if is_delimited_name(name) { read_delimited(data, std.text.ascii_lower_str(name).ends_with(".tsv"), options)? } else { read_office(data, options)? } } catch {
         OfficeError.TooLarge(why) => fail .Conversion(why)
         OfficeError.Unreadable(why) => {
             if c.office_reader == .Direct { fail .Conversion(why) }
@@ -44,7 +44,7 @@ fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { s
             if !c.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX $what, so LibreOffice works them out") }
             return .None
         }
-        document.notes.push("$what, so the text of formulas is shown where the file has it")
+        document.notes.push("$what, so the formula is shown in its place, or =? where the file has no text of it")
     }
     if !c.quiet {
         for n in document.notes { std.sys.Stdio.eprintln("$LOG_PREFIX note: $n") }

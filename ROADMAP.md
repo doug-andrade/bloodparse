@@ -176,6 +176,9 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       packages that is off unless asked for) are found in time that grows with the number of pixels, also under a slanted
       edge. A screenshot of a 960 x 540 pt slide with one large triangle took 621 ms at 150 dpi and takes 31, and of one
       of 1920 x 1080 pt 5.5 s and 0.12 s. Ordinary pages take about as long as before
+- [x] A folder that keeps what OCR read (`--ocr-cache`), so that pages parsed again skip it, with the output unchanged. A made-up scan
+      of 25 pages took 24.8 s and then 0.4, the GPT-3 paper 3.5 s and then 1.2 (4 cores), with less memory. The pages are still
+      drawn, as their picture says what is the same. Our own, and off by default, as the files have the text of documents
 - [x] The built-in OCR takes about half the processor time, with the same words, boxes and confidences to the last bit:
       Tesseract reads 12 lines of a page at once, as its weights don't fit in the processor's cache and were read again
       for each line (`scripts/tesseract_lines.patch`). Where there are fewer pages than workers, those left over help with
@@ -218,6 +221,10 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       took 19.4 s and take 8.6 s, 49 slides of another 9.9 and 5.2 s, a report of the IPCC 6.7 and 3.6 s. Dense scans gain
       little. Data that also has the engine from before Tesseract 4 is still loaded for every page, as that engine learns from
       each page and could read the next one differently. Nothing is kept from one document to the next
+- [x] `--ocr-data fast` has the built-in OCR read with Tesseract's smaller language data. 16 scanned pages took 26.2 s of processor time
+      and take 12.9, a scan of 12 dense pages 38.1 and 18.2 (13.8 and 7.2 s from start to end), and 11 digital PDFs to Markdown 25.4 and
+      17.5, with up to 38% less memory. It isn't the default, as old scans and tiny print are read worse. Left: sharing the lines of a single page between
+      processor cores, which is done only with the data `best`, and scores in other languages than English
 - [x] Reading a few pages of a long manual no longer waits for its bookmarks. The first page of Intel's manual (5,364 pages,
       4,106 bookmarks) as text takes 0.12 s in place of 1.85 s, as text doesn't show them, and as JSON or Markdown 0.48 s.
       It needs a million bookmarks times pages, a file of at most 32 MB that isn't encrypted, and a page tree without
@@ -380,7 +387,9 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       worker (`scripts/check_wasm_browser.mjs`); other browsers were not tried. Left out: the engine ocria-nano with its
       table model, and SVG files. Small differences are listed in
       [packages/wasm/README.md](packages/wasm/README.md). It isn't published, and for a document over 1 MB
-      it asks for 128 MB of memory at once, as JavaScript looks for garbage each time it grows
+      it asks for 128 MB of memory at once, as JavaScript looks for garbage each time it grows. It reads PDFs with our own reader
+      by default since that gave the same as PDFium on 900 PDFs: 500 real ones took 12.7 s of processor time in place of 21.5 as text, and
+      36.0 in place of 49.8 as Markdown
 - [x] Faster plain text: characters, fonts and spaces are looked up less often, and what only Markdown, layout blocks and
       the reasons for OCR need is left out of a parse to plain text or JSON. On 11 PDFs (ten papers and Apple's 10-K of
       2024) plain text took 0.73 to 0.90 times as long as LiteParse, where it took 0.92 to 1.18 times before. For 57 of
@@ -444,6 +453,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] Word (`.docx`, `.docm`): headings, lists with their numbers, tables, links, equations as LaTeX, text boxes, notes,
         comments, and headers and footers once. Tried on 131 files from Apache POI's tests: 116 are read, and the 15 others
         are damaged or protected
+  - [x] RTF: the same as for Word. Tried on 188 files, 42 from Apache Tika's tests and 146 Word files that LibreOffice saved as RTF:
+        184 are read, one is cut off, and three have Japanese text in an old encoding, which LibreOffice still reads
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm
@@ -451,6 +462,22 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
         `--office-reader libreoffice`, or for word boxes or blocks. Three made-up files of each kind, `--no-ocr`, with all programs that `bp` starts:
         a Word file of 205 pages takes 0.007 s of processor time and 12 MB in place of 4.1 s and 258 MB, a sheet of 12,500 rows 0.032 s and
         16 MB in place of 3.1 s and 189 MB, and 500 slides 0.010 s and 10 MB in place of 4.2 s and 512 MB
+  - [x] CSV and TSV: values as they are in the file, whatever separates them. 3,000 made-up files give the same values as
+        Python's `csv` module
+  - [x] Word 97 to 2003 (`.doc`): the same as for Word. Tried on 193 files from Apache POI's and Tika's tests: 165 are read, and the others are
+    of Word 95 and before, have a password or are damaged. For 125 the Markdown is the same as from the `.docx` that LibreOffice made
+    of them
+  - [x] Excel 97 to 2003 (`.xls`): the same as for `.xlsx`, but for descriptions of pictures. Tried on 403 files from Apache POI's
+        tests: 382 are read, and the 21 others are damaged, protected or older
+  - [x] OpenDocument texts (`.odt`): the same as for Word. Tried on 162 files, most of them Word files from Apache POI's tests that LibreOffice
+        saved as `.odt`: 160 are read, one has a password and one is no such file. For 150 the Markdown is the same as from the `.docx` that
+        LibreOffice made of them
+  - [x] OpenDocument spreadsheets (`.ods`). Tried on 399 of those files, which LibreOffice saved as `.ods`
+  - [x] OpenDocument presentations (`.odp`): the same as for `.pptx`. Tried on 208 files, most of them PowerPoint files from Apache POI's
+        tests that LibreOffice saved as `.odp`: all are read. For 197 the Markdown is the same as from the `.pptx` that LibreOffice made of them
+  - [x] PowerPoint 97 to 2003 (`.ppt`): the same as for `.pptx`, but for the numbers of charts. Tried on 147 files from Apache POI's tests:
+        125 are read, and the others are older, have a password or are damaged. For 104 the Markdown is the same as from the `.pptx` that
+        LibreOffice made of them
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,
       PDFium crashes on `jpx_numcomps.pdf` while it draws it for OCR, and takes longer than two minutes for
       `tiling-pattern-tiny-steps.pdf` and `tiling-pattern-tiny-steps-large.pdf`, in LiteParse too. The program then starts itself again
@@ -463,7 +490,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [ ] Keep a line of which one character has no meaning. All of it goes now, so on page 28 of arXiv 2005.14165 most lines have to be read
         (2.7 s)
 - [ ] Our own PDF reader, in place of PDFium for the text (`--pdf-reader`, [ARCHITECTURE.md](ARCHITECTURE.md#our-own-pdf-reader)). On
-      by default (`auto`), but in WebAssembly. Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
+      by default (`auto`). Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
       with the same characters as PDFium on every one, and left the others to PDFium (`scripts/compare_readers.py`)
   - [x] Text, also from right to left, with the fonts in the file, those that PDFium has itself and those of the machine, links,
         bookmarks, tags, lines, places of pictures, colours with a profile, encrypted files, and whether a page needs OCR

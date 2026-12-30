@@ -42,6 +42,16 @@ export interface LiteParseConfig {
    */
   ocrPageRequestFields?: Record<number, Record<string, string>>;
   tessdataPath?: string;
+  /**
+   * Language data for Tesseract: `best`, or `fast`, smaller files that read scans in about half the processor
+   * time, but old scans and tiny print worse. Those are in the folder `fast` of {@link LiteParseConfig.tessdataPath}. Default `best`.
+   */
+  ocrData: "best" | "fast";
+  /**
+   * Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. It is made if it
+   * isn't there. Its files have the text of your documents, and nothing deletes them. Default: none.
+   */
+  ocrCache?: string;
   /** Built-in OCR engine when no `ocrServerUrl` is set: "tesseract" or "ocria-nano", which needs LlamaIndex's models. Default: ocria-nano where those are installed (`lit models pull ocria-nano` of LiteParse), else "tesseract". */
   ocrBackend?: "tesseract" | "ocria-nano";
   maxPages: number;
@@ -161,7 +171,7 @@ export interface LiteParseConfig {
    */
   svgLinkedPictures: boolean;
   /**
-   * What reads Word, Excel and PowerPoint files. `auto` reads them directly, which takes milliseconds: one page for a
+   * What reads Office and CSV files. `auto` reads them directly, which takes milliseconds: one page for a
    * document, a page for each sheet or slide, each with its text and no `textItems`. For whatever needs pages
    * it has LibreOffice make a PDF, which takes seconds. `libreoffice` always does, as LiteParse, and gives the place of each
    * word. With `direct` what needs pages is an error, but `screenshot` and `isComplex` still use LibreOffice. Default `auto`.

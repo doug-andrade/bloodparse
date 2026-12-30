@@ -90,7 +90,7 @@ When you change this:
 
 ## Our own PDF reader
 `src/reader` reads a page's text without PDFium. `--pdf-reader auto`, the default, and `--pdf-reader blood` use it, and
-`--pdf-reader pdfium` doesn't. In WebAssembly `pdfium` stays the default for now.
+`--pdf-reader pdfium` doesn't.
 It gives exactly what PDFium gives, to the last bit of each number, and refuses a page that it doesn't understand in full. So
 nothing after it has to know which of the two read a page. PDFium takes the angle of slanted text from `atan2f` of the C library, and those round the last
 digit in different ways, which can change the order of the text. `system_angle.blood` finds out which way this machine's goes, by asking it for some angles, and
@@ -113,7 +113,7 @@ does the same. If it is none of the known ways, as on a Mac, slanted text and te
 Whatever isn't understood is a `Refusal` (`reader_types.blood` lists the reasons), never a guess. A refusal costs only time, but a
 wrong result without notice is the worst that can happen here. Refused are:
 
-- the whole file, if it is damaged, encrypted in a way or with a password that PDFium doesn't open, or larger than 1 GB. As our reader holds the file in memory, `auto` doesn't even open one of more than 8 MB (`MOST_SHARED_FILE_BYTES`), but for a light one (below), or of more than 256 MB if its bytes are in memory anyway, or if a database of glyph shapes is in use
+- the whole file, if it is damaged, encrypted in a way or with a password that PDFium doesn't open, or larger than 1 GB. As our reader holds the file in memory, `auto` leaves one to PDFium that has more than 8 MB without its pictures (`MOST_SHARED_FILE_BYTES`), but for a light one (below), or of more than 256 MB if its bytes are in memory anyway, or if a database of glyph shapes is in use
 - a page with vertical text, or with fonts that rely on ready-made maps for Chinese, Japanese and Korean
 - a page with a font that isn't in the file, if it isn't sure which font of PDFium or of this machine stands in for it
 - on a Mac, a page whose text would depend on whether Apple's CoreGraphics can open one of its Type 1 fonts, which can't be known here:
@@ -121,6 +121,10 @@ wrong result without notice is the worst that can happen here. Refused are:
 - a page with form fields that show text, and for `--complexity` and OCR one with next to no text and an annotation that may show some
 - a page whose text, lines or shapes have a colour that isn't understood, such as one given with an unusual or damaged colour profile
 - anything over a limit, as files may be made to do harm
+
+Of a file of more than 8 MB, `held_file.blood` leaves out the bytes of pictures while it reads it, as our reader never looks into them. It keeps
+where they were (`FileCut`), since a PDF names its objects by their place in the file. A page that would need such bytes after all is refused, and
+so are all after it.
 
 A file of 8 to 32 MB is light if it has a page for each 40,000 bytes and is mostly text, as long manuals are. PDFium keeps much of what it reads of
 those, so our reader takes no more memory with the whole file, and less than half the processor time. `is_light_file` in `own_parse.blood` tells
@@ -136,7 +140,7 @@ Otherwise PDFium isn't even loaded.
 After a change here, run `compare_readers.py` and `fuzz_reader.py` ([docs/checks.md](docs/checks.md#our-own-pdf-reader-against-pdfium)).
 
 ## Office files without a PDF
-A Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
+A Word, RTF, Excel, OpenDocument, PowerPoint or CSV file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
 PDF if the file can't be read. These files have no pages and no places in points, so everything that needs those goes the long way.
 Their JSON has the text of each page without text items. `parse_session.blood` keeps such a parse and hands out its pages in batches.
 
@@ -155,11 +159,20 @@ Their JSON has the text of each page without text items. `parse_session.blood` k
    none of this.
 3. `sheet_layout.blood` drops what doesn't show and finds the tables: cells between empty rows, and the tables that
    Excel itself knows. `sheet_text.blood` writes them. `drawing_text.blood` reads text boxes, pictures and charts.
+   `old_workbook.blood` reads the records of an `.xls` file into the same cells, from a stream that `compound_file.blood` finds,
+   and `open_sheets.blood` those of an OpenDocument spreadsheet, which has the text that each cell shows.
 4. A Word document is written while its text is walked through once, by `word_document.blood`. `word_styles.blood` knows what
    styles say about it and counts its lists. `word_line.blood` holds the paragraph that is read and writes it as Markdown,
    `office_blocks.blood` puts paragraphs, lists and tables one after the other, and `office_math.blood` turns equations into LaTeX.
-5. `slides.blood` reads a presentation slide by slide, with the same writer. `slide_looks.blood` knows what layouts and masters
+   `rtf_document.blood` writes an RTF file as the parts of a Word document, in memory, and has the same reader read them.
+   `old_word.blood` does the same with a `.doc` file, with the writer of `rtf_document.blood`, and `open_text.blood` with an OpenDocument text (`.odt`).
+   `code_pages.blood` has the letters of old encodings for them.
+5. `delimited_text.blood` reads CSV and TSV files. It goes through the file twice, for the shape of the tables and to write them, so the
+   values take no memory.
+6. `slides.blood` reads a presentation slide by slide, with the same writer. `slide_looks.blood` knows what layouts and masters
    say about bullets and places, `slide_order.blood` decides which shape comes first, and `chart_data.blood` makes tables of charts.
+   `old_slides.blood` writes a `.ppt` file as the parts of such a presentation, in memory, and has the same reader read them.
+   `open_slides.blood` does so with an OpenDocument presentation (`.odp`).
 
 None of this needs PDFium, files or other services: it goes from bytes to text.
 
@@ -170,7 +183,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Types and options | `types.blood`, `config.blood`, `errors.blood`, `page_limit.blood` |
 | The command line | `program/main.blood`, `program/commands.blood`, `program/arguments.blood`, `batch_output.blood`, `program/batch_ahead.blood` with `program/batch_memory.c` for the files that `batch-parse` reads at once, `program/batch_jobs.blood` for `--jobs` |
 | Opening a PDF with PDFium | `pdf_input.blood`, `pdf_page.blood`, `page.blood`, `page_tree.blood`. `pdf_save.blood` and `acroform_repair.blood` make copies in memory of files that are encrypted or whose form is broken |
-| Our own PDF reader | `own_parse.blood` and `own_reader.blood` run it. `program/page_order_dump.blood` checks that the order of the pages doesn't matter. `pdf_file.blood` finds the objects and pages of a file, with `pdf_objects.blood` for values, `long_dictionaries.blood` for those with thousands of names, `pdf_streams.blood` for packed streams and `decryption.blood` for encrypted files, `page_commands.blood` runs a page's commands, with `page_forms.blood`, `inline_images.blood`, `inline_fax.blood`, `drawn_paths.blood`, `drawn_colors.blood`, and its table `cmyk_colors.blood`. `shadings.blood` says which shadings PDFium draws, and `mesh_shading.blood` how large those are whose colours lie on a mesh. `file_spaces.blood` has the colour spaces that a file describes, with `color_functions.blood` for inks and `icc_profiles.blood`, which makes sRGB of the colours of a profile as Little CMS does in PDFium. `document_fonts.blood` opens the fonts, and `reader_types.blood` has what goes from one to the next |
+| Our own PDF reader | `own_parse.blood` and `own_reader.blood` run it. `program/page_order_dump.blood` checks that the order of the pages doesn't matter. `held_file.blood` reads a large file without its pictures. `pdf_file.blood` finds the objects and pages of a file, with `pdf_objects.blood` for values, `long_dictionaries.blood` for those with thousands of names, `pdf_streams.blood` for packed streams and `decryption.blood` for encrypted files, `page_commands.blood` runs a page's commands, with `page_forms.blood`, `inline_images.blood`, `inline_fax.blood`, `drawn_paths.blood`, `drawn_colors.blood`, and its table `cmyk_colors.blood`. `shadings.blood` says which shadings PDFium draws, and `mesh_shading.blood` how large those are whose colours lie on a mesh. `file_spaces.blood` has the colour spaces that a file describes, with `color_functions.blood` for inks and `icc_profiles.blood`, which makes sRGB of the colours of a profile as Little CMS does in PDFium. `document_fonts.blood` opens the fonts, and `reader_types.blood` has what goes from one to the next |
 | Text of our own PDF reader | `text_page.blood` puts the characters of a page in PDFium's order, with `letter_tables.blood` for what a letter is, the table `letter_ways.blood` for right-to-left text and `content_marks.blood` for what marked content says it stands for. `own_letters.blood` has what the layout asks about letters, and `system_angle.blood` gives angles as the C library does |
 | Fonts of our own PDF reader | `font_program.blood` reads a font that a PDF brings along, with `type1_program.blood`, `cff_program.blood`, `charstrings.blood`, `truetype_program.blood`, `sfnt_maps.blood` and the table `font_names.blood`. `simple_fonts.blood` has fonts with one byte per code, with `font_encodings.blood` and its table `encoding_tables.blood`, `two_byte_fonts.blood` those with two, with the lists of Chinese, Japanese and Korean characters in `asian_letters.blood`, and `type3_fonts.blood` those drawn by commands. `to_unicode.blood` reads their maps to characters. `font_values.blood` refuses a font with values of other kinds than they should be, which PDFium takes for something here and not there. `program/fonts_dump.blood` says what was found, and `program/font_answers.blood` whether PDFium answers the same |
 | What our reader finds besides text | `own_page.blood` says which of PDFium's calls a parse makes and what answers them here, with the page's place on screen and its form fields. `own_document.blood` has labels and the document's facts, `own_outline.blood` bookmarks, `own_links.blood` links, `own_tags.blood` the structure of tagged files, `own_drawn.blood` lines and pictures, `own_complexity.blood` whether a page needs OCR. `value_rules.blood` and `value_trees.blood` take values and lists as PDFium does. `program/page_facts_dump.blood` and `program/drawn_by_pdfium.blood` compare all that with PDFium |
@@ -189,10 +202,10 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |
-| Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
+| Memory that goes back to the system during OCR, and PDFium's at once | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
 | OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood` and `request_pace.blood`, ours: how many pages a server gets at once (`native/heap.c` has large blocks of memory given back meanwhile), `ocr_nano.blood` with `nano_*.blood` |
-| What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood` |
+| What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood`, `ocr_cache.blood`, ours: the folder of `--ocr-cache` |
 | Markdown text | `inline.blood`, `paragraphs.blood`, `headings.blood`, `lists.blood`, `running_lines.blood`, `horizontal_rules.blood`, `code_*.blood`, `typewritten.blood` |
 | Blocks of a page | `block_types.blood`, `block_passes.blood` |
 | Tables without drawn lines | `text_tables.blood`, `table_cells.blood`, `table_tracks.blood`, `table_merge.blood`, `table_runs.blood`, `description_lists.blood`, `cross_region.blood` |

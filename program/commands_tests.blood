@@ -42,6 +42,13 @@ test "the reader of Excel files" {
     assert wrong.is_none()
 }
 
+test "the language data for OCR" {
+    assert parse_config([])?.ocr_data == .Best && batch_config([])?.ocr_data == .Best
+    assert parse_config(["--ocr-data", "Fast"])?.ocr_data == .Fast && batch_config(["--ocr-data", "fast"])?.ocr_data == .Fast
+    let wrong: Option<LiteParseConfig> = try parse_config(["--ocr-data", "small"])
+    assert wrong.is_none()
+}
+
 test "the reader of PDFs" {
     assert parse_config([])?.pdf_reader == .Auto && batch_config([])?.pdf_reader == .Auto
     assert parse_config(["--pdf-reader", "Pdfium"])?.pdf_reader == .Pdfium && batch_config(["--pdf-reader", "blood"])?.pdf_reader == .Blood

@@ -59,6 +59,9 @@ fn RequestPace.has_room(p: RequestPace) -> bool {
 /// A page was drawn, whose picture has `bytes`.
 fn RequestPace.add_picture(mut p: RequestPace, bytes: u64) { p.drawn += bytes }
 
+/// Such a picture is gone, without a request.
+fn RequestPace.drop_picture(mut p: RequestPace, bytes: u64) { p.drawn = p.drawn.saturating_sub(bytes) }
+
 /// The picture is gone, and there is a request of `request` bytes.
 fn RequestPace.add_request(mut p: RequestPace, picture: u64, request: u64) {
     p.drawn = p.drawn.saturating_sub(picture)

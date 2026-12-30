@@ -416,7 +416,7 @@ priv fn SlideReader.read_slide_text(mut r: SlideReader, s: [u8], mut x: XmlScan,
                     let mark: Option<ListMark> = .None
                     if look.mark == .Number {
                         let n = look.start
-                        if counts[level] is .Some(c) && c.format == look.format && c.start == look.start { n = c.last + 1 }
+                        if !look.fixed && counts[level] is .Some(c) && c.format == look.format && c.start == look.start { n = c.last + 1 }
                         counts[level] = .Some(SlideCount { format: look.format.clone(), start: look.start, last: n })
                         let label = slide_number(n, look.format)
                         let plain = label.byte(0) >= '0' && label.byte(0) <= '9' && (label.ends_with(".") || label.ends_with(")"))
