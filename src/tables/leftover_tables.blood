@@ -693,35 +693,60 @@ priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: Numb
     found = kept
 }
 
-/// Reads two tables on either side of the space between a page's columns again as one, where their rows stand side by side and only the
-/// left one has names for them.
-priv fn join_halves(mut found: Vec<NumberTable>, half: NumberPage, rules: (Vec<Rule>, Vec<Rule>), x: f32) {
+/// Reads two tables side by side again as one, where their rows stand at the same heights and only the left one has names for them.
+priv fn join_halves(mut found: Vec<NumberTable>, half: NumberPage, rules: (Vec<Rule>, Vec<Rule>)) {
     for a in 0..found.len() {
         let .Some(l) = found[a].block.bbox else { continue }
-        if l.x + l.width > x + 3.0 { continue }
         for b in 0..found.len() {
             let .Some(r) = found[b].block.bbox else { continue }
-            if r.x < x - 3.0 || r.y > l.y + l.height || l.y > r.y + r.height || !are_halves(found[a].block.block, found[b].block.block) { continue }
+            if r.x < l.x + 0.7 * l.width || r.x + r.width < l.x + l.width || r.y > l.y + l.height || l.y > r.y + r.height || !are_halves(found[a].block.block, found[b].block.block) { continue }
             let (top, bottom) = (l.y.min(r.y), (l.y + l.height).max(r.y + r.height))
             let high = letters_high(half.words, found[a].words)
             // with its header, and without what else the page has
             let gone = half.words.map { w => mid_of(w) < top - 3.5 * high || mid_of(w) > bottom + high }
             let is_open = false
-            let more = leftover_tables(whole_page(half), gone, [], rules, 3, mut is_open)
-            for t in more {
+            let whole: Option<NumberTable> = .None
+            for t in leftover_tables(whole_page(half), gone, [], rules, 3, mut is_open) {
                 let own: Set<u64> = Set.new()
                 for w in t.words { own.insert(w) }
                 if (found[a].words.any { w => !own.contains(w) }) || (found[b].words.any { w => !own.contains(w) }) { continue }
-                let columns = width_of_table(t.block.block)
-                if columns < width_of_table(found[a].block.block) + width_of_table(found[b].block.block) { continue }
-                let kept: Vec<NumberTable> = []
-                for k in 0..found.len() { if !(found[k].words.any { w => own.contains(w) }) { kept.push(found[k].clone()) } }
-                kept.push(t.clone())
-                found = kept
-                return
+                if width_of_table(t.block.block) >= width_of_table(found[a].block.block) + width_of_table(found[b].block.block) { whole = .Some(t.clone()) }
             }
+            let new = whole ?? side_by_side(found[a], found[b])
+            let own: Set<u64> = Set.new()
+            for w in new.words { own.insert(w) }
+            let kept: Vec<NumberTable> = []
+            for k in 0..found.len() { if !(found[k].words.any { w => own.contains(w) }) { kept.push(found[k].clone()) } }
+            kept.push(new)
+            found = kept
+            return
         }
     }
+}
+
+/// Two tables whose rows stand at the same heights as one.
+priv fn side_by_side(left: NumberTable, right: NumberTable) -> NumberTable {
+    let rows: Vec<(f32, Vec<Cell>)> = []
+    let (n, m) = (width_of_table(left.block.block), width_of_table(right.block.block))
+    for r in rows_with_places(left.block.block) {
+        let row = r.1.clone()
+        for _ in 0..m { row.push(Cell.of("")) }
+        rows.push((r.0, row))
+    }
+    for r in rows_with_places(right.block.block) {
+        let at = rows.find_index { l => (l.0 - r.0).abs() < 2.5 } ?? rows.len()
+        if at == rows.len() { rows.push((r.0, Vec.filled(n + m, Cell.of("")))) }
+        for c in 0..r.1.len() { rows[at].1[n + c] = r.1[c].clone() }
+    }
+    rows.sort_by { a, b => total_cmp(a.0, b.0) }
+    let all = rows.map { r => r.1.clone() }
+    let box = left.block.bbox
+    if right.block.bbox is .Some(b) { Rect.extend(mut box, b) }
+    let words = left.words.clone()
+    words.append_copy(right.words)
+    let items = left.items.clone()
+    for i in right.items.items_view() { items.insert(i) }
+    NumberTable { block: PositionedBlock { block: .Table { header: .Some(all[0].clone()), rows: all[1..].to_vec() }, bbox: box }, top: left.top.min(right.top), words, items }
 }
 
 /// Whether the rows of `right` are those of `left`, which has a name in most of them, and `right` in none.
@@ -730,19 +755,19 @@ priv fn are_halves(left: Block, right: Block) -> bool {
     if a.len() < 4 || b.len() < 4 { return false }
     let same = b.count { r => a.any { l => (l.0 - r.0).abs() < 2.5 } }
     if 5 * same < 4 * b.len() { return false }
-    2 * (a.count { r => is_row_name(r.1) }) > a.len() && !(b.any { r => is_row_name(r.1) })
+    2 * (a.count { r => is_row_name(r.1[0].text) }) > a.len() && !(b.any { r => is_row_name(r.1[0].text) })
 }
 
 priv fn is_row_name(text: str) -> bool { to_chars(text).count { c => is_alphabetic(c) } > 3 }
 
-/// The middle of each row and the text of its first cell.
-priv fn rows_with_places(block: Block) -> Vec<(f32, str)> {
+/// Each row with its middle.
+priv fn rows_with_places(block: Block) -> Vec<(f32, Vec<Cell>)> {
     let .Table { header, rows } = block else { return [] }
-    let out: Vec<(f32, str)> = []
+    let out: Vec<(f32, Vec<Cell>)> = []
     for row in table_rows(header.clone(), rows.clone()) {
         let box: Option<Rect> = .None
         for c in row { if c.bbox is .Some(b) && box is .None { box = .Some(b) } }
-        if box is .Some(b) { out.push((b.y + 0.5 * b.height, row[0].text.clone())) }
+        if box is .Some(b) { out.push((b.y + 0.5 * b.height, row.clone())) }
     }
     out
 }
@@ -812,7 +837,7 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
         for t in more { note_table(t, mut gone, mut boxes) }
         found.append_move(more)
     }
-    if parts.len() > 1 && parts[0].gutter is .Some(g) { join_halves(mut found, parts[0], rules, g.x) }
+    if parts.len() > 1 { join_halves(mut found, parts[0], rules) }
     if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
     open
 }
