@@ -268,22 +268,20 @@ annual straße and.
 
 current plan section supply Units percent section reads growth rate starter wrapped.
 
-2022† Annual Across Liability 12.5% 1.2.3
+| 2022† | Annual Across |  |
+|---|---|---|
+| Liability | 12.5% | 1.2.3 |
+| Customers0.004 |  | 12 |
+| Limits | 1,5 | 1,5 |
+| Policy | $1 250.50 | (5.2) |
+| The Item | (5.2) | 1,234 |
+| $5 ? | 7pt | 678 |
+| Customers | FY24 | 12.5% |
+|  | ~~Revenue2023E~~ | ~~-12~~ |
+| Rated | 2023 | - |
+| Which | 3 | 2023* |
 
-| Total Wrapped Item ½ | 1998(1)(5) |
-|---|---|
-| Customers0.004 | 12 |
-| Limits 1,5 | 1,5 |
-| Policy $1 250.50 | (5.2) |
-
-| The Item (5.2) | 1,234 |
-|---|---|
-| $5 7pt ? | 678 |
-| Customers FY24 | 12.5% |
-| ~~Revenue2023E~~ | ~~-12~~ |
-| Rated 2023 | - |
-
-Which 3 2023\*
+Total Wrapped Item ½ 1998(1)(5)
 
 across growth limits reads the average general each each total reads starter starter America notes. across starter wrapped.
 
@@ -555,8 +553,6 @@ year net plan wrapped which several percent America
 </tr>
 </table>
 
-Annual 9 345 general which straße general premium premium each gross Net
-
 <table>
 <tr>
 <th></th>
@@ -592,15 +588,21 @@ Annual 9 345 general which straße general premium premium each gross Net
 </tr>
 <tr>
 <td>PlanPolicy Net</td>
-<td>1,200 2024 when| Q1Voltage</td>
-<td>é a|b a|baverage liability of</td>
-<td>policy which Region 9 999 999</td>
+<td>1,200 2024</td>
+<td>é</td>
+<td>policy which</td>
 </tr>
 <tr>
 <td></td>
+<td>when|</td>
+<td>a|b</td>
+<td>Region</td>
+</tr>
+<tr>
 <td></td>
-<td></td>
-<td></td>
+<td>Q1Voltage</td>
+<td>a|baverage liability of</td>
+<td>9 999 999</td>
 </tr>
 <tr>
 <td>Total | Gross| Scale</td>
@@ -608,13 +610,11 @@ Annual 9 345 general which straße general premium premium each gross Net
 <td>General Percent Net Current Reads Item</td>
 <td>| trail</td>
 </tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
 </table>
+
+---
+
+**Annual** 9 345 general which straße general premium premium each gross Net
 
 -----
 

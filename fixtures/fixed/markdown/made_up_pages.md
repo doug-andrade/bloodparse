@@ -97,22 +97,63 @@ in however,
 
 to i.e.
 
-| f(x) = | <u>a+b</u> nΣ x 2c i | is al. 丐4 data | i.e. is al. |
-|---|---|---|---|
-| <u>a+b</u> | nΣ | 12.5% | for |
-| 2c | x i | (30) 专otal | 专otal |
-|  |  | 12.5% | model; |
-| <u>a+b</u> | nΣ | 12.5% | region |
+```
+is al.
+```
 
-|  |  |  |  |  |  |  | f(x) = | 2c |  | x i |  |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| f(x) = |  |  |  |  |  |  |  | f(x) = | <u>a+b</u> 2c | nΣ | x i |
-| f(x) = | 2c | x i | (23) | cells |  | for | f(x) = | <u>a+b</u> 2c | nΣ | x i |  |
-| f(x) = | <u>a+b</u> nΣ 2c | x i | (6) | results region 丄=mc i.e. | al. 丐4 | -we 3) |  | f(x) = | <u>a+b</u> 2c | nΣ | (28) i |
+<u>*a+b*</u> Σ `丐4 is` *f(x) = n x*
 
-**revenue in**
+*2c i* **data**
 
-<u>*a+b*</u> Σ *n*
+```
+a+b Σ 12.5%
+```
+
+*f(x) = n x* (30)
+
+```
+2c i 专otal
+12.5% model;
+a+b Σ 12.5% region
+```
+
+*f(x) = n x* (23)
+
+```
+2c i cells
+Σ results
+a+b region al.
+```
+
+*f(x) = n x* (6)
+
+```
+2c i 丄=mc
+```
+
+`i.e.` **revenue in** `丐4`
+
+```
+i.e.
+```
+
+`al.` <u>*a+b*</u> Σ *f(x) = n x*
+
+*2c i* `for` <u>*a+b*</u> Σ *f(x) = n x*
+
+```
+专otal 2c i
+```
+
+<u>*a+b*</u> Σ *f(x) = n x* `for` *2c i* <u>*a+b*</u> Σ
+
+- *f(x) = n* (28)
+
+`we` *2c i*
+
+```
+3)
+```
 
 ---
 

@@ -119,6 +119,9 @@ const PROSE_COLUMN_MIN_LINES: u64 = 12
 /// The least lines across of a drawn table that is kept in place of others found in it.
 const LEAST_GRID_LINES: u64 = 4
 
+/// With more crossings than this it takes too long to read a drawn table twice.
+const MOST_CROSSINGS_TWICE: u64 = 10000
+
 /// Tables that stand on their own, and the lines that are in them.
 priv struct GlobalTables { found: Vec<Interruption> = [], used: Set<u64> = Set.new() }
 
@@ -159,7 +162,7 @@ priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, rules
 priv fn take_better_grids(mut found: Vec<NumberTable>, lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, words: Vec<PageWord>, gutter: Option<PageGutter>) -> Vec<Interruption> {
     let out: Vec<Interruption> = []
     let segs = rules.segs.clone()
-    segs.groups.retain { g => g.hs.len() > LEAST_GRID_LINES && has_long_columns(g) }
+    segs.groups.retain { g => g.hs.len() > LEAST_GRID_LINES && g.hs.len() * g.vs.len() < MOST_CROSSINGS_TWICE && has_long_columns(g) }
     if segs.groups.is_empty() { return out }
     // most have been read
     let known: Set<u64> = Set.new()
