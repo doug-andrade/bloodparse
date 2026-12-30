@@ -51,11 +51,16 @@ fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { s
         for n in document.notes { std.sys.Stdio.eprintln("$LOG_PREFIX note: $n") }
         std.sys.Stdio.eprintln("$LOG_PREFIX total: ${millis(std.sys.Clock.now() - start)}ms")
     }
-    .Some(office_result(move document, options.markdown, c.pages_unused))
+    .Some(office_result(move document, options, c.pages_unused))
 }
 
 /// Each sheet or slide as a page, without a size.
-priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unused: bool) -> ParseResult {
+priv fn office_result(move document: OfficeDocument, options: OfficeOptions, pages_unused: bool) -> ParseResult {
+    let markdown = options.markdown
+    // only sheets have names
+    let what = if (document.pages.any { p => p.label.is_some() }) { "sheets" } else { "slides" }
+    let warnings: Vec<ParseWarning> = []
+    if page_limit_warning(options.max_pages, document.total_pages, what) is .Some(w) { warnings.push(w) }
     let whole = ""
     let pages: Vec<ParsedPage> = []
     let last = document.pages.len()
@@ -74,5 +79,5 @@ priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unuse
             markdown: if markdown { content.clone() } else { "" }, text: content, text_items: []
         })
     }
-    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole }
+    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole, warnings }
 }

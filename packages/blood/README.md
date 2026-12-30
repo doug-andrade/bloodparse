@@ -1,7 +1,7 @@
 # bloodparse in a Blood project
 
 bloodparse can be a dependency of another Blood project, straight from its Git repository. Blood 0.0.26 has no central
-registry, so a version is a Git tag, such as `v0.1.0`. [sample](sample) is a whole project that does it.
+registry, so a version is a Git tag, such as `v0.1.1`. [sample](sample) is a whole project that does it.
 
 ## What Blood doesn't do for you
 **It doesn't bring the native libraries.** bloodparse needs PDFium, Tesseract (with Leptonica) and resvg, all of them, also for
@@ -43,7 +43,7 @@ Package {
     deps: [
         Dep {
             name: "bloodparse"
-            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.1.0" }
+            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.1.1" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
             allow_ffi: true
             allow_callbacks: ["bloodparse_write_file_block"]

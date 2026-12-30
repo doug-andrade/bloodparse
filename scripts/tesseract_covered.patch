@@ -1,0 +1,406 @@
+diff --git a/include/tesseract/capi.h b/include/tesseract/capi.h
+index 5601525..0c7eb1b 100644
+--- a/include/tesseract/capi.h
++++ b/include/tesseract/capi.h
+@@ -308,6 +308,14 @@ TESS_API int TessBaseAPIRecognize(TessBaseAPI *handle, ETEXT_DESC *monitor);
+ // The same, with other threads helping while no more than threads are at work in
+ // all calls of this function together.
+ TESS_API int TessBaseAPIRecognizeWithThreads(TessBaseAPI *handle, ETEXT_DESC *monitor, int threads);
++// The same, but leaves out lines that text the caller has already covers, as in
++// CoveringText. boxes has the left, top, right and bottom of count pieces of it, in
++// pixels from the top left, as reach is. If it could be that most_letters are read in
++// all, or are likely, none is left out. Returns the most letters that the lines left out
++// can have had, so 0 if there were none, or -1 on failure.
++TESS_API int TessBaseAPIRecognizeBesideText(TessBaseAPI *handle, ETEXT_DESC *monitor, int threads,
++                                            const float *boxes, int count, float reach,
++                                            int most_letters);
+ // Whether any language is read with the old engine, which learns from each page, so
+ // that a page read before can change the next one.
+ TESS_API BOOL TessBaseAPIUsesOldEngine(const TessBaseAPI *handle);
+diff --git a/src/api/capi.cpp b/src/api/capi.cpp
+index 1c30c13..439e28d 100644
+--- a/src/api/capi.cpp
++++ b/src/api/capi.cpp
+@@ -408,6 +408,19 @@ int TessBaseAPIRecognizeWithThreads(TessBaseAPI *handle, ETEXT_DESC *monitor, in
+   return handle->Recognize(monitor);
+ }
+ 
++int TessBaseAPIRecognizeBesideText(TessBaseAPI *handle, ETEXT_DESC *monitor, int threads,
++                                   const float *boxes, int count, float reach, int most_letters) {
++  tesseract::Tesseract *tess = handle->tesseract();
++  if (tess == nullptr) {
++    return -1;
++  }
++  tesseract::CoveringText text = {boxes, count, reach, most_letters, 0};
++  tess->set_covering_text(&text);
++  const int result = TessBaseAPIRecognizeWithThreads(handle, monitor, threads);
++  tess->set_covering_text(nullptr);
++  return result == 0 ? text.letters_left_out : -1;
++}
++
+ BOOL TessBaseAPIUsesOldEngine(const TessBaseAPI *handle) {
+   return handle->tesseract() != nullptr && handle->tesseract()->AnyTessLang();
+ }
+diff --git a/src/ccmain/control.cpp b/src/ccmain/control.cpp
+index 9ad6515..0c9c3e7 100644
+--- a/src/ccmain/control.cpp
++++ b/src/ccmain/control.cpp
+@@ -325,6 +325,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
+ 
+ #endif // ndef DISABLED_LEGACY_ENGINE
+ 
++    LeaveOutCoveredLines(page_res);
++
+     // Set up all words ready for recognition, so that if parallelism is on
+     // all the input and output classes are ready to run the classifier.
+     std::vector<WordData> words;
+diff --git a/src/ccmain/linerec.cpp b/src/ccmain/linerec.cpp
+index 1b98d38..9d8a561 100644
+--- a/src/ccmain/linerec.cpp
++++ b/src/ccmain/linerec.cpp
+@@ -343,4 +343,276 @@ void Tesseract::SearchWords(PointerVector<WERD_RES> *words) {
+   }
+ }
+ 
++// The most characters in one letter if all are Latin or signs, and 0 if any is of a
++// script that tells the caller something about the whole page.
++static int LongestLatin(const UNICHARSET &letters) {
++  size_t longest = 1;
++  for (size_t id = SPECIAL_UNICHAR_CODES_COUNT; id < letters.size(); ++id) {
++    const std::vector<char32> chars = UNICHAR::UTF8ToUTF32(letters.id_to_unichar(id));
++    for (char32 c : chars) {
++      if (c > 0x24F && (c < 0x2000 || c > 0x2BFF)) {
++        return 0;
++      }
++    }
++    longest = std::max(longest, chars.size());
++  }
++  return longest;
++}
++
++// Whether what the network sees of the page left and right of the blobs is all of
++// about one colour, but for the pixel beside them, which may be part of a letter's
++// edge.
++static bool IsPlainBeside(Image pix, const TBOX &seen, const TBOX &blobs) {
++  const int height = pixGetHeight(pix);
++  if (pixGetDepth(pix) != 8) {
++    return false;
++  }
++  int least = 255, most = 0;
++  for (int y = height - seen.top(); y < height - seen.bottom(); ++y) {
++    const l_uint32 *row = pixGetData(pix) + static_cast<size_t>(y) * pixGetWpl(pix);
++    for (int x = seen.left(); x < seen.right(); ++x) {
++      if (x < blobs.left() - 1 || x > blobs.right()) {
++        const int value = GET_DATA_BYTE(row, x);
++        least = std::min(least, value);
++        most = std::max(most, value);
++      }
++    }
++  }
++  return most - least <= 8;
++}
++
++// How far the caller can stretch the boxes of a line's words. It lets a line of its own
++// run through the ends of the baseline, stretches every word to it, and then by the
++// height of the highest above it and of the lowest below, but for those that stand out:
++// more than 1.6 times the middle height above, or half of that below. So a box that
++// ends y below the line begins at least 2y above it. Where the line rises, a box gets a
++// little higher at both ends for that.
++struct LineReach {
++  float low_base, high_base; // The baseline at its ends.
++  float highest, lowest;
++  float rise; // The most that a box can get higher for this at either end.
++
++  LineReach(ROW *row, const TBOX &reach) {
++    // As PageIterator::Baseline has it.
++    const TBOX box = row->bounding_box();
++    const float left = static_cast<int16_t>(row->base_line(box.left()) + 0.5);
++    const float right = static_cast<int16_t>(row->base_line(box.right()) + 0.5);
++    // Words may lie a little beyond the ends of the line.
++    const float slope = std::abs(right - left) / std::max<int>(1, box.width());
++    const float beyond = slope * std::max(0, std::max(box.left() - reach.left(), reach.right() - box.right()));
++    low_base = std::min(left, right) - beyond;
++    high_base = std::max(left, right) + beyond;
++    highest = std::max<float>(reach.top(), low_base) + high_base - low_base;
++    lowest = std::min<float>(reach.bottom(), high_base) - (high_base - low_base);
++    rise = slope * reach.width() / 2;
++  }
++
++  // Whether a piece of text from bottom to top is on the line of a box, however the
++  // caller stretches that. For any place where the box ends, what the two share less
++  // half of the lower one is least where the box is as low or as high as it can be.
++  bool IsOnLine(const TBOX &box, float top, float bottom) const {
++    if (!SharesHalf(box.top(), box.bottom(), top, bottom, 0.01f)) {
++      return false;
++    }
++    // Ends a little less far below change that by less than a step.
++    const float step = 0.5f;
++    for (float below = std::floor(low_base - high_base); below < low_base - lowest + step; below += step) {
++      const float box_bottom = std::min<float>(box.bottom(), low_base - below);
++      const float least_top = std::max<float>(box.top(), low_base + 2 * (below - step));
++      // It ends above the baseline only where that rises.
++      const float margin = below == 0 && low_base == high_base ? 0.01f : step;
++      if (!SharesHalf(least_top, box_bottom, top, bottom, margin) ||
++          !SharesHalf(std::max(least_top, highest), box_bottom, top, bottom, margin)) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++private:
++  bool SharesHalf(float box_top, float box_bottom, float top, float bottom, float margin) const {
++    const float shared = std::min(box_top, top) - std::max(box_bottom, bottom);
++    return shared > 0.5f * std::min(box_top - box_bottom + 2 * rise, top - bottom) + margin;
++  }
++};
++
++void Tesseract::LeaveOutCoveredLines(PAGE_RES *page_res) {
++  // With several languages or the old engine, lines depend on those before.
++  if (covering_text_ == nullptr || covering_text_->count == 0 || !sub_langs_.empty() ||
++      tessedit_ocr_engine_mode != OEM_LSTM_ONLY) {
++    return;
++  }
++  const int longest = LongestLatin(lstm_recognizer_->GetUnicharset());
++  if (longest == 0) {
++    return;
++  }
++  std::vector<ROW_RES *> covered_rows;
++  int64_t covered_letters = 0, other_letters = 0;
++  BLOCK_RES_IT block_it(&page_res->block_res_list);
++  for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
++    const FCOORD turn = block_it.data()->block->re_rotation();
++    const bool upright = turn.x() == 1.0f && turn.y() == 0.0f;
++    ROW_RES_IT row_it(&block_it.data()->row_res_list);
++    for (row_it.mark_cycle_pt(); !row_it.cycled_list(); row_it.forward()) {
++      ROW_RES *row = row_it.data();
++      WERD_RES_IT word_it(&row->word_res_list);
++      TBOX reach;
++      int64_t letters = 0;
++      for (word_it.mark_cycle_pt(); !word_it.cycled_list(); word_it.forward()) {
++        if (!word_it.data()->part_of_combo) {
++          const TBOX seen = SeenBox(row->row, word_it.data());
++          reach += seen;
++          reach += word_it.data()->word->bounding_box();
++          // The network gives at most one letter for each of its steps.
++          letters += longest * (int64_t{1} * seen.width() * lstm_recognizer_->NumInputs() /
++                                    std::max(int64_t{1}, int64_t{1} * seen.height() * lstm_recognizer_->XScaleFactor()) + 2);
++        }
++      }
++      if (letters == 0) {
++        continue;
++      }
++      LineReach line(row->row, reach);
++      bool covered = upright;
++      for (word_it.mark_cycle_pt(); covered && !word_it.cycled_list(); word_it.forward()) {
++        covered = word_it.data()->part_of_combo ||
++                  IsCovered(row->row, word_it, line);
++      }
++      // The first one is read all the same. It tells the caller that there is something
++      // to read on the page, also where the other lines have nothing.
++      if (!covered || covered_rows.empty()) {
++        other_letters += letters;
++      } else {
++        covered_letters += letters;
++      }
++      if (covered) {
++        covered_rows.push_back(row);
++      }
++    }
++  }
++  // Hardly a line has more than a third of the letters it could have.
++  if (covered_letters + other_letters / 3 >= covering_text_->most_letters) {
++    return;
++  }
++  for (size_t i = 1; i < covered_rows.size(); ++i) {
++    covered_rows[i]->word_res_list.clear();
++  }
++  covering_text_->letters_left_out = covered_letters;
++}
++
++// The part of the page that the network sees for a word or group of words.
++TBOX Tesseract::SeenBox(ROW *row, const WERD_RES *word) const {
++  TBOX box = LSTMWordBox(row, word);
++  box.pad(kImagePadding, kImagePadding);
++  box &= TBOX(0, 0, ImageWidth(), ImageHeight());
++  return box;
++}
++
++// Whether text of the caller's lies within its reach of any word that can be read in
++// the line, for a caller that drops all such words: pieces that reach up or down to each
++// of the boxes a word can be made of leave no gap between the ends of what the network
++// sees. Stretching a box doesn't take it away from the text.
++bool Tesseract::IsTouched(const TBOX &line, const std::vector<TBOX> &boxes) const {
++  const float reach = covering_text_->reach - 0.05f;
++  std::vector<std::pair<float, float>> pieces;
++  for (int i = 0; i < covering_text_->count; ++i) {
++    const float *piece = covering_text_->boxes + 4 * i;
++    const float top = ImageHeight() - piece[1] + reach, bottom = ImageHeight() - piece[3] - reach;
++    if (std::all_of(boxes.begin(), boxes.end(), [top, bottom](const TBOX &box) {
++          return box.bottom() < top && box.top() > bottom;
++        })) {
++      pieces.emplace_back(piece[0] - reach, piece[2] + reach);
++    }
++  }
++  std::sort(pieces.begin(), pieces.end());
++  float end = line.left();
++  for (const auto &piece : pieces) {
++    if (piece.first > end) {
++      return false;
++    }
++    end = std::max(end, piece.second);
++  }
++  return !pieces.empty() && end >= line.right();
++}
++
++// The box of a word that is read goes around blobs of the line (ReplaceCurrentWord).
++// They may be cut to the height of the original words, and a letter for which there
++// is no blob takes the height of what the network sees. A piece that is on the line of
++// each of those boxes, however stretched, is on the line of all that are made of them.
++// If such pieces lie under all the blobs without a gap, the caller drops every word made
++// of blobs, and every wider one than twice what the network sees beside the blobs. What
++// stays possible is a letter that the network sees in the white right beside the line,
++// so there must be nothing at all in it.
++bool Tesseract::IsCovered(ROW *row, WERD_RES_IT word_it, const LineReach &reach) const {
++  WERD_RES *word = word_it.data();
++  std::vector<TBOX> blobs;
++  for (C_BLOB_LIST *list : {word->word->cblob_list(), word->word->rej_cblob_list()}) {
++    C_BLOB_IT it(list);
++    for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
++      blobs.push_back(it.data()->bounding_box());
++    }
++  }
++  if (blobs.empty()) {
++    return false;
++  }
++  // All boxes that a word may be as high as.
++  std::vector<TBOX> boxes = blobs;
++  const TBOX line = SeenBox(row, word);
++  boxes.push_back(line);
++  std::vector<TBOX> originals;
++  if (word->combination) {
++    for (word_it.forward(); !word_it.at_first() && word_it.data()->part_of_combo; word_it.forward()) {
++      originals.push_back(word_it.data()->word->bounding_box());
++    }
++  } else {
++    originals.push_back(word->word->bounding_box());
++  }
++  for (const TBOX &original : originals) {
++    for (const TBOX &blob : blobs) {
++      // One that is all above or below is cut to the edge.
++      if (blob.bottom() >= original.top()) {
++        boxes.emplace_back(blob.left(), original.top() - 1, blob.right(), original.top());
++      } else if (blob.top() <= original.bottom()) {
++        boxes.emplace_back(blob.left(), original.bottom(), blob.right(), original.bottom() + 1);
++      }
++    }
++  }
++
++  if (covering_text_->reach >= 0) {
++    return IsTouched(line, boxes);
++  }
++  if (!IsPlainBeside(BestPix(), line, word->word->bounding_box())) {
++    return false;
++  }
++
++  // The pieces that are on the line of all of them, from the left.
++  std::vector<std::pair<float, float>> pieces;
++  for (int i = 0; i < covering_text_->count; ++i) {
++    const float *piece = covering_text_->boxes + 4 * i;
++    const float top = ImageHeight() - piece[1], bottom = ImageHeight() - piece[3];
++    if (piece[2] > line.left() && piece[0] < line.right() && top > bottom &&
++        std::all_of(boxes.begin(), boxes.end(), [=](const TBOX &box) {
++          return reach.IsOnLine(box, top, bottom);
++        })) {
++      pieces.emplace_back(piece[0], piece[2]);
++    }
++  }
++  std::sort(pieces.begin(), pieces.end());
++  if (pieces.empty()) {
++    return false;
++  }
++  float left = pieces[0].first, right = pieces[0].second;
++  for (const auto &piece : pieces) {
++    if (piece.first > right) {
++      return false;
++    }
++    right = std::max(right, piece.second);
++  }
++  // A blob may stick out by a pixel, if more than the two of both ends is covered.
++  return std::all_of(blobs.begin(), blobs.end(), [left, right](const TBOX &blob) {
++    return (blob.left() >= left && blob.right() <= right) ||
++           (blob.left() >= left - 1.0f && blob.right() <= right + 1.0f &&
++            std::min<float>(blob.right(), right) - std::max<float>(blob.left(), left) > 2.0f);
++  });
++}
++
+ } // namespace tesseract.
+diff --git a/src/ccmain/tesseractclass.h b/src/ccmain/tesseractclass.h
+index 20ac1ed..b2ce6e0 100644
+--- a/src/ccmain/tesseractclass.h
++++ b/src/ccmain/tesseractclass.h
+@@ -147,8 +147,24 @@ struct TesseractStats {
+   bool write_results_empty_block;
+ };
+ 
++// Text that the caller has already, and for which it drops words that are read. Without
++// a reach, that is a word if pieces on its line cover half of its width or more. A piece
++// is on the line if it shares more than half the height of the lower of the two boxes.
++// Before, the caller makes the words of a line about as high as each other (LineReach).
++// With a reach, it is any word that is less than reach away from a piece.
++struct CoveringText {
++  const float *boxes; // Left, top, right and bottom of each, from the top left.
++  int count;
++  float reach; // Negative for none.
++  // The caller drops them for sure only if fewer letters than this are read in all.
++  int most_letters;
++  // The most that the lines left out can have had, so 0 if there are none.
++  int letters_left_out;
++};
++
+ // Struct to hold all the pointers to relevant data for processing a word.
+ struct LineOutput;
++struct LineReach;
+ 
+ struct WordData {
+   WordData() : word(nullptr), row(nullptr), block(nullptr), prev_word(nullptr) {}
+@@ -379,6 +395,16 @@ public:
+                          PointerVector<WERD_RES> *words, LineOutput *line = nullptr);
+   // Runs the network on the next lines from words[start] on, several at once.
+   void RunLinesAhead(std::vector<WordData> &words, size_t start);
++  // Takes the lines out of the page whose words the caller would drop anyway.
++  void LeaveOutCoveredLines(PAGE_RES *page_res);
++  // Whether that is so for the word or group of words at word_it.
++  bool IsCovered(ROW *row, WERD_RES_IT word_it, const LineReach &reach) const;
++  bool IsTouched(const TBOX &line, const std::vector<TBOX> &boxes) const;
++  TBOX SeenBox(ROW *row, const WERD_RES *word) const;
++  // nullptr for none. It has to stay as long as it is set.
++  void set_covering_text(CoveringText *text) {
++    covering_text_ = text;
++  }
+   // Apply segmentation search to the given set of words, within the constraints
+   // of the existing ratings matrix. If there is already a best_choice on a word
+   // leaves it untouched and just sets the done/accepted etc flags.
+@@ -1030,6 +1056,7 @@ private:
+ #endif // ndef DISABLED_LEGACY_ENGINE
+   // LSTM recognizer, if available.
+   LSTMRecognizer *lstm_recognizer_;
++  CoveringText *covering_text_ = nullptr;
+   // Output "page" number (actually line number) using TrainLineRecognizer.
+   int train_line_page_num_;
+ };
+diff --git a/src/lstm/lstmrecognizer.h b/src/lstm/lstmrecognizer.h
+index 0dd7c50..51d4cd0 100644
+--- a/src/lstm/lstmrecognizer.h
++++ b/src/lstm/lstmrecognizer.h
+@@ -223,6 +223,10 @@ public:
+   int NumInputs() const {
+     return network_->NumInputs();
+   }
++  // How many pixels of the input make one step of the output.
++  int XScaleFactor() const {
++    return network_->XScaleFactor();
++  }
+ 
+   // Return the null char index.
+   int null_char() const {

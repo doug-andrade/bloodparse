@@ -18,7 +18,12 @@ shareable extern service DrawGuard {
     fn ends() = "bloodparse_drawing_ends";
 }
 
-layer PageDrawing.Guarded: PageDrawing needs { DrawGuard } {
+shareable extern service LargeBlocks {
+    /// Has the C library give large blocks back to the system from here on. Nothing happens on a Mac.
+    fn give_back() = "bloodparse_give_back_large_blocks";
+}
+
+layer PageDrawing.Guarded: PageDrawing needs { DrawGuard, LargeBlocks } {
     fn trouble(page: u64) -> Option<str> {
         match DrawGuard.undrawn(page) {
             0 => .None
@@ -27,7 +32,11 @@ layer PageDrawing.Guarded: PageDrawing needs { DrawGuard } {
             _ => .Some("PDFium failed on others, or took too long for them")
         }
     }
-    fn begins(page: u64) { DrawGuard.begins(page) }
+    fn begins(page: u64) {
+        // now OCR begins, with its large pictures. Before, this would take more memory, not less
+        LargeBlocks.give_back()
+        DrawGuard.begins(page)
+    }
     fn ends() { DrawGuard.ends() }
 }
 

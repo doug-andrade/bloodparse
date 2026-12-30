@@ -28,6 +28,47 @@ const MOST_OWN_BYTES: u64 = 1 << 30
 const MOST_SHARED_BYTES: u64 = 1 << 28
 /// The same for a file, which our reader has to hold in memory as a whole. PDFium reads only parts of it.
 const MOST_SHARED_FILE_BYTES: u64 = 8_000_000
+/// The same for a file of many small pages with few pictures, such as a long manual (`is_light_file`). For those PDFium takes more
+/// memory than our reader with the whole file.
+const MOST_LIGHT_FILE_BYTES: u64 = 32 * 1024 * 1024
+/// How many bytes of such a file there may be for each page that is asked for. Manuals and standards have 4,000 to 36,000.
+priv const LARGEST_LIGHT_PAGE: u64 = 40_000
+
+/// Whether there are at least so many of `pages` pages that a large file of `len` bytes may be worth holding.
+fn has_light_pages(len: u64, pages: u64) -> bool { len <= MOST_LIGHT_FILE_BYTES && len / LARGEST_LIGHT_PAGE < pages }
+
+/// How many places of a large file are looked at, how many bytes at each, and how many of them may show no text. Manuals and
+/// standards had 0 to 8 such places, papers with pictures and scans 15 to 32.
+priv const LOOKS: u64 = 32
+priv const LOOK_BYTES: u64 = 32 * 1024
+priv const MOST_HEAVY_LOOKS: u64 = 10
+
+/// Whether our reader takes no more memory than PDFium for at most `pages` pages of a file that is larger than
+/// `MOST_SHARED_FILE_BYTES`, although it holds all of it. That is told from a few parts of it, as nobody knows yet how many pages it
+/// has: where an object ends every few KB, there are pages of text. Large streams are pictures and drawings.
+fn is_light_file(input: PdfInput, pages: u64) -> bool needs { std.sys.Fs } {
+    let .File(path) = input else { return false }
+    let len = input.len()
+    if len < LOOKS * LOOK_BYTES || !has_light_pages(len, pages) { return false }
+    let heavy: u64 = 0
+    let part = std.bytes.Bytes.new()
+    try {
+        let file = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move file)
+        for i in 0..LOOKS {
+            part.clear()
+            let _ = std.sys.Fs.read_at(file, (len - LOOK_BYTES) / (LOOKS - 1) * i, LOOK_BYTES, mut part)?
+            if is_heavy_part(part.view_of()) { heavy += 1 }
+            if heavy > MOST_HEAVY_LOOKS { return false }
+        }
+    } catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// Whether a part of a file shows no end of an object, or shows a picture. Scans can be small, and then have an object every few KB too.
+priv fn is_heavy_part(part: [u8]) -> bool {
+    !name_holds(part, b"endobj") || name_holds(part, b"/Subtype/Image") || name_holds(part, b"/Subtype /Image")
+}
 
 /// What a message says of a page that is refused.
 pub fn Refusal.message(r: Refusal) -> str {
@@ -48,6 +89,8 @@ pub fn Refusal.message(r: Refusal) -> str {
 
 /// Each has fonts and all else that it reads for itself, so with more of them many files take more memory than with PDFium.
 const MOST_OWN_WORKERS: u64 = 2
+/// After so many pages of a large file its one worker forgets the fonts and all else that it kept, which would add up.
+priv const PAGES_BEFORE_ANEW: u64 = 128
 /// How many pages that follow each other a worker takes at a time.
 priv const PAGES_AT_A_TIME: u64 = 4
 
@@ -76,6 +119,9 @@ fn OwnFile.open(input: PdfInput, config: LiteParseConfig) -> Option<OwnFile> nee
     .Some(OwnFile { doc: move doc, creator, producer, bookmarks: move bookmarks })
 }
 
+/// How many pages the document has.
+fn OwnFile.page_count(f: OwnFile) -> u64 { f.doc.pages.len() }
+
 priv fn file_bytes(input: PdfInput, doc: OwnDocument) -> [u8] from { input, doc } {
     match input {
         .Bytes(data) => data
@@ -96,12 +142,16 @@ fn OwnFile.read_parts(f: OwnFile, input: PdfInput, config: LiteParseConfig, targ
         if targets is .Some(t) && !t.contains(i + 1) { continue }
         wanted.push(i)
     }
-    let workers = std.num.min(config.layout_workers(wanted.len(), std.tasks.Tasks.width()), MOST_OWN_WORKERS)
+    // what a second one keeps for itself can be more than PDFium needs
+    let is_large = input is .File(_) && data.len() > MOST_SHARED_FILE_BYTES
+    let most_workers = if is_large { 1u64 } else { MOST_OWN_WORKERS }
+    let workers = std.num.min(config.layout_workers(wanted.len(), std.tasks.Tasks.width()), most_workers)
+    let most_pages = if is_large { PAGES_BEFORE_ANEW } else { std.u64.MAX }
     let all: Vec<OwnRead> = []
     let next = std.sync.Atomic<u64>.new(0)
     // with `only_all`, nothing after this place is needed
     let last = std.sync.Atomic<u64>.new(std.u64.MAX)
-    let read = std.tasks.for_n_bounded(workers, workers) { _ => read_some_pages(doc, data, wanted, config, only_all, next, last) }
+    let read = std.tasks.for_n_bounded(workers, workers) { _ => read_some_pages(doc, data, wanted, config, only_all, most_pages, next, last) }
     for some in move read { all.append_move(some) }
     all.sort_by { a, b => a.at.cmp(b.at) }
     for r in move all {
@@ -121,12 +171,13 @@ fn OwnFile.read_parts(f: OwnFile, input: PdfInput, config: LiteParseConfig, targ
     out
 }
 
-/// What one worker reads. `next` is the first place that nobody has taken yet. What a page gives doesn't depend on who reads
-/// it, or after which others.
-priv fn read_some_pages(doc: OwnDocument, data: [u8], wanted: [u32], config: LiteParseConfig, only_all: bool, next: std.sync.Atomic<u64>, last: std.sync.Atomic<u64>) -> Vec<OwnRead> needs { SystemAngle, std.sys.Fs } {
+/// What one worker reads. `next` is the first place that nobody has taken yet. After `most_pages` pages it forgets what it kept. What a
+/// page gives doesn't depend on who reads it, or after which others.
+priv fn read_some_pages(doc: OwnDocument, data: [u8], wanted: [u32], config: LiteParseConfig, only_all: bool, most_pages: u64, next: std.sync.Atomic<u64>, last: std.sync.Atomic<u64>) -> Vec<OwnRead> needs { SystemAngle, std.sys.Fs } {
     let options = PageOptions.from_config(config)
     let with_complexity = config.ocr_enabled || config.include_complexity
     let reader = doc.worker_over(data)
+    reader.most_pages = most_pages
     let out: Vec<OwnRead> = []
     loop {
         let from = next.fetch_add(PAGES_AT_A_TIME, .Relaxed)
