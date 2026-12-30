@@ -12,6 +12,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
   LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
 
+## 0.1.2 - 2026-12-30
+
+### Fixed
+- With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
+  most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
+  and the number stays at the first one for the rest of the run
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
