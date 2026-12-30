@@ -17,6 +17,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - LibreOffice no longer runs on by itself when bloodparse is stopped in the moment it starts it, which happened now and then on a
   busy machine
 
+### Speed
+- The package for the browser is smaller: 11.9 MB in place of 13.5, or 3.9 in place of 4.3 compressed with Brotli
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 
