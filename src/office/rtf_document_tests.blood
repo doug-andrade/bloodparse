@@ -58,8 +58,8 @@ test "lists of an RTF file" {
     // older files only have the number or bullet as text
     assert rtf_text(r"{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec{\pntxta .}}a\par{\pntext\f0 2.\tab}b\par\pard{\pntext\f2\'b7\tab}c\par d\par") == "1. a\n2. b\n- c\n\nd\n"
     // others type it, and say the level only by how far from the edge the text is
-    let typed = r"{\pard\li360\fi-360 \bullet \tx360\tab one\par}{\pard\li720\fi-360 \endash \tx360\tab two\par}{\pard\li360\fi-360 \bullet \tx360\tab three\par}{\pard\li0\fi0 text\par}{\pard\li360\fi-360 a)\tx360\tab four\par}{\pard e.g.\tab no\par}{\pard\li360\fi-360 Word\tab no\par}"
-    assert rtf_text(typed) == "- one\n  - two\n- three\n\ntext\n\n- a) four\n\ne.g.\tno\n\nWord\tno\n"
+    let typed = r"{\pard\li360\fi-360 \bullet \tx360\tab one\par}{\pard\li720\fi-360 \endash \tx360\tab two\par}{\pard\li360\fi-360 \bullet \tx360\tab three\par}{\pard\li0\fi0 text\par}{\pard\li360\fi-360 a)\tx360\tab four\par}{\pard e.g.\tab no\par}{\pard\li360\fi-360 Word\tab no\par}{\pard\li360\fi-360 7.\tab\par}"
+    assert rtf_text(typed) == "- one\n  - two\n- three\n\ntext\n\n- a) four\n\ne.g.\tno\n\nWord\tno\n\n7\\.\n"
 }
 
 test "links, notes, comments and what lies beside the text of an RTF file" {
