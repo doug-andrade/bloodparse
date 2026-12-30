@@ -433,6 +433,9 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm
+  - [x] Word 97 to 2003 (`.doc`): the same as for Word. Tried on 193 files from Apache POI's and Tika's tests: 165 are read, and the others are
+    of Word 95 and before, have a password or are damaged. For 125 the Markdown is the same as from the `.docx` that LibreOffice made
+    of them
   - [x] Excel 97 to 2003 (`.xls`): the same as for `.xlsx`, but for descriptions of pictures. Tried on 403 files from Apache POI's
         tests: 382 are read, and the 21 others are damaged, protected or older
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,

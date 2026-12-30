@@ -6,6 +6,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Changed
+- **Files of Word 97 to 2003 (`.doc`) are read directly for Markdown and text,** without LibreOffice, as `.docx` files are. Headings, lists
+  with their numbers, tables, links, notes, comments and text boxes are kept. A typical file takes 0.002 s where it took 0.41, and one of 6 MB 0.02 s where it took 19.
+  `--office-reader libreoffice` gives what it gave before
 - **Files of Excel 97 to 2003 (`.xls`) are read directly for Markdown and text,** without LibreOffice, as `.xlsx` files are. Tables come out whole,
   also those wider than a page, with sheet names, links and comments. Formulas show the results saved in the file. A file of 4.7 MB takes
   0.02 seconds in place of 13, and 25 MB in place of 200. `--office-reader libreoffice` gives what it gave before

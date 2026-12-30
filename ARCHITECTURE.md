@@ -153,6 +153,7 @@ PDF if the file can't be read. These files have no pages and no places in points
    styles say about it and counts its lists. `word_line.blood` holds the paragraph that is read and writes it as Markdown,
    `office_blocks.blood` puts paragraphs, lists and tables one after the other, and `office_math.blood` turns equations into LaTeX.
    `rtf_document.blood` writes an RTF file as the parts of a Word document, in memory, and has the same reader read them.
+   `old_word.blood` does the same with a `.doc` file, with the writer of `rtf_document.blood`.
    `code_pages.blood` has the letters of old encodings for it.
 5. `slides.blood` reads a presentation slide by slide, with the same writer. `slide_looks.blood` knows what layouts and masters
    say about bullets and places, `slide_order.blood` decides which shape comes first, and `chart_data.blood` makes tables of charts.

@@ -203,7 +203,7 @@ test "sectors of a compound file in any order" {
 test "what isn't read of old files" {
     let m = made_styles()
     let stream = m.stream()
-    assert read_old(made_compound("Book", stream, false), OfficeOptions {}) == "error: the file has no workbook of Excel 97 to 2003"
+    assert read_old(made_compound("Book", stream, false), OfficeOptions {}) == "error: the file has no document of Word or workbook of Excel 97 to 2003"
     assert read_old(made_compound("EncryptedPackage", stream, false), OfficeOptions {}) == "error: the file is protected by a password"
     push_record(mut m.book, 0x2F, b"\x00\x00")
     assert m.read() == "error: the file is protected by a password"

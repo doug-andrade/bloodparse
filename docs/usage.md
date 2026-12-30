@@ -13,8 +13,8 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`) and RTF files are read straight
-from the file for Markdown and text, without LibreOffice and in milliseconds.
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`) and RTF files are read
+straight from the file for Markdown and text, without LibreOffice and in milliseconds.
 
 JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
 about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
@@ -28,6 +28,9 @@ The whole document is one page, as the file doesn't say where its pages end. Hea
 numbers that Word gives them, and tables, links, quotes, bold and italic text are there too. Equations become LaTeX in Markdown.
 Text boxes and the numbers of charts come after the paragraph they belong to. Each header comes once, at the start, and each footer once after the text,
 without page numbers. Then come footnotes and endnotes, and comments with the words they are about.
+
+Files of Word 97 to 2003 (`.doc`) are read the same way. Those of Word 95 and before, and those with a password, still go to LibreOffice.
+Fields such as the name of the file or the date show what was saved in it. Equations in them are pictures.
 
 RTF files (`.rtf`) are read the same way. Those with Chinese, Japanese or Korean text in an old encoding, as programs before Unicode
 wrote it, still go to LibreOffice.
@@ -59,7 +62,7 @@ The number and date of each slide are left out, and a footer comes only once. Hi
 and so are hidden shapes; `--include-hidden` reads both.
 
 ### All others
-LibreOffice makes a PDF of an OpenDocument, CSV, older Word or PowerPoint file first, as in LiteParse. Install it with
+LibreOffice makes a PDF of an OpenDocument, CSV or older PowerPoint file first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.

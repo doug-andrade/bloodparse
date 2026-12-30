@@ -145,7 +145,7 @@ priv struct RtfForm { kind: i64 = 0, usual: i64 = 0, chosen: i64 = -1 }
 
 priv struct RtfShape { about: str = "", name: str = "", picture: bool = false, words: str = "" }
 
-priv struct RtfReader {
+struct RtfReader {
     now: RtfState = RtfState {}
     around: Vec<RtfState> = []
     story: RtfStory = RtfStory {}
@@ -218,8 +218,13 @@ fn is_rtf(d: [u8]) -> bool { d.starts_with(b"{\\rtf") }
 fn read_rtf(d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
     let r = RtfReader {}
     r.read(d)?
-    let z = ZipPackage { parts: [], places: std.BTreeMap.new(), unpacked: std.BTreeMap.new() }
     if r.from_libre_office { r.styles = std.mem.replace(mut r.full_styles, std.bytes.Bytes.new()) }
+    r.as_word(d, options)?
+}
+
+/// Reads what was written as the parts of a Word document. `d` is the file.
+fn RtfReader.as_word(mut r: RtfReader, d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let z = ZipPackage { parts: [], places: std.BTreeMap.new(), unpacked: std.BTreeMap.new() }
     let relations = std.bytes.Bytes.new()
     relations.push_str("<a>")
     relations.push_bytes(r.relations)
@@ -249,7 +254,7 @@ fn read_rtf(d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeErr
 
 priv fn bad_rtf() -> OfficeError { .Unreadable("the RTF file is damaged") }
 
-priv fn RtfReader.read(mut r: RtfReader, d: [u8]) fails { OfficeError } {
+fn RtfReader.read(mut r: RtfReader, d: [u8]) fails { OfficeError } {
     let i: u64 = 0
     let star = false
     while i < d.len() {
@@ -358,7 +363,7 @@ priv fn RtfReader.read(mut r: RtfReader, d: [u8]) fails { OfficeError } {
     fail .Unreadable("the RTF file ends too early")
 }
 
-priv fn RtfReader.finish(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.finish(mut r: RtfReader) fails { OfficeError } {
     r.end_section()?
 }
 
@@ -371,7 +376,7 @@ priv fn rtf_hex(c: u8) -> u32 {
 }
 
 /// Counts what was written.
-priv fn RtfReader.grow(mut r: RtfReader, n: u64) fails { OfficeError } {
+fn RtfReader.grow(mut r: RtfReader, n: u64) fails { OfficeError } {
     r.written += n
     check_written(r.written)?
 }
@@ -390,7 +395,7 @@ priv fn as_xml(t: str) -> str {
 
 /// Writes the text that has another look than what comes next.
 @inline
-priv fn RtfReader.look_as_now(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.look_as_now(mut r: RtfReader) fails { OfficeError } {
     let run = r.now.run
     if r.now.east {
         if r.now.east_bold.is_some() { run.bold = r.now.east_bold }
@@ -402,7 +407,7 @@ priv fn RtfReader.look_as_now(mut r: RtfReader) fails { OfficeError } {
     }
 }
 
-priv fn RtfReader.start_run(mut r: RtfReader, run: RtfRun) {
+fn RtfReader.start_run(mut r: RtfReader, run: RtfRun) {
     r.story.line.push_str("<r>")
     if run == (RtfRun {}) { return }
     r.story.line.push_str("<rPr>")
@@ -418,7 +423,7 @@ priv fn push_switches(mut out: std.bytes.Bytes, run: RtfRun) {
     }
 }
 
-priv fn RtfReader.end_text(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.end_text(mut r: RtfReader) fails { OfficeError } {
     if r.text.is_empty() { return }
     let text = std.mem.replace(mut r.text, std.bytes.Bytes.new())
     let from = r.story.line.len()
@@ -434,7 +439,7 @@ priv fn RtfReader.end_text(mut r: RtfReader) fails { OfficeError } {
 }
 
 /// Adds an element to a run of its own, such as a tab.
-priv fn RtfReader.push_element(mut r: RtfReader, xml: str) fails { OfficeError } {
+fn RtfReader.push_element(mut r: RtfReader, xml: str) fails { OfficeError } {
     r.end_text()?
     let from = r.story.line.len()
     r.start_run(r.now.run)
@@ -444,7 +449,7 @@ priv fn RtfReader.push_element(mut r: RtfReader, xml: str) fails { OfficeError }
 }
 
 /// Takes a byte of text, in the encoding of its font.
-priv fn RtfReader.push_byte_of_text(mut r: RtfReader, b: u8) fails { OfficeError } {
+fn RtfReader.push_byte_of_text(mut r: RtfReader, b: u8) fails { OfficeError } {
     if r.skipping > 0 {
         r.skipping -= 1
         return
@@ -485,7 +490,7 @@ priv fn upper_half(page: u32) -> Vec<u32> {
 }
 
 /// Takes a character of text, wherever it belongs.
-priv fn RtfReader.push_character(mut r: RtfReader, c: u32) fails { OfficeError } {
+fn RtfReader.push_character(mut r: RtfReader, c: u32) fails { OfficeError } {
     match r.now.place {
         .Text => {
             if r.now.deleted { return }
@@ -504,7 +509,7 @@ priv fn RtfReader.push_character(mut r: RtfReader, c: u32) fails { OfficeError }
 }
 
 /// Half of a character, or one that `\u` gives.
-priv fn RtfReader.push_unicode(mut r: RtfReader, value: i64) fails { OfficeError } {
+fn RtfReader.push_unicode(mut r: RtfReader, value: i64) fails { OfficeError } {
     r.skipping = 0
     let c = (if value < 0 { value + 65536 } else { value }) & 0x1F_FFFF
     let u = c.to_u32()
@@ -519,7 +524,7 @@ priv fn RtfReader.push_unicode(mut r: RtfReader, value: i64) fails { OfficeError
 }
 
 /// Takes a byte of a list's pattern: how long it is, and then the numbers of its levels between its signs.
-priv fn RtfReader.push_level_byte(mut r: RtfReader, b: u8) {
+fn RtfReader.push_level_byte(mut r: RtfReader, b: u8) {
     if r.level_text.is_empty() { r.level_text = "=" }
     else if b < 9 { r.level_text.push("%${b + 1}") }
     else if b >= 0x20 {
@@ -528,9 +533,9 @@ priv fn RtfReader.push_level_byte(mut r: RtfReader, b: u8) {
     }
 }
 
-priv fn RtfReader.push_level_sign(mut r: RtfReader, c: u32) { if !r.level_text.is_empty() && c != ';' && r.level_text.len() < 200 { r.level_text.push_char(as_char(c)) } }
+fn RtfReader.push_level_sign(mut r: RtfReader, c: u32) { if !r.level_text.is_empty() && c != ';' && r.level_text.len() < 200 { r.level_text.push_char(as_char(c)) } }
 
-priv fn RtfReader.end_font(mut r: RtfReader) {
+fn RtfReader.end_font(mut r: RtfReader) {
     if r.font is .Some(k) {
         r.fonts[k].name = r.words.trim().clone()
         let n = r.fonts[k].name.lower()
@@ -548,7 +553,7 @@ priv fn page_of_charset(charset: i64, usual: u32) -> u32 {
     }
 }
 
-priv fn RtfReader.use_font(mut r: RtfReader, number: i64) {
+fn RtfReader.use_font(mut r: RtfReader, number: i64) {
     r.now.run.signs = .None
     r.now.page = r.page
     if r.font_places.get_cloned(number) is .Some(k) {
@@ -558,14 +563,14 @@ priv fn RtfReader.use_font(mut r: RtfReader, number: i64) {
 }
 
 /// Lets the text of the group that was just opened go to `place`.
-priv fn RtfReader.enter(mut r: RtfReader, place: RtfPlace, end: RtfEnd) {
+fn RtfReader.enter(mut r: RtfReader, place: RtfPlace, end: RtfEnd) {
     r.now.place = place
     r.now.end = end
     if place != .Text && place != .Skip && place != .Math { r.words = "" }
 }
 
 /// Starts a part of the document with paragraphs of its own.
-priv fn RtfReader.enter_story(mut r: RtfReader, end: RtfEnd) fails { OfficeError } {
+fn RtfReader.enter_story(mut r: RtfReader, end: RtfEnd) fails { OfficeError } {
     r.end_text()?
     r.stories.push(std.mem.replace(mut r.story, RtfStory {}))
     let page = r.now.page
@@ -574,7 +579,7 @@ priv fn RtfReader.enter_story(mut r: RtfReader, end: RtfEnd) fails { OfficeError
 }
 
 /// Ends it, and gives what it has.
-priv fn RtfReader.leave_story(mut r: RtfReader) -> RtfStory fails { OfficeError } {
+fn RtfReader.leave_story(mut r: RtfReader) -> RtfStory fails { OfficeError } {
     r.end_text()?
     if !r.story.line.is_empty() { r.end_paragraph(0)? }
     r.close_tables(0)?
@@ -583,7 +588,7 @@ priv fn RtfReader.leave_story(mut r: RtfReader) -> RtfStory fails { OfficeError 
     std.mem.replace(mut r.story, outer)
 }
 
-priv fn RtfReader.take_word(mut r: RtfReader, name: str, value: Option<i64>, star: bool) fails { OfficeError } {
+fn RtfReader.take_word(mut r: RtfReader, name: str, value: Option<i64>, star: bool) fails { OfficeError } {
     let on = value != .Some(0)
     let n = value ?? 0
     let fresh = !r.around.is_empty() && r.now.end == .Nothing
@@ -666,7 +671,7 @@ priv fn RtfReader.take_word(mut r: RtfReader, name: str, value: Option<i64>, sta
 }
 
 /// Words within what isn't text itself.
-priv fn RtfReader.take_other_word(mut r: RtfReader, name: str, n: i64) fails { OfficeError } {
+fn RtfReader.take_other_word(mut r: RtfReader, name: str, n: i64) fails { OfficeError } {
     if r.now.place == .Instruction || r.now.place == .Value || r.now.place == .MathValue || r.now.math_text {
         if written_sign(name) is .Some(c) { return r.push_character(c)? }
     }
@@ -692,7 +697,7 @@ priv fn written_sign(name: str) -> Option<u32> {
 }
 
 /// Takes the first word of a group, if it says what the group is.
-priv fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fails { OfficeError } {
+fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fails { OfficeError } {
     let shown = r.now.place == .Text
     match name {
         "fonttbl" => r.enter(.Fonts, .Nothing)
@@ -817,7 +822,7 @@ priv fn RtfRun.switch(mut run: RtfRun, name: str, on: bool) {
 }
 
 /// Words within text: its look, and what stands between it.
-priv fn RtfReader.take_text_word(mut r: RtfReader, name: str, n: i64, on: bool, valued: bool) fails { OfficeError } {
+fn RtfReader.take_text_word(mut r: RtfReader, name: str, n: i64, on: bool, valued: bool) fails { OfficeError } {
     if written_sign(name) is .Some(c) {
         // these aren't in fonts of signs
         let run = r.now.run
@@ -878,14 +883,14 @@ priv fn RtfReader.take_text_word(mut r: RtfReader, name: str, n: i64, on: bool, 
 }
 
 /// How deep in tables the paragraph is that is being read.
-priv fn RtfReader.level_now(r: RtfReader) -> u64 {
+fn RtfReader.level_now(r: RtfReader) -> u64 {
     let depth = if r.now.in_table { std.num.max(r.now.depth, 1) } else { r.now.depth }
     // not all programs say so for each paragraph
     if depth == 0 && r.story.in_row { 1 } else { depth }
 }
 
 /// Ends the paragraph, which lies in this many tables.
-priv fn RtfReader.end_paragraph(mut r: RtfReader, depth: u64) fails { OfficeError } {
+fn RtfReader.end_paragraph(mut r: RtfReader, depth: u64) fails { OfficeError } {
     r.close_tables(depth)?
     while r.story.tables.len() < depth { r.story.tables.push(RtfTable {}) }
     let head = std.bytes.Bytes.new()
@@ -973,7 +978,7 @@ priv fn is_typed_mark(t: str) -> bool {
 }
 
 /// A list for the number or bullet that the file writes in front of a paragraph.
-priv fn RtfReader.list_for(mut r: RtfReader, mark: str) -> Option<u64> {
+fn RtfReader.list_for(mut r: RtfReader, mark: str) -> Option<u64> {
     let label = if (to_chars(mark).any { c => is_alphanumeric(c) }) && mark.len() < 100 { mark.replace("%", "") } else { "" }
     if r.made_lists.get_cloned(label) is .Some(id) { return .Some(id) }
     if r.made_lists.len() >= MOST_MADE_LISTS { return .None }
@@ -984,7 +989,7 @@ priv fn RtfReader.list_for(mut r: RtfReader, mark: str) -> Option<u64> {
 }
 
 /// Ends the tables that lie deeper than this.
-priv fn RtfReader.close_tables(mut r: RtfReader, depth: u64) fails { OfficeError } {
+fn RtfReader.close_tables(mut r: RtfReader, depth: u64) fails { OfficeError } {
     while r.story.tables.len() > depth {
         let last: Option<RtfTable> = try r.story.tables.pop()
         let .Some(t) = last else { return }
@@ -1046,7 +1051,7 @@ priv fn edge_place(edges: [i64], x: i64) -> u64 {
     if a > 0 { a - 1 } else { 0 }
 }
 
-priv fn RtfReader.end_cell(mut r: RtfReader, depth: u64) fails { OfficeError } {
+fn RtfReader.end_cell(mut r: RtfReader, depth: u64) fails { OfficeError } {
     r.end_text()?
     if !r.story.line.is_empty() || !r.story.mark.is_empty() { r.end_paragraph(depth)? } else {
         r.close_tables(depth)?
@@ -1061,7 +1066,7 @@ priv fn RtfReader.end_cell(mut r: RtfReader, depth: u64) fails { OfficeError } {
     if depth == 1 { r.story.in_row = true }
 }
 
-priv fn RtfReader.end_row(mut r: RtfReader, inner: bool) fails { OfficeError } {
+fn RtfReader.end_row(mut r: RtfReader, inner: bool) fails { OfficeError } {
     r.end_text()?
     let depth = if inner { std.num.max(r.now.depth, 2) } else { 1 }
     if !r.story.line.is_empty() { r.end_cell(depth)? }
@@ -1084,7 +1089,7 @@ priv fn RtfReader.end_row(mut r: RtfReader, inner: bool) fails { OfficeError } {
 }
 
 /// Words about the cells of a row.
-priv fn RtfReader.take_row_word(mut r: RtfReader, name: str, n: i64) {
+fn RtfReader.take_row_word(mut r: RtfReader, name: str, n: i64) {
     let inner = r.now.inner_row
     let row = if inner { r.nested_row } else { r.row }
     match name {
@@ -1110,7 +1115,7 @@ priv fn RtfReader.take_row_word(mut r: RtfReader, name: str, n: i64) {
 }
 
 /// Ends a section, with its headers and footers.
-priv fn RtfReader.end_section(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.end_section(mut r: RtfReader) fails { OfficeError } {
     r.end_text()?
     if !r.story.line.is_empty() { r.end_paragraph(r.level_now())? }
     // within a note there is no section
@@ -1123,7 +1128,7 @@ priv fn RtfReader.end_section(mut r: RtfReader) fails { OfficeError } {
     r.story.out.push_str(if r.title_page { "<titlePg/></sectPr>" } else { "</sectPr>" })
 }
 
-priv fn RtfReader.push_instruction(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.push_instruction(mut r: RtfReader) fails { OfficeError } {
     let words = std.mem.replace(mut r.words, "")
     // a place in this document, as LibreOffice writes it
     words = words.replace("HYPERLINK \"#", "HYPERLINK \\l \"")
@@ -1170,7 +1175,7 @@ priv fn text_with_reading(t: str) -> str {
 }
 
 /// Does what the end of the group asks for, and goes back to the one around it.
-priv fn RtfReader.end_group(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.end_group(mut r: RtfReader) fails { OfficeError } {
     let words = ""
     match r.now.end {
         .Mark | .Name | .Value | .Author | .Generator | .NoteId | .RangeStart | .RangeEnd | .Choice | .MathValue => words = std.mem.replace(mut r.words, "")
@@ -1245,7 +1250,7 @@ priv fn RtfReader.end_group(mut r: RtfReader) fails { OfficeError } {
 priv fn known_number(t: str) -> Option<u64> { whole_number(std.bytes.of_str(t.trim().clone())) }
 
 /// Puts a part of the document that just ended where it belongs.
-priv fn RtfReader.place_story(mut r: RtfReader, end: RtfEnd, s: RtfStory) fails { OfficeError } {
+fn RtfReader.place_story(mut r: RtfReader, end: RtfEnd, s: RtfStory) fails { OfficeError } {
     match end {
         .Footnote => {
             r.notes += 1
@@ -1298,7 +1303,7 @@ priv fn RtfReader.place_story(mut r: RtfReader, end: RtfEnd, s: RtfStory) fails 
 }
 
 /// Writes a box to tick or a list to choose from, of a form.
-priv fn RtfReader.push_form(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.push_form(mut r: RtfReader) fails { OfficeError } {
     let RtfForm { kind, usual, chosen } = r.form
     let choices = std.mem.replace(mut r.choices, [])
     // 25 stands for the one it starts with
@@ -1311,7 +1316,7 @@ priv fn RtfReader.push_form(mut r: RtfReader) fails { OfficeError } {
     }
 }
 
-priv fn RtfReader.take_style_word(mut r: RtfReader, name: str, n: i64, on: bool, star: bool) {
+fn RtfReader.take_style_word(mut r: RtfReader, name: str, n: i64, on: bool, star: bool) {
     let inside = r.around.len() > 0 && r.around[r.around.len() - 1].end == .Style
     if r.now.end == .Nothing && !inside {
         r.now.end = .Style
@@ -1335,7 +1340,7 @@ priv fn RtfReader.take_style_word(mut r: RtfReader, name: str, n: i64, on: bool,
     else if name == "outlinelevel" { r.now.outline = if n >= 0 && n < 9 { .Some(n.to_u64()) } else { .Some(9) } }
 }
 
-priv fn RtfReader.end_style(mut r: RtfReader, s: RtfState) fails { OfficeError } {
+fn RtfReader.end_style(mut r: RtfReader, s: RtfState) fails { OfficeError } {
     let words = std.mem.replace(mut r.words, "")
     // other names of the style may follow
     let name = words.split(";")[0].split(",")[0].trim().clone()
@@ -1351,7 +1356,7 @@ priv fn RtfReader.end_style(mut r: RtfReader, s: RtfState) fails { OfficeError }
 }
 
 /// Words of the lists and of what the document changes about them.
-priv fn RtfReader.take_list_word(mut r: RtfReader, name: str, n: i64, star: bool) fails { OfficeError } {
+fn RtfReader.take_list_word(mut r: RtfReader, name: str, n: i64, star: bool) fails { OfficeError } {
     match name {
         "list" => {
             r.now.end = .List
@@ -1403,7 +1408,7 @@ priv fn RtfReader.take_list_word(mut r: RtfReader, name: str, n: i64, star: bool
 }
 
 /// Writes the level of a list that just ended.
-priv fn RtfReader.end_level(mut r: RtfReader) fails { OfficeError } {
+fn RtfReader.end_level(mut r: RtfReader) fails { OfficeError } {
     let RtfLevel { format: kind, start, legal, goes_on } = r.level
     if r.levels == 0 || r.levels > 9 { return }
     let format = match kind {
@@ -1417,7 +1422,7 @@ priv fn RtfReader.end_level(mut r: RtfReader) fails { OfficeError } {
 }
 
 /// The lists as a part of a Word document, with those that were made from written numbers.
-priv fn RtfReader.numbering(mut r: RtfReader) -> std.bytes.Bytes {
+fn RtfReader.numbering(mut r: RtfReader) -> std.bytes.Bytes {
     let out = std.mem.replace(mut r.lists, std.bytes.Bytes.new())
     for k in 0..r.made_labels.len() {
         let (label, id) = (r.made_labels[k].clone(), FIRST_MADE_LIST + k)
@@ -1430,7 +1435,7 @@ priv fn RtfReader.numbering(mut r: RtfReader) -> std.bytes.Bytes {
 }
 
 /// Starts an element of an equation. RTF has the names of Word's elements with an m in front.
-priv fn RtfReader.enter_math(mut r: RtfReader, name: str) fails { OfficeError } {
+fn RtfReader.enter_math(mut r: RtfReader, name: str) fails { OfficeError } {
     let element = name[1..].clone()
     if r.math.len() > 1000 || element == "ctrlPr" || element == "mathPict" {
         r.now.place = .Skip
