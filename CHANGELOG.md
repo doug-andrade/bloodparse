@@ -24,6 +24,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from
   6.9 to 3.3, with the same output. Long scans with stored text take 10 to 15% less with PDFium
 
+### Speed
+- Less memory with the built-in OCR on Linux: 10% over 70 real PDFs, and up to 20% for a paper of 15 pages, for 3% more processor time
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 
