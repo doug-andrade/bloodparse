@@ -142,7 +142,7 @@ fn NanoDetector.look(d: NanoDetector, img: ScanImage, long_side: u64) -> Detecto
     let (w, h, scale) = detector_size(img, long_side)
     let small = img.resize_area(w, h)
     let x = Vec.with_capacity<f32>(3 * h * w)
-    for c in 0u64..3 { for i in 0..h * w { x.push(small.data[i * 3 + c].to_f32() / 127.5 - 1.0) } }
+    for c in 0u64..3 { for i in 0..h * w { x.push(small.data[i * small.ch + c % small.ch].to_f32() / 127.5 - 1.0) } }
     let out = run_nano_model(d.model, x, [1, 3, h, w], ["prob"])?
     let map = out.numbers("prob")?
     if map.shape.len() != 4 || map.shape[2] == 0 || map.shape[2] > h || map.data.len() != map.shape[2] * map.shape[3] { fail unfit_output("prob") }

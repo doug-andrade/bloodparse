@@ -1,0 +1,1111 @@
+/// Reads OpenDocument text files (.odt) without LibreOffice. It writes what is in them as the parts of a Word document, in
+/// memory, with the writer of `rtf_document.blood`, and `word_document.blood` reads that. The format is OASIS's Open Document
+/// Format for Office Applications 1.3.
+namespace bloodparse;
+
+priv const TEXT_TYPE: [u8] = b"application/vnd.oasis.opendocument.text"
+/// How deep paragraphs, lists, tables and boxes may lie within each other.
+priv const MOST_OPEN_DEPTH: u64 = 150
+/// How often cells and rows of tables may be repeated, all together.
+priv const MOST_REPEATED_CELLS: u64 = 100_000
+/// How many bytes may be read again for that.
+priv const MOST_REPEATED_BYTES: u64 = 256 << 20
+
+/// What a style of paragraphs or text says.
+priv struct OpenLook {
+    parent: str = ""
+    run: RtfRun = RtfRun {}
+    /// Its list, where "" stands for none.
+    list: Option<str> = .None
+    /// The page style that starts with its paragraph.
+    page: str = ""
+    /// Its number in the Word document, if it is one of paragraphs.
+    number: i64 = 0
+}
+
+/// A list of the text that is open: its style, its number in the Word document, and the level of its paragraphs.
+priv struct OpenList { style: str, number: i64 }
+
+/// The headers and footers of a page style.
+priv struct OpenPage { name: str, next: str, stories: Vec<RtfStory> }
+
+/// What stands in a table's column because of a cell further up: for how many rows, and over how many columns.
+@derive(Copy)
+priv struct OpenSpan { rows: u64 = 0, wide: u64 = 1 }
+
+struct OpenText {
+    w: RtfReader = RtfReader {}
+    /// Styles by their part of the file, kind and name, such as "c/paragraph/P1".
+    looks: std.BTreeMap<str, OpenLook> = std.BTreeMap.new()
+    look_count: i64 = 0
+    /// The shapes of lists by their part and name, each with the numbers its levels start with.
+    lists: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    starts: Vec<Vec<u64>> = []
+    /// Where their levels are in `RtfReader.lists`.
+    levels: Vec<(u64, u64)> = []
+    /// Lists whose items have another style, by the number of the list and that style.
+    restyled: std.BTreeMap<str, i64> = std.BTreeMap.new()
+    /// The list for headings, and whether each of its levels has a number.
+    headings: i64 = 0
+    numbered: Vec<bool> = []
+    /// The number of the last list of each style.
+    last: std.BTreeMap<str, i64> = std.BTreeMap.new()
+    list_count: i64 = 0
+    /// The lists that have an id.
+    named: std.BTreeMap<str, i64> = std.BTreeMap.new()
+    /// The shape of each list.
+    shapes: std.BTreeMap<i64, u64> = std.BTreeMap.new()
+    /// Which part is being read: "c" for the content, "s" for the styles with the headers.
+    part: str = "s"
+    open: Vec<OpenList> = []
+    /// The next paragraph is the first of a list's item.
+    item: bool = false
+    pages: Vec<OpenPage> = []
+    page: str = ""
+    begun: bool = false
+    /// The last character was a space, or there was none yet.
+    space: bool = true
+    /// How many tables are open.
+    tables: u64 = 0
+    /// How deep the elements are that are being read.
+    depth: u64 = 0
+    boxes: u64 = 0
+    repeated: u64 = 0
+    /// How many bytes were read again for it.
+    again: u64 = 0
+    page_places: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    comments: u64 = 0
+    ranges: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    /// What the elements of forms have, by their ids.
+    controls: std.BTreeMap<str, str> = std.BTreeMap.new()
+    hidden: bool = false
+}
+
+/// Whether the package says that it is a text, or a template of one.
+fn is_open_text(mut z: ZipPackage, d: [u8]) -> bool fails { OfficeError } {
+    let .Some(p) = z.find("mimetype") else { return false }
+    if p.size >= 200 { return false }
+    let kind = z.read(d, p)?
+    let known: [u8] = kind
+    // one with a hyphen after it is another kind, but for templates
+    known.starts_with(TEXT_TYPE) && (known.len() == TEXT_TYPE.len() || known[TEXT_TYPE.len()] != '-' || known[TEXT_TYPE.len()..].starts_with(b"-template"))
+}
+
+fn read_open_text_file(mut z: ZipPackage, d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    if z.read_xml(d, "META-INF/manifest.xml")? is .Some(m) && std.text.from_utf8_lossy(m).contains("encryption-data") { fail .Unreadable("the file is protected by a password") }
+    let r = OpenText { hidden: options.hidden }
+    r.w.now.fallback = 0
+    if z.read_large_xml(d, "styles.xml")? is .Some(s) {
+        let x = XmlScan {}
+        while x.next_element(s) {
+            if x.is(s, "document-styles") { continue }
+            if x.is(s, "styles") { r.read_styles(s, mut x, "")? }
+            else if x.is(s, "automatic-styles") { r.read_styles(s, mut x, "s")? }
+            else if x.is(s, "master-styles") { r.read_pages(s, mut x, mut z, d)? }
+            else { x.skip(s) }
+        }
+        if x.broken { fail damaged_part() }
+    }
+    r.part = "c"
+    let .Some(s) = z.read_large_xml(d, "content.xml")? else { fail damaged_part() }
+    let x = XmlScan {}
+    let found = false
+    while x.next_element(s) {
+        if x.is(s, "document-content") || x.is(s, "body") { continue }
+        if x.is(s, "automatic-styles") { r.read_styles(s, mut x, "c")? }
+        else if x.is(s, "text") && !found {
+            found = true
+            r.read_blocks(s, mut x, mut z, d)?
+            r.end_pages()?
+        } else { x.skip(s) }
+    }
+    if x.broken || !found { fail damaged_part() }
+    r.w.close_tables(0)?
+    r.w.as_word(d, options)?
+}
+
+/// Reads styles up to the end of the element that holds them.
+priv fn OpenText.read_styles(mut r: OpenText, s: [u8], mut x: XmlScan, part: str) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Done => return
+            .End => return
+            .Text => {}
+            .Start => {
+                if x.is(s, "style") { r.read_style(s, mut x, part)? }
+                else if x.is(s, "list-style") || x.is(s, "outline-style") {
+                    let headings = x.is(s, "outline-style")
+                    let name = x.text_of(s, "name")
+                    let k = r.read_list_style(s, mut x, headings)?
+                    if headings { if r.numbered.any({ n => n }) { r.headings = r.new_list(k, 0, .None)? } }
+                    else { r.lists.insert("$part/$name", k) }
+                } else { x.skip(s) }
+            }
+        }
+    }
+}
+
+priv fn OpenText.read_style(mut r: OpenText, s: [u8], mut x: XmlScan, part: str) fails { OfficeError } {
+    let family = x.text_of(s, "family")
+    if family != "paragraph" && family != "text" {
+        x.skip(s)
+        return
+    }
+    let name = x.text_of(s, "name")
+    let look = OpenLook { parent: x.text_of(s, "parent-style-name"), page: x.text_of(s, "master-page-name") }
+    if x.attribute(s, "list-style-name").is_some() { look.list = .Some(x.text_of(s, "list-style-name")) }
+    let level = x.number_of(s, "default-outline-level")
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                if x.is(s, "text-properties") { look.run = r.read_text_look(s, x) }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => return
+        }
+    }
+    if family == "paragraph" {
+        r.look_count += 1
+        look.number = r.look_count
+        // spaces in names are written as _20_
+        let known = match name { "Quotations" => "quote", "Preformatted_20_Text" => "preformatted text", _ => name.replace("_20_", " ").lower() }
+        let base: i64 = if r.find_look("paragraph", look.parent, part) is .Some(p) { p.number } else { 0 }
+        let xml = "<style type=\"paragraph\" styleId=\"${look.number}\"><name val=\"${if part.is_empty() { as_xml(known) } else { "" }}\"/>${if base != 0 { "<basedOn val=\"$base\"/>" } else { "" }}${if level is .Some(l) && l > 0 && l < 10 { "<outlineLvl val=\"${l - 1}\"/>" } else { "" }}"
+        r.w.styles.push_str(xml)
+        push_switches(mut r.w.styles, look.run)
+        r.w.styles.push_str("</style>")
+        r.w.grow(xml.len() + 60)?
+    }
+    // what a style of text doesn't say, the one it is based on does
+    if r.find_look(family, look.parent, part) is .Some(p) {
+        if family == "text" {
+            let script = if look.run.script != 0 { look.run.script } else { p.run.script }
+            let signs = if look.run.signs.is_some() { look.run.signs } else { p.run.signs }
+            look.run = over_run(look.run, p.run)
+            look.run.script = script
+            look.run.signs = signs
+        }
+        if look.list.is_none() { look.list = p.list }
+    }
+    r.looks.insert("$part/$family/$name", look)
+}
+
+/// Finds a style as this part of the file sees it: its own, or one that all share.
+priv fn OpenText.find_look(r: OpenText, family: str, name: str, part: str) -> Option<OpenLook> {
+    if name.is_empty() { return .None }
+    let own = r.looks.get_view("$part/$family/$name")
+    let look = if own.is_some() { own } else { r.looks.get_view("/$family/$name") }
+    let .Some(l) = look else { return .None }
+    .Some(OpenLook { parent: "", run: l.run, list: l.list.clone(), page: l.page.clone(), number: l.number })
+}
+
+fn OpenText.read_text_look(mut r: OpenText, s: [u8], x: XmlScan) -> RtfRun {
+    let out = RtfRun {}
+    if x.attribute(s, "font-weight") is .Some(v) { out.bold = .Some(v == b"bold" || (whole_number(v) ?? 0) >= 600) }
+    if x.attribute(s, "font-style") is .Some(v) { out.italic = .Some(v != b"normal") }
+    if x.attribute(s, "text-line-through-style") is .Some(v) { out.strike = .Some(v != b"none") }
+    else if x.attribute(s, "text-line-through-type") is .Some(v) { out.strike = .Some(v != b"none") }
+    if x.attribute(s, "display") is .Some(v) { out.hidden = .Some(v == b"none") }
+    if x.attribute(s, "text-position") is .Some(v) {
+        if v.starts_with(b"super") { out.script = 1 }
+        else if v.starts_with(b"sub") || v.starts_with(b"-") { out.script = 2 }
+        else if !v.is_empty() && v[0] >= '1' && v[0] <= '9' { out.script = 1 }
+    }
+    if x.attribute(s, "font-name") is .Some(v) && is_sign_font(v) {
+        let name = x.text_of(s, "font-name")
+        let k: u64 = 0
+        while k < r.w.fonts.len() && r.w.fonts[k].name != name { k += 1 }
+        // no real file has as many
+        if k < 100 {
+            if k == r.w.fonts.len() { r.w.fonts.push(RtfFont { page: 1252, signs: true, name }) }
+            out.signs = .Some(k.to_u32())
+        }
+    }
+    out
+}
+
+/// Reads the shape of a list, and gives its number.
+priv fn OpenText.read_list_style(mut r: OpenText, s: [u8], mut x: XmlScan, headings: bool) -> u64 fails { OfficeError } {
+    let k = r.starts.len()
+    let starts: Vec<u64> = Vec.filled(9, 1)
+    r.w.now.place = .Lists
+    r.w.lists.push_str("<abstractNum abstractNumId=\"$k\">")
+    if headings { r.numbered = Vec.filled(9, false) }
+    let from = r.w.lists.len()
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                let number = x.is(s, "list-level-style-number") || x.is(s, "outline-level-style")
+                if !number && !x.is(s, "list-level-style-bullet") && !x.is(s, "list-level-style-image") { continue }
+                let level = x.number_of(s, "level") ?? 0
+                if level == 0 || level > 9 { continue }
+                r.w.levels = level
+                r.w.level = RtfLevel { format: 23 }
+                r.w.level_text = "="
+                if number {
+                    let start = std.num.min(x.number_of(s, "start-value") ?? 1, 1_000_000)
+                    starts[level - 1] = start
+                    let format = x.attribute(s, "num-format") ?? b""
+                    r.w.level = RtfLevel { format: if format == b"I" { 1 } else if format == b"i" { 2 } else if format == b"A" { 3 } else if format == b"a" { 4 } else if format.is_empty() { 255 } else { 0 }, start: start.to_i64() }
+                    let numbers = ""
+                    if !format.is_empty() {
+                        let shown = std.num.clamp(x.number_of(s, "display-levels") ?? 1, 1, level)
+                        for l in level - shown + 1..level + 1 {
+                            if !numbers.is_empty() { numbers.push(".") }
+                            numbers.push("%$l")
+                        }
+                    }
+                    let (before, after) = (x.text_of(s, "num-prefix"), x.text_of(s, "num-suffix"))
+                    // no real one is longer
+                    if before.len() < 100 && after.len() < 100 { r.w.level_text = "=$before$numbers$after" }
+                    if headings { r.numbered[level - 1] = !format.is_empty() }
+                }
+                r.w.end_level()?
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => break
+        }
+    }
+    r.levels.push((from, r.w.lists.len()))
+    r.w.lists.push_str("</abstractNum>")
+    r.w.grow(50)?
+    r.w.now.place = .Text
+    r.starts.push(starts)
+    k
+}
+
+/// Makes a list of this shape that starts anew at this level, with the number that is given or that of its shape.
+priv fn OpenText.new_list(mut r: OpenText, shape: u64, level: u64, start: Option<u64>) -> i64 fails { OfficeError } {
+    r.list_count += 1
+    let n = r.list_count
+    r.w.known_lists.insert(n)
+    r.shapes.insert(n, shape)
+    let from = std.num.min(start ?? r.starts[shape][std.num.min(level, 8)], 1_000_000)
+    r.w.lists.push_str("<num numId=\"$n\"><abstractNumId val=\"$shape\"/><lvlOverride ilvl=\"$level\"><startOverride val=\"$from\"/></lvlOverride></num>")
+    r.w.grow(130)?
+    n
+}
+
+/// Reads the headers and footers of the page styles.
+priv fn OpenText.read_pages(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    let inside = false
+    let page = OpenPage { name: "", next: "", stories: [] }
+    while true {
+        match x.next(s) {
+            .Done => return
+            .Text => {}
+            .End => {
+                if !inside { return }
+                inside = false
+                r.page_places.insert(page.name.clone(), r.pages.len())
+                r.pages.push(std.mem.replace(mut page, OpenPage { name: "", next: "", stories: [] }))
+            }
+            .Start => {
+                if !inside {
+                    if x.is(s, "master-page") {
+                        inside = true
+                        page = OpenPage { name: x.text_of(s, "name"), next: x.text_of(s, "next-style-name"), stories: [] }
+                    } else { x.skip(s) }
+                    continue
+                }
+                let which = if x.is(s, "header") { "headerr" } else if x.is(s, "footer") { "footerr" } else if x.is(s, "header-left") { "headerl" } else if x.is(s, "footer-left") { "footerl" }
+                    else if x.is(s, "header-first") { "headerf" } else if x.is(s, "footer-first") { "footerf" } else { "" }
+                if which == "" || x.attribute(s, "display") == .Some(b"false") {
+                    x.skip(s)
+                    continue
+                }
+                let story = r.read_story(s, mut x, mut z, d, .Header)?
+                story.header = which.clone()
+                page.stories.push(story)
+            }
+        }
+    }
+}
+
+/// Writes the headers and footers of the page style that ends, if they weren't yet.
+priv fn OpenText.end_pages(mut r: OpenText) fails { OfficeError } {
+    r.w.end_text()?
+    if !r.w.story.line.is_empty() { r.w.end_paragraph(0)? }
+    let name = std.mem.replace(mut r.page, "")
+    // text that names no page style has the first one
+    if r.pages.is_empty() { return }
+    let place = if name.is_empty() { Option.Some(0u64) } else { r.page_places.get_cloned(name) }
+    let .Some(k) = place else { return }
+    let (stories, next) = (std.mem.replace(mut r.pages[k].stories, []), r.pages[k].next.clone())
+    r.w.title_page = false
+    // a page style that another one follows is that of a first page
+    let first = !next.is_empty() && next != r.pages[k].name
+    if first {
+        for story in move stories {
+            let s = story
+            s.header = "${s.header[..6]}f"
+            r.place_header(s)?
+        }
+    } else { r.place_headers(stories)? }
+    if first {
+        if r.page_places.get_cloned(next) is .Some(i) {
+            let others = std.mem.replace(mut r.pages[i].stories, [])
+            r.place_headers(others)?
+        }
+        r.w.title_page = true
+    }
+    r.w.end_section()?
+}
+
+/// Places those of left pages first, as Word does.
+priv fn OpenText.place_headers(mut r: OpenText, move stories: Vec<RtfStory>) fails { OfficeError } {
+    let rest: Vec<RtfStory> = []
+    for s in move stories { if s.header.ends_with("l") { r.place_header(s)? } else { rest.push(s) } }
+    for s in move rest { r.place_header(s)? }
+}
+
+priv fn OpenText.place_header(mut r: OpenText, s: RtfStory) fails { OfficeError } {
+    if s.out.is_empty() { return }
+    if s.header.ends_with("l") { r.w.two_sided = true }
+    if s.header.ends_with("f") { r.w.title_page = true }
+    r.w.place_story(.Header, s)?
+}
+
+/// Reads a note, a comment, a header or a text box, whose element just started.
+priv fn OpenText.read_story(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], end: RtfEnd) -> RtfStory fails { OfficeError } {
+    let before = r.w.now
+    let (space, tables, item) = (r.space, r.tables, r.item)
+    let open = std.mem.replace(mut r.open, [])
+    r.tables = 0
+    r.w.enter_story(end)?
+    r.read_blocks(s, mut x, mut z, d)?
+    let out = r.w.leave_story()?
+    r.open = open
+    r.space = space
+    r.tables = tables
+    r.item = item
+    r.w.now = before
+    out
+}
+
+priv fn OpenText.deeper(mut r: OpenText) fails { OfficeError } {
+    r.depth += 1
+    if r.depth > MOST_OPEN_DEPTH { fail .Unreadable("parts of the document lie too deep within each other") }
+}
+
+/// Reads paragraphs, lists, tables and what holds them, up to the end of the element that started.
+priv fn OpenText.read_blocks(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    r.deeper()?
+    while true {
+        match x.next(s) {
+            .Text => {}
+            .Done => break
+            .End => break
+            .Start => r.read_block(s, mut x, mut z, d)?
+        }
+    }
+    r.depth -= 1
+}
+
+priv fn OpenText.read_block(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    if x.is(s, "p") || x.is(s, "h") { r.read_paragraph(s, mut x, mut z, d)? }
+    else if x.is(s, "list") { r.read_list(s, mut x, mut z, d)? }
+    else if x.is(s, "table") { r.read_table(s, mut x, mut z, d)? }
+    else if x.is(s, "section") || x.is(s, "index-body") || x.is(s, "index-title") || x.is(s, "table-of-content") || x.is(s, "illustration-index") || x.is(s, "table-index") || x.is(s, "object-index")
+        || x.is(s, "user-index") || x.is(s, "alphabetical-index") || x.is(s, "bibliography") || x.is(s, "numbered-paragraph") {
+        if x.attribute(s, "display") == .Some(b"none") && !r.hidden { x.skip(s) } else { r.read_blocks(s, mut x, mut z, d)? }
+    } else if x.is(s, "forms") { r.read_forms(s, mut x) }
+    else if x.is(s, "frame") || is_open_shape(s, x) || x.is(s, "control") || x.is(s, "a") {
+        // one that belongs to a page or to the text around it
+        r.w.now.run = RtfRun {}
+        r.read_part(s, mut x, mut z, d)?
+        r.w.end_text()?
+        if !r.w.story.line.is_empty() {
+            r.start_paragraph()
+            r.w.end_paragraph(r.tables)?
+        }
+    } else { x.skip(s) }
+}
+
+priv fn is_open_shape(s: [u8], x: XmlScan) -> bool {
+    x.is(s, "g") || x.is(s, "custom-shape") || x.is(s, "rect") || x.is(s, "line") || x.is(s, "polyline") || x.is(s, "polygon") || x.is(s, "regular-polygon") || x.is(s, "path")
+        || x.is(s, "circle") || x.is(s, "ellipse") || x.is(s, "connector") || x.is(s, "caption") || x.is(s, "measure")
+}
+
+/// Makes what is written next a paragraph that is no heading and in no list.
+priv fn OpenText.start_paragraph(mut r: OpenText) {
+    r.w.now.style = 0
+    r.w.now.list = 0
+    r.w.now.level = 0
+    r.w.now.outline = .None
+}
+
+priv fn OpenText.read_paragraph(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    let heading = x.is(s, "h")
+    let level = std.num.clamp(x.number_of(s, "outline-level") ?? 1, 1, 10)
+    let no_number = x.is_on(s, "is-list-header")
+    let style = r.find_look("paragraph", x.text_of(s, "style-name"), r.part) ?? OpenLook {}
+    if r.w.stories.is_empty() && r.part == "c" && !style.page.is_empty() {
+        if r.begun && r.tables == 0 { r.end_pages()? }
+        r.page = style.page.clone()
+    }
+    r.begun = true
+    r.start_paragraph()
+    r.space = true
+    r.w.now.run = RtfRun {}
+    let (list, at) = (r.open.len(), r.item)
+    r.item = false
+    let number: i64 = if at && list > 0 { r.open[list - 1].number } else { 0 }
+    r.read_words(s, mut x, mut z, d)?
+    r.w.end_text()?
+    r.w.now.run = RtfRun {}
+    r.w.now.style = style.number
+    if heading { r.w.now.outline = .Some(level - 1) }
+    if number != 0 {
+        r.w.now.list = number
+        r.w.now.level = std.num.min(list - 1, 8)
+    } else if heading && list == 0 && !no_number && r.headings != 0 && level < 10 && r.numbered[level - 1] && style.list != .Some("") {
+        r.w.now.list = r.headings
+        r.w.now.level = level - 1
+    }
+    r.w.end_paragraph(r.tables)?
+    r.start_paragraph()
+}
+
+/// Reads what a paragraph or a part of one holds, up to its end.
+priv fn OpenText.read_words(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    r.deeper()?
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => r.push_words(s[x.from..x.to], x.raw)?
+            .Start => r.read_part(s, mut x, mut z, d)?
+        }
+    }
+    r.depth -= 1
+}
+
+/// Adds text in which spaces and line ends in a row count as one space, and as none at the start of the paragraph.
+priv fn OpenText.push_words(mut r: OpenText, t: [u8], raw: bool) fails { OfficeError } {
+    let out = std.bytes.Bytes.new()
+    push_xml_text(mut out, t, raw)
+    for c in to_chars(std.text.from_utf8_lossy(out)) {
+        // where a word may be divided at the end of a line
+        if c == 0xAD { continue }
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            if r.space { continue }
+            r.space = true
+            r.w.push_character(' ')?
+        } else {
+            r.space = false
+            r.w.push_character(c)?
+        }
+    }
+}
+
+/// Reads an element within a paragraph.
+priv fn OpenText.read_part(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    if x.is(s, "span") {
+        let before = r.w.now.run
+        if r.find_look("text", x.text_of(s, "style-name"), r.part) is .Some(look) {
+            let own = look.run
+            r.w.now.run = over_run(own, before)
+            r.w.now.run.script = if own.script != 0 { own.script } else { before.script }
+            r.w.now.run.signs = if own.signs.is_some() { own.signs } else { before.signs }
+        }
+        r.read_words(s, mut x, mut z, d)?
+        // what comes next has the look from before
+        r.w.now.run = before
+        return
+    }
+    if x.is(s, "s") {
+        // more spaces than that have no meaning
+        let count = std.num.min(x.number_of(s, "c") ?? 1, 1000)
+        for _ in 0..count { r.w.push_character(' ')? }
+        r.space = false
+        x.skip(s)
+        return
+    }
+    if x.is(s, "tab") || x.is(s, "line-break") {
+        r.w.push_element(if x.is(s, "tab") { "<tab/>" } else { "<br/>" })?
+        r.space = false
+        x.skip(s)
+        return
+    }
+    if x.is(s, "a") {
+        let to = x.text_of(s, "href")
+        if to.starts_with("../") { to = to[3..].clone() }
+        if to.is_empty() || to.len() > MOST_ADDRESS { return r.read_words(s, mut x, mut z, d)? }
+        return r.read_field(s, mut x, mut z, d, "HYPERLINK \"${to.replace("\"", "%22")}\"")?
+    }
+    if x.is(s, "page-number") { return r.read_field(s, mut x, mut z, d, "PAGE")? }
+    if x.is(s, "page-count") { return r.read_field(s, mut x, mut z, d, "NUMPAGES")? }
+    if x.is(s, "note") { return r.read_note(s, mut x, mut z, d)? }
+    if x.is(s, "annotation") { return r.read_comment(s, mut x, mut z, d)? }
+    if x.is(s, "annotation-end") {
+        if r.ranges.remove(x.text_of(s, "name")) is .Some(id) { r.w.push_element("<commentRangeEnd id=\"$id\"/>")? }
+        x.skip(s)
+        return
+    }
+    if x.is(s, "frame") { return r.read_frame(s, mut x, mut z, d)? }
+    if x.is(s, "control") {
+        let what = r.controls.get_cloned(x.text_of(s, "control")) ?? ""
+        for c in to_chars(what) { r.w.push_character(c)? }
+        x.skip(s)
+        return
+    }
+    if x.is(s, "fieldmark") || x.is(s, "fieldmark-start") {
+        for c in to_chars(read_old_form(s, mut x)) { r.w.push_character(c)? }
+        r.space = false
+        return
+    }
+    if is_open_shape(s, x) { return r.read_shape(s, mut x, mut z, d)? }
+    if x.is(s, "ruby") {
+        // how it is read comes first, as in Word files
+        let y = x
+        while true {
+            match y.next(s) {
+                .Start => {
+                    if !y.is(s, "ruby-text") {
+                        y.skip(s)
+                        continue
+                    }
+                    let run = r.w.now.run
+                    r.w.now.run = RtfRun {}
+                    r.w.push_character('(')?
+                    r.read_words(s, mut y, mut z, d)?
+                    r.w.push_character(')')?
+                    r.w.now.run = run
+                }
+                .Text => {}
+                _ => break
+            }
+        }
+    }
+    if x.is(s, "ruby-text") {
+        x.skip(s)
+        return
+    }
+    // a number that is there once more, and what doesn't show
+    if x.is(s, "number") || x.is(s, "event-listeners") || x.is(s, "tracked-changes") || x.is(s, "script") || (x.is(s, "hidden-text") || x.is(s, "hidden-paragraph")) && x.is_on(s, "is-hidden") {
+        x.skip(s)
+        return
+    }
+    r.read_words(s, mut x, mut z, d)?
+}
+
+/// Reads a link or another field, whose instruction in Word is given.
+priv fn OpenText.read_field(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], instruction: str) fails { OfficeError } {
+    r.w.push_element("<fldChar fldCharType=\"begin\"/>")?
+    r.w.words = instruction.clone()
+    r.w.push_instruction()?
+    r.w.push_element("<fldChar fldCharType=\"separate\"/>")?
+    r.read_words(s, mut x, mut z, d)?
+    r.w.push_element("<fldChar fldCharType=\"end\"/>")?
+}
+
+priv fn OpenText.read_note(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    let at_end = x.attribute(s, "note-class") == .Some(b"endnote")
+    while true {
+        match x.next(s) {
+            .Done => return
+            .End => return
+            .Text => {}
+            .Start => {
+                if !x.is(s, "note-body") {
+                    x.skip(s)
+                    continue
+                }
+                let story = r.read_story(s, mut x, mut z, d, .Footnote)?
+                story.at_end = at_end
+                r.w.place_story(.Footnote, story)?
+                r.space = false
+            }
+        }
+    }
+}
+
+priv fn OpenText.read_comment(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    r.comments += 1
+    let id = r.comments
+    let name = x.text_of(s, "name")
+    if !name.is_empty() {
+        // the text up to its end is what the comment is about
+        r.ranges.insert(name, id)
+        r.w.push_element("<commentRangeStart id=\"$id\"/>")?
+    }
+    // its author stands among its paragraphs
+    let y = x
+    let author = ""
+    let depth: u64 = 1
+    while depth > 0 {
+        match y.next(s) {
+            .Start => {
+                depth += 1
+                if y.is(s, "p") || y.is(s, "list") { break }
+                if y.is(s, "creator") && y.next(s) == .Text {
+                    let out = std.bytes.Bytes.new()
+                    push_xml_text(mut out, s[y.from..y.to], y.raw)
+                    author = std.text.from_utf8_lossy(out)
+                    break
+                }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => break
+        }
+    }
+    let story = r.read_story(s, mut x, mut z, d, .Comment)?
+    story.comment = .Some(id)
+    r.w.author = author
+    r.w.place_story(.Comment, story)?
+}
+
+/// What a box or list of a form in the older kind of Word shows. Other fields have their text after them.
+priv fn read_old_form(s: [u8], mut x: XmlScan) -> str {
+    let kind = x.attribute(s, "type") ?? b""
+    let (is_box, is_list) = (kind.ends_with(b".FORMCHECKBOX"), kind.ends_with(b".FORMDROPDOWN"))
+    let (ticked, chosen) = (false, 0u64)
+    let choices: Vec<str> = []
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                if !x.is(s, "param") { continue }
+                let name = x.attribute(s, "name") ?? b""
+                if name == b"Checkbox_Checked" { ticked = x.is_on(s, "value") }
+                else if name == b"Dropdown_Selected" { chosen = x.number_of(s, "value") ?? 0 }
+                else if is_list && name == b"Dropdown_ListEntry" { choices.push(x.text_of(s, "value")) }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => break
+        }
+    }
+    if is_box { return if ticked { "☒" } else { "☐" } }
+    if chosen < choices.len() { choices[chosen].clone() } else { "" }
+}
+
+/// Remembers what the boxes and fields of forms have.
+priv fn OpenText.read_forms(mut r: OpenText, s: [u8], mut x: XmlScan) {
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                let id = x.text_of(s, "id")
+                if id.is_empty() { continue }
+                if x.is(s, "checkbox") {
+                    let state = x.attribute(s, "current-state") ?? (x.attribute(s, "state") ?? b"")
+                    r.controls.insert(id, if state == b"checked" { "☒ " } else { "☐ " })
+                } else if x.is(s, "text") || x.is(s, "textarea") || x.is(s, "combobox") || x.is(s, "formatted-text") {
+                    let value = x.text_of(s, "current-value")
+                    if value.is_empty() { value = x.text_of(s, "value") }
+                    r.controls.insert(id, value)
+                }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => return
+        }
+    }
+}
+
+/// Reads a shape that is drawn, with the text in it, or a group of them.
+priv fn OpenText.read_shape(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    if !r.enter_box(s, mut x) { return }
+    let story = r.read_story(s, mut x, mut z, d, .Box)?
+    r.boxes -= 1
+    r.w.place_story(.Box, story)?
+}
+
+/// Whether a box may be read. One too deep within others is skipped.
+priv fn OpenText.enter_box(mut r: OpenText, s: [u8], mut x: XmlScan) -> bool {
+    // each is looked through for its description first
+    if r.boxes >= 20 {
+        x.skip(s)
+        return false
+    }
+    r.boxes += 1
+    true
+}
+
+/// What a frame says about itself, which stands after what it shows.
+priv fn about_frame(s: [u8], from: XmlScan) -> str {
+    let x = from
+    let (title, about) = ("", "")
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                let is_title = x.is(s, "title")
+                if !is_title && !x.is(s, "desc") {
+                    x.skip(s)
+                    continue
+                }
+                let out = std.bytes.Bytes.new()
+                while x.next(s) == .Text { push_xml_text(mut out, s[x.from..x.to], x.raw) }
+                if is_title { title = std.text.from_utf8_lossy(out) } else { about = std.text.from_utf8_lossy(out) }
+            }
+        }
+    }
+    if about.trim().is_empty() { title } else { about }
+}
+
+/// Reads a frame. What it holds are ways to show the same thing, and the first that is known counts.
+priv fn OpenText.read_frame(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    if !r.enter_box(s, mut x) { return }
+    let about = about_frame(s, x)
+    let shown = false
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if shown {
+                    x.skip(s)
+                    continue
+                }
+                if x.is(s, "text-box") {
+                    shown = true
+                    let story = r.read_story(s, mut x, mut z, d, .Box)?
+                    r.w.place_story(.Box, story)?
+                    continue
+                }
+                if x.is(s, "object") {
+                    let to = x.text_of(s, "href")
+                    shown = r.read_object(s, x, to, about, mut z, d)?
+                } else if x.is(s, "image") {
+                    shown = true
+                    r.w.push_element("<drawing><docPr descr=\"${as_xml(about)}\"/><blip/></drawing>")?
+                }
+                x.skip(s)
+            }
+        }
+    }
+    r.boxes -= 1
+}
+
+/// Reads an equation or a chart, which is in the element that started or in a part of its own. False if it is neither.
+priv fn OpenText.read_object(mut r: OpenText, s: [u8], x: XmlScan, to: str, about: str, mut z: ZipPackage, d: [u8]) -> bool fails { OfficeError } {
+    if to.is_empty() {
+        let y = x
+        return y.next(s) == .Start && y.is(s, "math") && r.push_equation(s, mut y)?
+    }
+    let name = if to.starts_with("./") { to[2..].clone() } else { to.clone() }
+    if name.len() > 200 { return false }
+    let .Some(c) = z.read_xml(d, "$name/content.xml")? else { return false }
+    let y = XmlScan {}
+    if !y.next_element(c) { return false }
+    if y.is(c, "math") { return r.push_equation(c, mut y)? }
+    let .Some(title) = open_chart_title(c)? else { return false }
+    r.w.push_element("<drawing><docPr descr=\"${as_xml(if title.is_empty() { about } else { title })}\"/><chart/></drawing>")?
+    // its numbers are a table
+    y = XmlScan {}
+    while y.next_element(c) {
+        if !y.is(c, "table") { continue }
+        let story = r.read_story_of_table(c, mut y, mut z, d)?
+        r.w.place_story(.Box, story)?
+        break
+    }
+    true
+}
+
+priv fn OpenText.read_story_of_table(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) -> RtfStory fails { OfficeError } {
+    let before = r.w.now
+    let (space, tables, item) = (r.space, r.tables, r.item)
+    let open = std.mem.replace(mut r.open, [])
+    r.tables = 0
+    r.w.enter_story(.Box)?
+    r.read_table(s, mut x, mut z, d)?
+    let out = r.w.leave_story()?
+    r.open = open
+    r.space = space
+    r.tables = tables
+    r.item = item
+    r.w.now = before
+    out
+}
+
+priv fn OpenText.push_equation(mut r: OpenText, s: [u8], mut x: XmlScan) -> bool fails { OfficeError } {
+    let xml = read_open_math(s, mut x, 0)
+    if xml.is_empty() { return false }
+    r.w.end_text()?
+    r.w.story.line.push_str("<oMath>$xml</oMath>")
+    r.w.grow(xml.len() + 15)?
+    r.space = false
+    true
+}
+
+priv fn OpenText.read_list(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    let level = r.open.len()
+    let name = x.text_of(s, "style-name")
+    let around = if level > 0 { r.open[level - 1].style.clone() } else { "" }
+    if name.is_empty() { name = around.clone() }
+    let number: i64 = 0
+    if level > 0 && name == around { number = r.open[level - 1].number }
+    else {
+        // the list that this one names, or the one before of the same style
+        let same: Option<i64> = if x.attribute(s, "continue-list").is_some() { r.named.get_cloned(x.text_of(s, "continue-list")) } else if x.is_on(s, "continue-numbering") { r.last.get_cloned(name) } else { .None }
+        if same is .Some(n) { number = n } else { number = r.list_of(name, level, .None)? }
+    }
+    let id = x.text_of(s, "id")
+    if !id.is_empty() { r.named.insert(id, number) }
+    r.last.insert(name.clone(), number)
+    r.open.push(OpenList { style: name.clone(), number })
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                let first = x.is(s, "list-item")
+                if !first && !x.is(s, "list-header") {
+                    x.skip(s)
+                    continue
+                }
+                if x.number_of(s, "start-value") is .Some(n) {
+                    let anew = r.list_of(name, level, .Some(n))?
+                    r.open[level].number = anew
+                    r.last.insert(name.clone(), anew)
+                }
+                let usual = r.open[level].number
+                if x.attribute(s, "style-override").is_some() { r.open[level].number = r.restyle(x.text_of(s, "style-override"), usual)? }
+                r.item = first
+                r.read_blocks(s, mut x, mut z, d)?
+                r.item = false
+                r.open[level].number = usual
+            }
+        }
+    }
+    let _ = try r.open.pop()
+}
+
+/// The list that counts on with another one, but whose numbers look as this style says.
+priv fn OpenText.restyle(mut r: OpenText, style: str, number: i64) -> i64 fails { OfficeError } {
+    if r.restyled.get_cloned("$number/$style") is .Some(n) { return n }
+    let (Option.Some(k), Option.Some(shape)) = (r.shape_of(style), r.shapes.get_cloned(number)) else { return number }
+    r.list_count += 1
+    let n = r.list_count
+    let (from, to) = r.levels[k]
+    let levels = r.w.lists.view_of()[from..to].to_vec()
+    r.w.lists.push_str("<num numId=\"$n\"><abstractNumId val=\"$shape\"/>")
+    r.w.lists.push_bytes(levels)
+    r.w.lists.push_str("</num>")
+    r.w.grow(levels.len() + 60)?
+    r.w.known_lists.insert(n)
+    r.restyled.insert("$number/$style", n)
+    n
+}
+
+/// Which shape of lists has this name.
+priv fn OpenText.shape_of(r: OpenText, style: str) -> Option<u64> {
+    let own = r.lists.get_cloned("${r.part}/$style")
+    if own.is_some() { own } else { r.lists.get_cloned("/$style") }
+}
+
+/// A list of this style that starts anew at this level. One of an unknown style has bullets.
+priv fn OpenText.list_of(mut r: OpenText, style: str, level: u64, start: Option<u64>) -> i64 fails { OfficeError } {
+    if r.shape_of(style) is .Some(k) { return r.new_list(k, std.num.min(level, 8), start)? }
+    let id = r.w.list_for("") ?? 0
+    r.w.known_lists.insert(id.to_i64())
+    id.to_i64()
+}
+
+priv fn OpenText.read_table(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8]) fails { OfficeError } {
+    if r.tables == MOST_RTF_TABLES {
+        x.skip(s)
+        return
+    }
+    // a table that follows another one isn't a part of it
+    r.w.close_tables(r.tables)?
+    r.tables += 1
+    let spans: Vec<OpenSpan> = []
+    let open = std.mem.replace(mut r.open, [])
+    let item = r.item
+    r.read_rows(s, mut x, mut z, d, mut spans)?
+    r.item = item
+    r.open = open
+    r.tables -= 1
+    r.w.close_tables(r.tables)?
+}
+
+priv fn OpenText.read_rows(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], mut spans: Vec<OpenSpan>) fails { OfficeError } {
+    r.deeper()?
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                if x.is(s, "table-row") {
+                    let count = x.number_of(s, "number-rows-repeated") ?? 1
+                    r.repeat(count)?
+                    let end = x
+                    for k in 0..count {
+                        if k > 0 { r.read_again(end.at - x.at)? }
+                        end = x
+                        r.read_row(s, mut end, mut z, d, mut spans)?
+                    }
+                    if count == 0 { end.skip(s) }
+                    x = end
+                } else if x.is(s, "table-rows") || x.is(s, "table-header-rows") || x.is(s, "table-row-group") { r.read_rows(s, mut x, mut z, d, mut spans)? }
+                else { x.skip(s) }
+            }
+        }
+    }
+    r.depth -= 1
+}
+
+fn OpenText.repeat(mut r: OpenText, count: u64) fails { OfficeError } {
+    if count > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
+    if count > 1 { r.repeated += count }
+    if r.repeated > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
+}
+
+fn OpenText.read_again(mut r: OpenText, bytes: u64) fails { OfficeError } {
+    r.again += bytes
+    if r.again > MOST_REPEATED_BYTES { fail .Unreadable("the cells or rows of a table are repeated too often") }
+}
+
+priv fn OpenText.read_row(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], mut spans: Vec<OpenSpan>) fails { OfficeError } {
+    let depth = r.tables
+    let edges: Vec<RtfEdge> = []
+    let column: u64 = 0
+    // where the cell ends that was read last
+    let until: u64 = 0
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => {
+                let covered = x.is(s, "covered-table-cell")
+                if !covered && !x.is(s, "table-cell") {
+                    x.skip(s)
+                    continue
+                }
+                let count = x.number_of(s, "number-columns-repeated") ?? 1
+                r.repeat(count)?
+                let wide = std.num.clamp(x.number_of(s, "number-columns-spanned") ?? 1, 1, MOST_RTF_COLUMNS)
+                let high = std.num.clamp(x.number_of(s, "number-rows-spanned") ?? 1, 1, 1_000_000)
+                let start = x
+                for k in 0..count {
+                    if column >= MOST_RTF_COLUMNS { break }
+                    if spans.len() <= column { spans.push(OpenSpan {}) }
+                    if covered {
+                        // it belongs to a cell further left, or to one further up
+                        if column >= until && spans[column].rows > 0 {
+                            spans[column].rows -= 1
+                            until = column + spans[column].wide
+                            edges.push(RtfEdge { right: (until * 100).to_i64(), below: true })
+                            r.w.end_cell(depth)?
+                        }
+                        column += 1
+                        continue
+                    }
+                    if k > 0 {
+                        r.read_again(x.at - start.at)?
+                        x = start
+                    }
+                    r.read_blocks(s, mut x, mut z, d)?
+                    r.start_paragraph()
+                    r.w.end_cell(depth)?
+                    spans[column] = OpenSpan { rows: high - 1, wide }
+                    until = column + wide
+                    edges.push(RtfEdge { right: (until * 100).to_i64(), first_below: high > 1 })
+                    column += 1
+                }
+                if covered || count == 0 || column >= MOST_RTF_COLUMNS && x.at == start.at { x.skip(s) }
+            }
+        }
+    }
+    r.w.now.depth = depth
+    if depth > 1 { r.w.inner_edges = edges } else { r.w.edges = edges }
+    r.w.end_row(depth > 1)?
+    r.w.now.depth = 0
+}
+
+/// Reads an element of MathML that just started, as the equation of a Word document.
+priv fn read_open_math(s: [u8], mut x: XmlScan, depth: u64) -> str {
+    if depth > MOST_MATH_DEPTH || x.is(s, "annotation") || x.is(s, "annotation-xml") || x.is(s, "mphantom") {
+        x.skip(s)
+        return ""
+    }
+    let name = std.text.from_utf8_lossy(s[x.from..x.to])
+    let (open, close) = (if x.attribute(s, "open").is_some() { x.text_of(s, "open") } else { "(" }, if x.attribute(s, "close").is_some() { x.text_of(s, "close") } else { ")" })
+    if name == "mi" || name == "mn" || name == "mo" || name == "mtext" || name == "ms" {
+        let out = std.bytes.Bytes.new()
+        let inner: u64 = 1
+        while inner > 0 {
+            match x.next(s) {
+                .Text => push_xml_text(mut out, s[x.from..x.to], x.raw)
+                .Start => inner += 1
+                .End => inner -= 1
+                .Done => break
+            }
+        }
+        let t = std.text.from_utf8_lossy(out)
+        if name != "mtext" { t = t.trim().clone() }
+        if t.is_empty() { return "" }
+        let look = if name == "mtext" { "<rPr><nor/></rPr>" } else if name == "mi" && t.len() > 1 { "<rPr><sty val=\"p\"/></rPr>" } else { "" }
+        return "<r>$look<t>${as_xml(t)}</t></r>"
+    }
+    let parts: Vec<str> = []
+    while true {
+        match x.next(s) {
+            .Done => break
+            .End => break
+            .Text => {}
+            .Start => parts.push(read_open_math(s, mut x, depth + 1))
+        }
+    }
+    let all = std.text.join(parts, "")
+    let n = parts.len()
+    match name {
+        "mfrac" => if n == 2 { return "<f><num>${parts[0]}</num><den>${parts[1]}</den></f>" }
+        "msqrt" => return "<rad><radPr><degHide val=\"1\"/></radPr><deg/><e>$all</e></rad>"
+        "mroot" => if n == 2 { return "<rad><deg>${parts[1]}</deg><e>${parts[0]}</e></rad>" }
+        "msup" => if n == 2 { return "<sSup><e>${parts[0]}</e><sup>${parts[1]}</sup></sSup>" }
+        "msub" => if n == 2 { return "<sSub><e>${parts[0]}</e><sub>${parts[1]}</sub></sSub>" }
+        "msubsup" => if n == 3 { return "<sSubSup><e>${parts[0]}</e><sub>${parts[1]}</sub><sup>${parts[2]}</sup></sSubSup>" }
+        "munder" => if n == 2 { return if is_large_sign(parts[0]) { "<sSub><e>${parts[0]}</e><sub>${parts[1]}</sub></sSub>" } else { "<limLow><e>${parts[0]}</e><lim>${parts[1]}</lim></limLow>" } }
+        "mover" => if n == 2 {
+            if accent_of(parts[1]) is .Some(c) { return "<acc><accPr><chr val=\"$c\"/></accPr><e>${parts[0]}</e></acc>" }
+            return if is_large_sign(parts[0]) { "<sSup><e>${parts[0]}</e><sup>${parts[1]}</sup></sSup>" } else { "<limUpp><e>${parts[0]}</e><lim>${parts[1]}</lim></limUpp>" }
+        }
+        "munderover" => if n == 3 {
+            return if is_large_sign(parts[0]) { "<sSubSup><e>${parts[0]}</e><sub>${parts[1]}</sub><sup>${parts[2]}</sup></sSubSup>" } else { "<limUpp><e><limLow><e>${parts[0]}</e><lim>${parts[1]}</lim></limLow></e><lim>${parts[2]}</lim></limUpp>" }
+        }
+        "mfenced" => return "<d><dPr><begChr val=\"${as_xml(open)}\"/><endChr val=\"${as_xml(close)}\"/></dPr><e>${std.text.join(parts, "<r><t>,</t></r>")}</e></d>"
+        "mtable" => return "<m>$all</m>"
+        "mtr" | "mlabeledtr" => return "<mr>$all</mr>"
+        "mtd" => return "<e>$all</e>"
+        _ => {}
+    }
+    all
+}
+
+/// Whether this is a sum, an integral or the like, which has its limits as raised and lowered text.
+priv fn is_large_sign(xml: str) -> bool {
+    match xml { "<r><t>∑</t></r>" | "<r><t>∏</t></r>" | "<r><t>∐</t></r>" | "<r><t>∫</t></r>" | "<r><t>∬</t></r>" | "<r><t>∭</t></r>" | "<r><t>∮</t></r>" | "<r><t>⋃</t></r>" | "<r><t>⋂</t></r>" => true, _ => false }
+}
+
+/// The accent that Word has for a sign above another one.
+priv fn accent_of(xml: str) -> Option<str> {
+    match xml {
+        "<r><t>^</t></r>" | "<r><t>ˆ</t></r>" => .Some("\u{0302}")
+        "<r><t>~</t></r>" | "<r><t>˜</t></r>" => .Some("\u{0303}")
+        "<r><t>¯</t></r>" | "<r><t>‾</t></r>" => .Some("\u{0305}")
+        "<r><t>˙</t></r>" => .Some("\u{0307}")
+        "<r><t>¨</t></r>" => .Some("\u{0308}")
+        "<r><t>⃗</t></r>" | "<r><t>→</t></r>" => .Some("\u{20D7}")
+        _ => .None
+    }
+}

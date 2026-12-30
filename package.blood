@@ -1,7 +1,7 @@
 /// bloodparse: a Blood port of LiteParse, on PDFium.
 Package {
     name: "bloodparse"
-    version: "0.1.2"
+    version: "0.2.0"
     entry: "bloodparse.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi {

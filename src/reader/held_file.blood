@@ -6,7 +6,7 @@
 /// was left out is a `Refusal`.
 ///
 /// Where only a few pages are wanted, nearly all streams are left out like that (`hold_objects`), and those that the pages use are put
-/// back into their places (`make_room`).
+/// back into their places (`put_back`).
 namespace bloodparse;
 
 /// A part of the file that isn't held.
@@ -169,13 +169,14 @@ priv fn stream_end<E>(d: [u8], from: u64, start: u64, length: u64, size: u64, mu
         if ends_stream(part.view_of()).is_some() { return .Some(start + length) }
     }
     let i = std.bytes.find(d, from, d.len(), b"endstream")
-    if i < d.len() { return .Some(start + (i - from)) }
+    // Without the last two bytes, as only the length would tell whether they are a line break in front of the word or the stream's own
+    if i < d.len() { return .Some(start + std.num.max(i - from, 2) - 2) }
     picture_end<E>(start + (d.len() - from).saturating_sub(8), 0, size, mut part, read)?
 }
 
 /// Puts the streams that were left out at `which` of `cuts`, in their order, back into `bytes`: makes room for them there, as zeros. Gives
 /// where each was before and how long all are up to and with it.
-fn make_room(mut bytes: Vec<u8>, mut cuts: Vec<FileCut>, which: [u64]) -> Vec<(u64, u64)> {
+fn put_back(mut bytes: Vec<u8>, mut cuts: Vec<FileCut>, which: [u64]) -> Vec<(u64, u64)> {
     let moves: Vec<(u64, u64)> = []
     let more: u64 = 0
     for i in which {
@@ -212,7 +213,10 @@ priv fn next_stream(d: [u8], from: u64) -> Option<u64> {
         if i + 8 > d.len() { return .None }
         let word = i
         i += 6
-        if word == 0 || !(d[word - 1] == '>' || is_pdf_space(d[word - 1])) { continue }
+        // a dictionary stands in front of it, with a line break or two between
+        let front = word
+        while front > 0 && word - front < 8 && is_pdf_space(d[front - 1]) { front -= 1 }
+        if front == 0 || d[front - 1] != '>' { continue }
         if d[i] == '\n' { return .Some(i + 1) }
         if d[i] == '\r' && d[i + 1] == '\n' { return .Some(i + 2) }
     }

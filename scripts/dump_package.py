@@ -15,6 +15,9 @@ def describe(value):
         return f"bytes {len(value)} {hashlib.sha256(value).hexdigest()}"
     if dataclasses.is_dataclass(value):
         fields = {f.name: describe(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        # LiteParse has no such field, and all it gives has places
+        if fields.get("has_places") == "True":
+            del fields["has_places"]
         return {"class": type(value).__name__, **fields}
     if isinstance(value, dict):
         return {str(key): describe(value[key]) for key in sorted(value)}

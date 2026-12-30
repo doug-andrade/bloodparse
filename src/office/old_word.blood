@@ -1,0 +1,1097 @@
+/// Reads a Word file of Word 97 to 2003 (.doc, [MS-DOC]) without LibreOffice. Like an RTF file, it is written as the parts
+/// of a Word document, in memory, which `word_document.blood` then reads. `RtfReader` does that writing.
+///
+/// All text is one long row of characters: the document, then its notes, headers, comments and text boxes. Pieces say
+/// where in the file each stretch of it is. What it looks like is said for stretches of the file, by changes to a
+/// property at a time (`sprm`).
+namespace bloodparse;
+
+/// How many bytes of changes to properties may be read in all. Large ones can be used by any number of paragraphs.
+priv const MOST_CHANGES: u64 = 400_000_000
+
+priv fn bad_doc() -> OfficeError { .Unreadable("the Word file is damaged") }
+
+/// A stretch of text: characters from `cp` to `to`, at `at` in the file, of one or two bytes.
+@derive(Copy)
+priv struct DocPiece { cp: u64, to: u64, at: u64, wide: bool, prm: u64 }
+
+/// A stretch of the file whose text has the same look, or is the same paragraph, and where the changes are that say how.
+@derive(Copy)
+priv struct DocRun { from: u64, to: u64, at: u64, len: u64, style: u64 = 0 }
+
+/// What a character looks like, and what it stands for.
+@derive(Copy)
+priv struct DocLook {
+    run: RtfRun = RtfRun {}
+    deleted: bool = false
+    /// A sign with a meaning of its own, such as a picture.
+    special: bool = false
+    /// It has the data of a form's field.
+    form: bool = false
+    object: bool = false
+    data: Option<u64> = .None
+    symbol: Option<u64> = .None
+}
+
+priv struct DocParagraph {
+    style: u64 = 0
+    list: Option<u64> = .None
+    level: Option<u64> = .None
+    outline: Option<u64> = .None
+    large_letter: bool = false
+    in_table: bool = false
+    depth: Option<u64> = .None
+    row_end: bool = false
+    inner_cell: bool = false
+    inner_row_end: bool = false
+    left: i64 = 0
+    edges: Vec<RtfEdge> = []
+}
+
+@derive(Copy)
+priv struct DocStyleLook { known: bool = false, of_text: bool = false, base: u64 = 0xFFF, list: Option<u64> = .None, level: Option<u64> = .None, run: RtfRun = RtfRun {} }
+
+/// What is to be done at a character, in the order in which that is done: the start or end of what a comment is about, a
+/// comment, or a note.
+priv const RANGE_START: u64 = 0
+priv const RANGE_END: u64 = 1
+priv const COMMENT: u64 = 2
+priv const FOOTNOTE: u64 = 3
+priv const ENDNOTE: u64 = 4
+
+/// Where the text of a note, a comment, a header or a text box is.
+@derive(Copy)
+priv struct DocStretch { from: u64, to: u64 }
+
+priv struct DocShape { group: u64, about: str = "", words: str = "", picture: bool = false }
+
+priv struct DocReader {
+    w: RtfReader = RtfReader {}
+    pieces: Vec<DocPiece> = []
+    /// Changes that pieces have, as a file has them that was saved in a hurry.
+    changes: Vec<Vec<u8>> = []
+    looks: Vec<DocRun> = []
+    paragraphs: Vec<DocRun> = []
+    styles: Vec<DocStyleLook> = []
+    /// The character, what is to be done, and with which note or comment.
+    events: Vec<(u64, u64, u64)> = []
+    next_event: u64 = 0
+    /// The fields that are open, and whether what they are is still being read, not yet what they show.
+    fields: Vec<bool> = []
+    /// The names of the fields that begin at a character. The text has them in the language of the program.
+    field_names: std.BTreeMap<u64, str> = std.BTreeMap.new()
+    field_name: str = ""
+    upper: Vec<u32> = []
+    footnotes: Vec<DocStretch> = []
+    endnotes: Vec<DocStretch> = []
+    comments: Vec<DocStretch> = []
+    authors: Vec<str> = []
+    /// The ends of the sections, and where in the file each is described.
+    sections: Vec<(u64, u64)> = []
+    headers: Vec<DocStretch> = []
+    /// The shape that is anchored at a character.
+    anchors: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    shapes: std.BTreeMap<u64, DocShape> = std.BTreeMap.new()
+    /// The shapes of each group, by the number of the group. A shape alone is a group too.
+    groups: std.BTreeMap<u64, Vec<u64>> = std.BTreeMap.new()
+    boxes: std.BTreeMap<u64, DocStretch> = std.BTreeMap.new()
+    read: u64 = 0
+}
+
+/// Reads the Word document in the compound file `file`, whose main stream is `entry`.
+fn read_old_word(file: [u8], compound: CompoundFile, entry: u64, options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let held = std.bytes.Bytes.new()
+    let d = compound.stream(file, entry, mut held)?
+    if d.len() < 0x300 || le16(d, 0) != 0xA5EC || le16(d, 2) < 193 { fail .Unreadable("the document is of Word 95 or before") }
+    let flags = le16(d, 10)
+    if flags & 0x100 != 0 { fail .Unreadable("the file is protected by a password") }
+    let .Some(table) = compound.entry(if flags & 0x200 != 0 { "1Table" } else { "0Table" }) else { fail bad_doc() }
+    let held_table = std.bytes.Bytes.new()
+    let t = compound.stream(file, table, mut held_table)?
+    let held_data = std.bytes.Bytes.new()
+    let data: [u8] = b""
+    if compound.entry("Data") is .Some(e) { data = compound.stream(file, e, mut held_data)? }
+    let r = DocReader {}
+    // no word says how many characters follow for older programs
+    r.w.now.fallback = 0
+    r.read(d, t, data)?
+    r.w.as_word(file, options)?
+}
+
+/// The part of the table stream that the pair `k` of the file's head names.
+priv fn doc_part(d: [u8], t: [u8], k: u64) -> [u8] fails { OfficeError } {
+    let at = 0x9A + 8 * k
+    // the head of an older file has fewer pairs
+    if k >= le16(d, 0x98) || !holds(d, at, 8) { return b"" }
+    let (from, len) = (le32(d, at), le32(d, at + 4))
+    if len == 0 { return b"" }
+    if !holds(t, from, len) { fail bad_doc() }
+    t[from..from + len]
+}
+
+/// How many entries of `size` bytes a list has that starts with the characters they are at.
+priv fn plc_count(p: [u8], size: u64) -> u64 { if p.len() < 4 { 0 } else { (p.len() - 4) / (4 + size) } }
+
+/// Stretches of text one after another, which start at `base` in all of the text.
+priv fn doc_stretches(p: [u8], size: u64, base: u64, len: u64) -> Vec<DocStretch> {
+    let out: Vec<DocStretch> = []
+    let last: u64 = 0
+    for i in 0..plc_count(p, size) {
+        let from = std.num.clamp(le32(p, 4 * i), last, std.num.max(len, last))
+        let to = std.num.clamp(le32(p, 4 * i + 4), from, std.num.max(len, from))
+        last = to
+        out.push(DocStretch { from: base + from, to: base + to })
+    }
+    out
+}
+
+/// The text of UTF-16 at `at`, `len` characters long.
+priv fn doc_text(d: [u8], at: u64, len: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let high: u32 = 0
+    if !holds(d, at, 2 * len) { return "" }
+    for i in 0..len {
+        let u = le16(d, at + 2 * i).to_u32()
+        if u >= 0xD800 && u < 0xDC00 { high = u; continue }
+        if u >= 0xDC00 && u < 0xE000 { if high != 0 { push_character(mut out, 0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00)) } }
+        else if u >= 0x20 { push_character(mut out, u) }
+        high = 0
+    }
+    out.into_str_lossy()
+}
+
+/// Text that says before it how long it is, and has a zero after it. `i` is moved behind it.
+priv fn doc_counted_text(d: [u8], mut i: u64) -> Option<str> {
+    if !holds(d, i, 2) { return .None }
+    let len = le16(d, i)
+    if !holds(d, i + 2, 2 * len + 2) { return .None }
+    let out = doc_text(d, i + 2, len)
+    i += 4 + 2 * len
+    .Some(out)
+}
+
+@derive(Copy)
+priv struct Sprm { kind: u64, at: u64, len: u64 }
+
+/// The next change to a property in `g`: which one, and where its value is.
+@inline
+priv fn next_sprm(g: [u8], mut i: u64) -> Option<Sprm> {
+    if !holds(g, i, 3) { return .None }
+    let kind = le16(g, i)
+    let at = i + 2
+    let len: u64 = 0
+    match kind >> 13 {
+        0 | 1 => len = 1
+        3 => len = 4
+        7 => len = 3
+        6 => {
+            if kind == 0xD608 || kind == 0xD606 {
+                if !holds(g, at, 2) { return .None }
+                len = std.num.max(le16(g, at), 1) - 1
+                at += 2
+            } else {
+                len = g[at].to_u64()
+                at += 1
+                if kind == 0xC615 && len == 255 {
+                    // tab stops: those that go take four bytes each, and new ones three
+                    if !holds(g, at, 1) { return .None }
+                    let gone = 4 * g[at].to_u64()
+                    if !holds(g, at + 1 + gone, 1) { return .None }
+                    len = 2 + gone + 3 * g[at + 1 + gone].to_u64()
+                }
+            }
+        }
+        _ => len = 2
+    }
+    if !holds(g, at, len) { return .None }
+    i = at + len
+    .Some(Sprm { kind, at, len })
+}
+
+priv fn DocReader.read(mut r: DocReader, d: [u8], t: [u8], data: [u8]) fails { OfficeError } {
+    let lens: Vec<u64> = []
+    for i in 0..8u64 { lens.push(le32(d, 0x4C + 4 * i)) }
+    r.read_pieces(d, doc_part(d, t, 33)?)?
+    r.looks = r.read_runs(d, doc_part(d, t, 12)?, false)?
+    r.paragraphs = r.read_runs(d, doc_part(d, t, 13)?, true)?
+    r.read_fonts(doc_part(d, t, 15)?)
+    r.read_styles(doc_part(d, t, 1)?)?
+    r.read_lists(d, t)?
+    let bases: Vec<u64> = [0]
+    for i in 0..8u64 { bases.push(bases[i] + lens[i]) }
+    r.read_notes(d, t, lens, bases)?
+    let ends = doc_part(d, t, 6)?
+    let n = plc_count(ends, 12)
+    let last: u64 = 0
+    for i in 0..n {
+        let to = std.num.clamp(le32(ends, 4 * i + 4), last, std.num.max(lens[0], last))
+        last = to
+        r.sections.push((to, le32(ends, 4 * (n + 1) + 12 * i + 2)))
+    }
+    r.headers = doc_stretches(doc_part(d, t, 11)?, 0, bases[2], lens[2])
+    let settings = doc_part(d, t, 31)?
+    r.w.two_sided = !settings.is_empty() && settings[0] & 1 != 0
+    r.read_shapes(doc_part(d, t, 50)?)
+    for (at, boxes, base) in [(40u64, 56u64, 5u64), (41, 58, 6)] {
+        let places = doc_part(d, t, at)?
+        let count = plc_count(places, 26)
+        let from = if at == 40 { 0 } else { bases[2] }
+        for i in 0..count { r.anchors.insert(from + le32(places, 4 * i), le32(places, 4 * (count + 1) + 26 * i)) }
+        // those after the document's own are for its headers
+        let (k, len) = (if base == 5 { 6u64 } else { 7u64 }, if base == 5 { lens[6] } else { lens[7] })
+        let texts = doc_part(d, t, boxes)?
+        let stretches = doc_stretches(texts, 22, bases[k], len)
+        for i in 0..stretches.len() {
+            let e = 4 * (stretches.len() + 1) + 22 * i
+            if le16(texts, e + 8) == 0 { r.boxes.insert(le32(texts, e + 14), stretches[i]) }
+        }
+    }
+    r.upper = upper_half(1252)
+    for (part, base) in [(16u64, 0u64), (17, 2), (18, 1), (19, 4), (48, 5), (57, 6), (59, 7)] {
+        let places = doc_part(d, t, part)?
+        let count = plc_count(places, 2)
+        for i in 0..count {
+            let kind = le16(places, 4 * (count + 1) + 2 * i)
+            if kind & 31 != 0x13 { continue }
+            let name = match kind >> 8 { 26 => "NUMPAGES", 33 => "PAGE", 49 => "EQ", 51 => "MACROBUTTON", 66 => "SECTIONPAGES", 88 => "HYPERLINK", _ => "" }
+            if name != "" { r.field_names.insert(bases[base] + le32(places, 4 * i), name.clone()) }
+        }
+    }
+    let k: u64 = 0
+    let from: u64 = 0
+    for (to, about) in r.sections.clone() {
+        if to <= from { k += 1; continue }
+        // its last character only ends it
+        r.read_text(d, data, DocStretch { from, to }, true)?
+        r.end_section(d, data, k, about)?
+        from = to
+        k += 1
+    }
+    if from < lens[0] {
+        r.read_text(d, data, DocStretch { from, to: lens[0] }, true)?
+        r.w.end_section()?
+    }
+    r.w.close_tables(0)?
+}
+
+/// Reads where the text is.
+priv fn DocReader.read_pieces(mut r: DocReader, d: [u8], p: [u8]) fails { OfficeError } {
+    let i: u64 = 0
+    while holds(p, i, 3) && p[i] == 1 {
+        let len = le16(p, i + 1)
+        if !holds(p, i + 3, len) { fail bad_doc() }
+        r.changes.push(p[i + 3..i + 3 + len].to_vec())
+        i += 3 + len
+    }
+    if !holds(p, i, 5) || p[i] != 2 { fail bad_doc() }
+    let len = le32(p, i + 1)
+    if !holds(p, i + 5, len) { fail bad_doc() }
+    let q = p[i + 5..i + 5 + len]
+    let n = plc_count(q, 8)
+    let bytes: u64 = 0
+    for k in 0..n {
+        let (cp, to) = (le32(q, 4 * k), le32(q, 4 * k + 4))
+        let at = le32(q, 4 * (n + 1) + 8 * k + 2)
+        let wide = at & 0x4000_0000 == 0
+        at = at & 0x3FFF_FFFF
+        if !wide { at /= 2 }
+        if to < cp || k > 0 && cp != r.pieces[k - 1].to { fail bad_doc() }
+        let size = (to - cp) * if wide { 2 } else { 1 }
+        if !holds(d, at, size) { fail bad_doc() }
+        bytes += size
+        r.pieces.push(DocPiece { cp, to, at, wide, prm: le16(q, 4 * (n + 1) + 8 * k + 6) })
+    }
+    // no part of a real file is text twice
+    if bytes > 2 * d.len() || r.pieces.is_empty() { fail bad_doc() }
+}
+
+/// Reads the stretches of the file whose text has one look, or, of `paragraphs`, that are one paragraph.
+priv fn DocReader.read_runs(mut r: DocReader, d: [u8], p: [u8], paragraphs: bool) -> Vec<DocRun> fails { OfficeError } {
+    let out: Vec<DocRun> = []
+    let n = plc_count(p, 4)
+    // each has a page of the file of its own
+    if n > d.len() / 512 + 1 { fail bad_doc() }
+    let last: u64 = 0
+    for i in 0..n {
+        let page = (le32(p, 4 * (n + 1) + 4 * i) & 0x3F_FFFF) * 512
+        if !holds(d, page, 512) { fail bad_doc() }
+        let count = d[page + 511].to_u64()
+        let size: u64 = if paragraphs { 13 } else { 1 }
+        if 4 * (count + 1) + size * count > 511 { fail bad_doc() }
+        for k in 0..count {
+            let (from, to) = (le32(d, page + 4 * k), le32(d, page + 4 * k + 4))
+            if from < last || to <= from { continue }
+            last = to
+            let run = DocRun { from, to, at: 0, len: 0 }
+            let at = page + 2 * d[page + 4 * (count + 1) + size * k].to_u64()
+            if at > page {
+                let len = d[at].to_u64()
+                run.at = at + 1
+                if paragraphs {
+                    // half the length, less a byte, or in the next byte half the length
+                    if len == 0 {
+                        run.at = at + 2
+                        len = if at + 1 < page + 512 { 2 * d[at + 1].to_u64() } else { 0 }
+                    } else { len = 2 * len - 1 }
+                    if len >= 2 && holds(d, run.at, len) {
+                        run.style = le16(d, run.at)
+                        run.at += 2
+                        len -= 2
+                    } else { len = 0 }
+                }
+                run.len = if holds(d, run.at, len) { len } else { 0 }
+            }
+            out.push(run)
+        }
+    }
+    out
+}
+
+/// The run that has the byte at `at`, or the first after it.
+priv fn run_at(runs: [DocRun], at: u64) -> u64 {
+    let (a, b) = (0u64, runs.len())
+    while a < b {
+        let m = (a + b) / 2
+        if runs[m].to <= at { a = m + 1 } else { b = m }
+    }
+    a
+}
+
+priv fn DocReader.count(mut r: DocReader, n: u64) fails { OfficeError } {
+    r.read += n
+    if r.read > MOST_CHANGES { fail bad_doc() }
+}
+
+priv fn DocReader.read_fonts(mut r: DocReader, p: [u8]) {
+    if p.len() < 4 { return }
+    let i: u64 = 4
+    for _ in 0..le16(p, 0) {
+        if !holds(p, i, 1) { return }
+        let len = p[i].to_u64()
+        if !holds(p, i + 1, len) { return }
+        let name = ""
+        if len > 39 {
+            let n: u64 = 0
+            while 39 + 2 * n + 2 <= len && le16(p, i + 40 + 2 * n) != 0 { n += 1 }
+            name = doc_text(p, i + 40, n)
+        }
+        let signs = is_sign_font(std.bytes.of_str(name))
+        r.w.fonts.push(RtfFont { page: 1252, signs, name })
+        i += 1 + len
+    }
+}
+
+/// The names of Word's own styles that mean something here. The file has them in the language of the program.
+priv fn known_style(number: u64) -> str {
+    match number {
+        1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 => "heading $number"
+        45 => "macro", 62 => "title", 84 => "block text", 101 => "html preformatted", 180 => "quote", 181 => "intense quote"
+        _ => ""
+    }
+}
+
+priv fn DocReader.read_styles(mut r: DocReader, p: [u8]) fails { OfficeError } {
+    if !holds(p, 0, 6) { return }
+    let (count, base) = (le16(p, 2), le16(p, 4))
+    let i = 2 + le16(p, 0)
+    for k in 0..std.num.min(count, 0xFFF) {
+        if !holds(p, i, 2) { break }
+        let len = le16(p, i)
+        let from = i + 2
+        i = from + len
+        r.styles.push(DocStyleLook {})
+        if !holds(p, from, len) || len < base + 2 || base < 10 { continue }
+        let s = p[from..from + len]
+        let (number, kinds, parts) = (le16(s, 0) & 0xFFF, le16(s, 2), le16(s, 4) & 15)
+        let at = base
+        let .Some(name) = doc_counted_text(s, mut at) else { continue }
+        if known_style(number) != "" { name = known_style(number) }
+        let look = DocStyleLook { known: true, of_text: kinds & 15 == 2, base: kinds >> 4 }
+        let outline: Option<u64> = .None
+        if kinds & 15 == 1 || kinds & 15 == 2 {
+            for part in 0..std.num.min(parts, 2) {
+                at += at & 1
+                if !holds(s, at, 2) { break }
+                let size = le16(s, at)
+                if !holds(s, at + 2, size) { break }
+                let g = s[at + 2..at + 2 + size]
+                at += 2 + size
+                if kinds & 15 == 1 && part == 0 {
+                    if g.len() < 2 { continue }
+                    let paragraph = DocParagraph {}
+                    r.change_paragraph(mut paragraph, g[2..], b"", true)?
+                    look.list = paragraph.list
+                    look.level = paragraph.level
+                    outline = paragraph.outline
+                } else {
+                    let changes = DocTextChanges {}
+                    r.change_text(mut changes, g)?
+                    look.run = RtfRun { bold: switched(changes.bold, .None), italic: switched(changes.italic, .None), strike: switched(changes.strike, .None), hidden: switched(changes.hidden, .None) }
+                }
+            }
+        }
+        r.styles[k] = look
+        if look.of_text || kinds & 15 != 1 { continue }
+        let before = r.w.styles.len()
+        r.w.styles.push_str("<style type=\"paragraph\" styleId=\"$k\"${if k == 0 { " default=\"1\"" } else { "" }}><name val=\"${as_xml(name)}\"/>")
+        if look.base != 0xFFF && look.base != k { r.w.styles.push_str("<basedOn val=\"${look.base}\"/>") }
+        if outline is .Some(o) { r.w.styles.push_str("<outlineLvl val=\"$o\"/>") }
+        push_switches(mut r.w.styles, look.run)
+        r.w.styles.push_str("</style>")
+        r.w.grow(r.w.styles.len() - before)?
+    }
+    // what a style doesn't say, the one it is based on does
+    let whole: Vec<DocStyleLook> = []
+    for own in r.styles {
+        let s = own
+        let steps: u64 = 0
+        while s.base < r.styles.len() && steps < 20 {
+            let under = r.styles[s.base]
+            s.run = over_run(s.run, under.run)
+            if s.list.is_none() { s.list = under.list }
+            if s.level.is_none() { s.level = under.level }
+            s.base = under.base
+            steps += 1
+        }
+        whole.push(s)
+    }
+    r.styles = whole
+}
+
+priv fn over_run(a: RtfRun, b: RtfRun) -> RtfRun {
+    let out = a
+    if out.bold.is_none() { out.bold = b.bold }
+    if out.italic.is_none() { out.italic = b.italic }
+    if out.strike.is_none() { out.strike = b.strike }
+    if out.hidden.is_none() { out.hidden = b.hidden }
+    out
+}
+
+/// What a change says about a switch: off, on, as in the style, or not as there.
+priv fn switched(v: Option<u8>, style: Option<bool>) -> Option<bool> {
+    match v {
+        .Some(0) => .Some(false)
+        .Some(1) => .Some(true)
+        .Some(0x81) => .Some(!(style ?? false))
+        _ => .None
+    }
+}
+
+@derive(Copy)
+priv struct DocTextChanges {
+    bold: Option<u8> = .None
+    italic: Option<u8> = .None
+    strike: Option<u8> = .None
+    hidden: Option<u8> = .None
+    script: u8 = 0
+    font: Option<u64> = .None
+    style: Option<u64> = .None
+    look: DocLook = DocLook {}
+}
+
+priv fn DocReader.change_text(mut r: DocReader, mut c: DocTextChanges, g: [u8]) fails { OfficeError } {
+    r.count(g.len() + 1)?
+    let i: u64 = 0
+    while next_sprm(g, mut i) is .Some(s) {
+        let v = g[std.num.min(s.at, g.len() - 1)]
+        match s.kind {
+            0x0800 => c.look.deleted = v != 0
+            0x0806 => c.look.form = v != 0
+            0x080A => c.look.object = v != 0
+            0x0855 => c.look.special = v != 0
+            0x0835 => c.bold = .Some(v)
+            0x0836 => c.italic = .Some(v)
+            0x0837 => c.strike = .Some(v)
+            0x2A53 => if v != 0 { c.strike = .Some(1) }
+            0x083C => c.hidden = .Some(v)
+            0x2A48 => c.script = if v <= 2 { v } else { 0 }
+            0x4A4F => c.font = .Some(le16(g, s.at))
+            0x4A30 => c.style = .Some(le16(g, s.at))
+            0x6A03 => c.look.data = .Some(le32(g, s.at))
+            0x6A09 => {
+                c.look.symbol = .Some(le32(g, s.at))
+                c.look.special = true
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Takes the change that a piece has. A few are said in short, all others are in a list of the file.
+priv fn DocReader.change_of_piece(r: DocReader, prm: u64) -> Vec<u8> {
+    if prm == 0 { return [] }
+    if prm & 1 == 1 {
+        let k = prm >> 1
+        return if k < r.changes.len() { r.changes[k].clone() } else { [] }
+    }
+    let v = (prm >> 8).to_u8()
+    match (prm >> 1) & 0x7F {
+        0x41 => [0x00, 0x08, v]
+        0x55 => [0x35, 0x08, v]
+        0x56 => [0x36, 0x08, v]
+        0x57 => [0x37, 0x08, v]
+        0x5C => [0x3C, 0x08, v]
+        0x68 => [0x48, 0x2A, v]
+        _ => []
+    }
+}
+
+/// What text looks like whose changes are in `run`, in a paragraph of this style.
+priv fn DocReader.look_of(mut r: DocReader, d: [u8], run: DocRun, piece: [u8], style: u64) -> DocLook fails { OfficeError } {
+    let c = DocTextChanges {}
+    r.change_text(mut c, d[run.at..run.at + run.len])?
+    if !piece.is_empty() { r.change_text(mut c, piece)? }
+    let own = RtfRun {}
+    if c.style is .Some(k) && k < r.styles.len() && r.styles[k].of_text { own = r.styles[k].run }
+    let all = if style < r.styles.len() { over_run(own, r.styles[style].run) } else { own }
+    let out = c.look
+    out.run = over_run(RtfRun { bold: switched(c.bold, all.bold), italic: switched(c.italic, all.italic), strike: switched(c.strike, all.strike), hidden: switched(c.hidden, all.hidden) }, own)
+    out.run.script = c.script
+    if c.font is .Some(f) && f < r.w.fonts.len() && r.w.fonts[f].signs { out.run.signs = .Some(f.to_u32()) }
+    out
+}
+
+priv fn DocReader.change_paragraph(mut r: DocReader, mut p: DocParagraph, g: [u8], data: [u8], outer: bool) fails { OfficeError } {
+    r.count(g.len() + 1)?
+    let i: u64 = 0
+    while next_sprm(g, mut i) is .Some(s) {
+        let v = g[std.num.min(s.at, g.len() - 1)].to_u64()
+        match s.kind {
+            0x4600 => p.style = le16(g, s.at)
+            0x260A => p.level = .Some(std.num.min(v, 8))
+            0x460B => p.list = .Some(le16(g, s.at))
+            0x2640 => p.outline = .Some(std.num.min(v, 9))
+            0x442C => p.large_letter = v & 7 != 0
+            0x2416 => p.in_table = v != 0
+            0x2417 => p.row_end = v != 0
+            0x6649 => p.depth = .Some(if le32(g, s.at) > 1000 { 1 } else { le32(g, s.at) })
+            0x244B => p.inner_cell = v != 0
+            0x244C => p.inner_row_end = v != 0
+            0x6645 | 0x6646 | 0x646B => {
+                // more of them than fit here
+                let at = le32(g, s.at)
+                if outer && holds(data, at, 2) && holds(data, at + 2, le16(data, at)) { r.change_paragraph(mut p, data[at + 2..at + 2 + le16(data, at)], data, false)? }
+            }
+            0xD608 => take_row_shape(mut p, g[s.at..s.at + s.len])
+            0xD62B => if s.len >= 2 && v < p.edges.len() {
+                p.edges[v].below = g[s.at + 1] == 1
+                p.edges[v].first_below = g[s.at + 1] == 3
+            }
+            0x5624 => {
+                // cells that became one
+                for k in v + 1..std.num.min(g[s.at + 1].to_u64(), p.edges.len()) { p.edges[k].beside = true }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn doc_place(v: u64) -> i64 { if v >= 0x8000 { v.to_i64() - 0x10000 } else { v.to_i64() } }
+
+/// Reads where the cells of a row end, and which are parts of larger ones.
+priv fn take_row_shape(mut p: DocParagraph, g: [u8]) {
+    p.edges = []
+    if g.is_empty() { return }
+    let n = g[0].to_u64()
+    if !holds(g, 1, 2 * (n + 1)) { return }
+    p.left = doc_place(le16(g, 1))
+    for k in 0..n {
+        let edge = RtfEdge { right: doc_place(le16(g, 3 + 2 * k)) }
+        let at = 1 + 2 * (n + 1) + 20 * k
+        if holds(g, at, 2) {
+            let flags = le16(g, at)
+            edge.beside = flags & 3 == 1
+            edge.below = (flags >> 5) & 3 == 1
+            edge.first_below = (flags >> 5) & 3 == 3
+        }
+        p.edges.push(edge)
+    }
+}
+
+/// The paragraph that has the byte at `at`.
+priv fn DocReader.paragraph_at(mut r: DocReader, d: [u8], data: [u8], at: u64, piece: [u8]) -> DocParagraph fails { OfficeError } {
+    let out = DocParagraph {}
+    let k = run_at(r.paragraphs, at)
+    if k < r.paragraphs.len() && r.paragraphs[k].from <= at {
+        let run = r.paragraphs[k]
+        out.style = run.style
+        r.change_paragraph(mut out, d[run.at..run.at + run.len], data, true)?
+    }
+    if !piece.is_empty() { r.change_paragraph(mut out, piece, data, true)? }
+    out
+}
+
+priv fn DocReader.read_lists(mut r: DocReader, d: [u8], t: [u8]) fails { OfficeError } {
+    let lists = doc_part(d, t, 73)?
+    if lists.len() < 2 { return }
+    let count = le16(lists, 0)
+    // the levels of all of them follow, outside what the head counts
+    let at = le32(d, 0x9A + 8 * 73) + lists.len()
+    r.w.now.place = .Lists
+    for k in 0..count {
+        if !holds(lists, 2 + 28 * k, 28) { break }
+        r.w.lists.push_str("<abstractNum abstractNumId=\"$k\">")
+        for level in 0..(if lists[2 + 28 * k + 26] & 1 != 0 { 1u64 } else { 9 }) {
+            r.w.levels = level + 1
+            if !r.read_level(t, mut at) { break }
+            r.w.end_level()?
+        }
+        r.w.lists.push_str("</abstractNum>")
+        r.w.grow(50)?
+        r.w.list_places.insert(le32(lists, 2 + 28 * k).to_i64(), k)
+    }
+    let used = doc_part(d, t, 74)?
+    if used.len() < 4 { r.w.now.place = .Text; return }
+    r.w.now.place = .Overrides
+    let n = le32(used, 0)
+    if n > used.len() / 16 { fail bad_doc() }
+    let i = 4 + 16 * n
+    for k in 0..n {
+        let e = 4 + 16 * k
+        if !holds(used, e, 16) { break }
+        i += 4
+        for _ in 0..used[e + 12] {
+            if !holds(used, i, 8) { break }
+            let (start, flags) = (le32(used, i), le32(used, i + 4))
+            i += 8
+            r.w.levels = (flags & 15) + 1
+            r.w.listed.push_str("<lvlOverride ilvl=\"${flags & 15}\">")
+            if flags & 0x20 != 0 { if r.read_level(used, mut i) { r.w.end_level()? } }
+            else if flags & 0x10 != 0 { r.w.listed.push_str("<startOverride val=\"${if start < 0x8000_0000 { start } else { 0 }}\"/>") }
+            r.w.listed.push_str("</lvlOverride>")
+            r.w.grow(60)?
+        }
+        let changes = std.mem.replace(mut r.w.listed, std.bytes.Bytes.new())
+        if r.w.list_places.get_cloned(le32(used, e).to_i64()) is .Some(shape) {
+            r.w.known_lists.insert((k + 1).to_i64())
+            r.w.lists.push_str("<num numId=\"${k + 1}\"><abstractNumId val=\"$shape\"/>")
+            r.w.lists.push_bytes(changes)
+            r.w.lists.push_str("</num>")
+            r.w.grow(60)?
+        }
+    }
+    r.w.now.place = .Text
+}
+
+/// Reads a level of a list at `i`, for `RtfReader.end_level`.
+priv fn DocReader.read_level(mut r: DocReader, t: [u8], mut i: u64) -> bool {
+    if !holds(t, i, 30) { return false }
+    let start = le32(t, i)
+    let flags = t[i + 5]
+    r.w.level = RtfLevel { format: t[i + 4].to_i64(), start: if start < 0x8000_0000 { start.to_i64() } else { 0 }, legal: flags & 4 != 0, goes_on: flags & 8 != 0 && t[i + 26] == 0 }
+    let at = i + 28 + t[i + 24].to_u64() + t[i + 25].to_u64()
+    if !holds(t, at, 2) { return false }
+    let len = le16(t, at)
+    if !holds(t, at + 2, 2 * len) { return false }
+    r.w.level_text = "="
+    for k in 0..len {
+        let c = le16(t, at + 2 + 2 * k)
+        if c < 9 { r.w.level_text.push("%${c + 1}") } else if c >= 0x20 { r.w.push_level_sign(c.to_u32()) }
+    }
+    i = at + 2 + 2 * len
+    true
+}
+
+priv fn DocReader.read_notes(mut r: DocReader, d: [u8], t: [u8], lens: [u64], bases: [u64]) fails { OfficeError } {
+    r.footnotes = doc_stretches(doc_part(d, t, 3)?, 0, bases[1], lens[1])
+    r.endnotes = doc_stretches(doc_part(d, t, 47)?, 0, bases[5], lens[5])
+    r.comments = doc_stretches(doc_part(d, t, 5)?, 0, bases[4], lens[4])
+    for (part, mark, count) in [(2u64, FOOTNOTE, r.footnotes.len()), (46, ENDNOTE, r.endnotes.len())] {
+        let places = doc_part(d, t, part)?
+        for k in 0..std.num.min(plc_count(places, 2), count) { r.events.push((le32(places, 4 * k), mark, k)) }
+    }
+    let names: Vec<str> = []
+    let people = doc_part(d, t, 36)?
+    let i: u64 = 0
+    while holds(people, i, 2) && holds(people, i + 2, 2 * le16(people, i)) {
+        names.push(doc_text(people, i + 2, le16(people, i)))
+        i += 2 + 2 * le16(people, i)
+    }
+    let places = doc_part(d, t, 4)?
+    let n = plc_count(places, 30)
+    let numbers: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    for k in 0..std.num.min(n, r.comments.len()) {
+        let e = 4 * (n + 1) + 30 * k
+        r.events.push((le32(places, 4 * k), COMMENT, k))
+        let who = le16(places, e + 20)
+        r.authors.push(if who < names.len() { names[who].clone() } else { "" })
+        r.w.grow(r.authors[k].len())?
+        numbers.insert(le32(places, e + 26), k)
+    }
+    // the text that a comment is about is marked like a bookmark
+    let (marks, starts, ends) = (doc_part(d, t, 37)?, doc_part(d, t, 42)?, doc_part(d, t, 43)?)
+    let m = plc_count(starts, 4)
+    for k in 0..m {
+        if !holds(marks, 6 + 12 * k, 12) { break }
+        let .Some(comment) = numbers.get_cloned(le32(marks, 6 + 12 * k + 4)) else { continue }
+        let end = le16(starts, 4 * (m + 1) + 4 * k)
+        if !holds(ends, 4 * end, 4) || le32(ends, 4 * end) < le32(starts, 4 * k) { continue }
+        r.events.push((le32(starts, 4 * k), RANGE_START, comment))
+        r.events.push((le32(ends, 4 * end), RANGE_END, comment))
+    }
+    r.events.sort()
+}
+
+/// Reads the shapes of a drawing: the numbers they have, and what they say about themselves. A group has the number of its
+/// first shape.
+priv fn read_doc_shapes(b: [u8]) -> Vec<(u64, DocShape)> {
+    let out: Vec<(u64, DocShape)> = []
+    // where the groups end that are open, and their numbers
+    let open: Vec<(u64, Option<u64>)> = []
+    let i: u64 = 0
+    while holds(b, i, 8) {
+        while !open.is_empty() && i >= open[open.len() - 1].0 { let _ = try open.pop() }
+        let (head, kind, len) = (le16(b, i), le16(b, i + 2), le32(b, i + 4))
+        i += 8
+        if head & 15 == 15 {
+            // parts of it follow
+            if kind == 0xF003 && open.len() < 100 { open.push((i + len, .None)) }
+            continue
+        }
+        if !holds(b, i, len) { break }
+        if kind == 0xF00A && len >= 4 {
+            let id = le32(b, i)
+            let k = open.len()
+            if k > 0 && open[k - 1].1.is_none() { open[k - 1] = (open[k - 1].0, .Some(id)) }
+            // the outermost group is the page
+            let group = if k > 1 && open[1].1 is .Some(g) { g } else { id }
+            out.push((id, DocShape { group }))
+        } else if (kind == 0xF00B || kind == 0xF121 || kind == 0xF122) && !out.is_empty() {
+            let n = head >> 4
+            let s = out.len() - 1
+            let at = i + 6 * n
+            if 6 * n <= len {
+                for k in 0..n {
+                    let (id, value) = (le16(b, i + 6 * k), le32(b, i + 6 * k + 2))
+                    if id & 0x3FFF == 0x104 && value != 0 { out[s].1.picture = true }
+                    if id & 0x8000 == 0 { continue }
+                    if value > i + len - std.num.min(at, i + len) { break }
+                    if id & 0x3FFF == 0x381 { out[s].1.about = doc_text(b, at, value / 2) }
+                    if id & 0x3FFF == 0xC0 { out[s].1.words = doc_text(b, at, value / 2) }
+                    at += value
+                }
+            }
+        }
+        i += len
+    }
+    out
+}
+
+priv fn DocReader.read_shapes(mut r: DocReader, p: [u8]) {
+    if !holds(p, 0, 8) { return }
+    // what all drawings share, and then each with a byte before it
+    let i = 8 + le32(p, 4)
+    while holds(p, i, 9) {
+        let len = le32(p, i + 5)
+        if !holds(p, i + 9, len) { return }
+        for (id, shape) in read_doc_shapes(p[i + 1..i + 9 + len]) {
+            let all = r.groups.remove(shape.group) ?? []
+            all.push(id)
+            r.groups.insert(shape.group, all)
+            r.shapes.insert(id, shape.clone())
+        }
+        i += 9 + len
+    }
+}
+
+/// Reads a note, a comment, a header or a text box.
+priv fn DocReader.read_story(mut r: DocReader, d: [u8], data: [u8], s: DocStretch, end: RtfEnd) -> RtfStory fails { OfficeError } {
+    let before = r.w.now
+    let fields = std.mem.replace(mut r.fields, [])
+    r.w.enter_story(end)?
+    r.w.now.deleted = false
+    r.read_text(d, data, s, false)?
+    let out = r.w.leave_story()?
+    r.fields = fields
+    r.w.now = before
+    out
+}
+
+/// Ends a section, whose own properties are at `about`, with its headers and footers.
+priv fn DocReader.end_section(mut r: DocReader, d: [u8], data: [u8], k: u64, about: u64) fails { OfficeError } {
+    r.w.title_page = false
+    if about < 0xFFFF_FFFF && holds(d, about, 2) && holds(d, about + 2, le16(d, about)) {
+        let g = d[about + 2..about + 2 + le16(d, about)]
+        r.count(g.len())?
+        let i: u64 = 0
+        while next_sprm(g, mut i) is .Some(s) { if s.kind == 0x300A { r.w.title_page = g[s.at] != 0 } }
+    }
+    let names = ["headerl", "headerr", "footerl", "footerr", "headerf", "footerf"]
+    for i in 0..6u64 {
+        // the first six are the lines above notes
+        let at = 6 + 6 * k + i
+        if at >= r.headers.len() || r.headers[at].from == r.headers[at].to { continue }
+        // the last paragraph is only there to end it
+        let story = r.read_story(d, data, DocStretch { from: r.headers[at].from, to: r.headers[at].to - 1 }, .Header)?
+        story.header = names[i].clone()
+        r.w.place_story(.Header, story)?
+    }
+    r.w.end_section()?
+}
+
+/// Reads text into the story that is open.
+priv fn DocReader.read_text(mut r: DocReader, d: [u8], data: [u8], s: DocStretch, main: bool) fails { OfficeError } {
+    // the piece that has the first character
+    let (a, b) = (0u64, r.pieces.len())
+    while a < b {
+        let m = (a + b) / 2
+        if r.pieces[m].to <= s.from { a = m + 1 } else { b = m }
+    }
+    let cp = s.from
+    // where the paragraph ends that the text is in, and its style
+    let (last, style) = (cp, 0u64)
+    while a < r.pieces.len() && r.pieces[a].cp < s.to {
+        let p = r.pieces[a]
+        a += 1
+        let change = r.change_of_piece(p.prm)
+        r.count(change.len() + 1)?
+        let size: u64 = if p.wide { 2 } else { 1 }
+        let end = std.num.min(p.to, s.to)
+        cp = std.num.max(cp, p.cp)
+        let k = run_at(r.looks, p.at + (cp - p.cp) * size)
+        while cp < end {
+            let at = p.at + (cp - p.cp) * size
+            let run = DocRun { from: at, to: std.u64.MAX, at: 0, len: 0 }
+            while k < r.looks.len() && r.looks[k].to <= at { k += 1 }
+            if k < r.looks.len() { if r.looks[k].from <= at { run = r.looks[k] } else { run.to = r.looks[k].from } }
+            if cp >= last {
+                let (to, name) = r.style_of(d, data, a - 1, cp, s.to)?
+                last = to
+                style = name
+            }
+            let look = r.look_of(d, run, change, style)?
+            let to = std.num.min(std.num.min(end, last), cp + (run.to - at + size - 1) / size)
+            while cp < to {
+                while main && r.next_event < r.events.len() && r.events[r.next_event].0 <= cp {
+                    r.next_event += 1
+                    r.do_event(d, data, r.events[r.next_event - 1], look)?
+                }
+                let c = p.at + (cp - p.cp) * size
+                let u: u32 = if p.wide { le16(d, c).to_u32() } else { d[c].to_u32() }
+                if !p.wide && u >= 0x80 { u = r.upper[(u - 0x80).to_u64()] }
+                r.w.now.run = look.run
+                r.w.now.deleted = look.deleted
+                cp += 1
+                if u < 0x20 || look.special {
+                    if u == 7 || u == 13 || u == 12 && main && cp == s.to { r.end_mark(d, data, u, c, change)? }
+                    else { r.take_sign(d, data, u, cp - 1, look)? }
+                } else if u >= 0xD800 && u < 0xE000 { r.w.push_unicode(u.to_i64())? }
+                else { r.w.push_character(u)? }
+            }
+        }
+    }
+}
+
+/// Where the paragraph ends that has the character `cp`, in the piece `a`, and its style. The end of a paragraph says what
+/// it looks like: a file that was saved in a hurry has pieces of paragraphs that say nothing or something else.
+priv fn DocReader.style_of(mut r: DocReader, d: [u8], data: [u8], a: u64, cp: u64, end: u64) -> (u64, u64) fails { OfficeError } {
+    let c = cp
+    for k in a..r.pieces.len() {
+        let p = r.pieces[k]
+        if p.cp >= end { break }
+        while c < std.num.min(p.to, end) {
+            let at = p.at + (c - p.cp) * if p.wide { 2 } else { 1 }
+            c += 1
+            if (d[at] == 13 || d[at] == 7) && (!p.wide || d[at + 1] == 0) {
+                let change = r.change_of_piece(p.prm)
+                return (c, r.paragraph_at(d, data, at, change)?.style)
+            }
+            // the end of a section
+            if c == end {
+                let change = r.change_of_piece(p.prm)
+                return (c, r.paragraph_at(d, data, at, change)?.style)
+            }
+        }
+    }
+    (std.num.max(c, cp + 1), 0)
+}
+
+/// Ends the paragraph, the cell or the row whose last character is at `at`.
+priv fn DocReader.end_mark(mut r: DocReader, d: [u8], data: [u8], c: u32, at: u64, piece: [u8]) fails { OfficeError } {
+    let p = r.paragraph_at(d, data, at, piece)?
+    let depth = std.num.min(p.depth ?? 0, MOST_RTF_TABLES)
+    if p.in_table || c == 7 { depth = std.num.max(depth, 1) }
+    let list = p.list
+    if p.style < r.styles.len() {
+        if list.is_none() { list = r.styles[p.style].list }
+        if p.level.is_none() { p.level = r.styles[p.style].level }
+    }
+    r.w.now.style = p.style.to_i64()
+    // counted from the other end, it only keeps the place of the paragraph
+    let n = list ?? 0
+    r.w.now.list = if n >= 0xF802 { (0x10000 - n).to_i64() } else { n.to_i64() }
+    r.w.now.level = p.level ?? 0
+    r.w.now.outline = p.outline
+    r.w.now.large_letter = p.large_letter
+    r.w.now.depth = depth
+    if c == 7 {
+        r.w.now.deleted = false
+        if p.row_end {
+            r.w.row.left = p.left
+            r.w.edges = p.edges
+            r.w.end_row(false)?
+        } else { r.w.end_cell(1)? }
+    } else if p.inner_row_end {
+        r.w.nested_row.left = p.left
+        r.w.inner_edges = p.edges
+        r.w.end_row(true)?
+    } else if p.inner_cell { r.w.end_cell(std.num.max(depth, 2))? }
+    else {
+        r.w.end_text()?
+        r.w.end_paragraph(depth)?
+    }
+    r.w.now.depth = 0
+}
+
+priv fn DocReader.do_event(mut r: DocReader, d: [u8], data: [u8], event: (u64, u64, u64), look: DocLook) fails { OfficeError } {
+    let (_, mark, k) = event
+    if look.deleted || r.w.now.place != .Text { return }
+    r.w.now.run = RtfRun {}
+    r.w.now.deleted = false
+    if mark == RANGE_START { return r.w.push_element("<commentRangeStart id=\"${k + 1}\"/>")? }
+    if mark == RANGE_END { return r.w.push_element("<commentRangeEnd id=\"${k + 1}\"/>")? }
+    if mark == COMMENT {
+        let s = r.read_story(d, data, r.comments[k], .Comment)?
+        s.comment = .Some(k + 1)
+        r.w.author = r.authors[k].clone()
+        return r.w.place_story(.Comment, s)?
+    }
+    let s = r.read_story(d, data, if mark == FOOTNOTE { r.footnotes[k] } else { r.endnotes[k] }, .Footnote)?
+    s.at_end = mark == ENDNOTE
+    r.w.place_story(.Footnote, s)?
+}
+
+/// Writes what the field is, as far as it was read.
+priv fn DocReader.end_instruction(mut r: DocReader) fails { OfficeError } {
+    if r.w.now.place != .Instruction { return }
+    r.w.now.place = .Text
+    let name = std.mem.replace(mut r.field_name, "")
+    if name != "" {
+        let words = r.w.words.trim().clone()
+        let gap: Option<u64> = try words.find(" ")
+        r.w.words = "$name${if gap is .Some(at) { words[at..].clone() } else { "" }}"
+    }
+    r.w.push_instruction()?
+}
+
+/// Takes a sign that isn't a letter: `c` at the character `cp`.
+priv fn DocReader.take_sign(mut r: DocReader, d: [u8], data: [u8], c: u32, cp: u64, look: DocLook) fails { OfficeError } {
+    let shown = r.w.now.place == .Text && !look.deleted
+    if !look.special {
+        match c {
+            9 => if shown { r.w.push_element("<tab/>")? }
+            11 | 12 | 14 => if shown { r.w.push_element("<br/>")? }
+            0x1E => r.w.push_character('-')?
+            _ => {}
+        }
+        return
+    }
+    match c {
+        0x13 => {
+            r.end_instruction()?
+            r.w.push_element("<fldChar fldCharType=\"begin\"/>")?
+            r.fields.push(true)
+            r.field_name = r.field_names.remove(cp) ?? ""
+            r.w.now.place = .Instruction
+            r.w.words = ""
+        }
+        0x14 => if !r.fields.is_empty() {
+            r.end_instruction()?
+            r.fields[r.fields.len() - 1] = false
+            r.w.push_element("<fldChar fldCharType=\"separate\"/>")?
+        }
+        0x15 => if !r.fields.is_empty() {
+            r.end_instruction()?
+            let _ = try r.fields.pop()
+            r.w.push_element("<fldChar fldCharType=\"end\"/>")?
+            let ruby = std.mem.replace(mut r.w.ruby, "")
+            for u in to_chars(ruby) { r.w.push_character(u)? }
+            // the field around it may still be saying what it is
+            if !r.fields.is_empty() && r.fields[r.fields.len() - 1] {
+                r.w.now.place = .Instruction
+                r.w.words = ""
+            }
+        }
+        1 => {
+            let .Some(at) = look.data else { return }
+            if look.form { return r.read_form(data, at)? }
+            // what another program made has its picture elsewhere
+            if shown && look.object { return r.w.push_element("<drawing><blip/></drawing>")? }
+            if !shown || !holds(data, at, 8) { return }
+            let (len, head) = (le32(data, at), le16(data, at + 4))
+            if len < head || !holds(data, at, len) { return }
+            let from = head
+            // the name of a file may come first
+            if le16(data, at + 6) == 0x66 && from < len { from += 1 + data[at + from].to_u64() }
+            let about = ""
+            if from < len {
+                // what it says about itself comes before the picture
+                let words = data[at + from..at + std.num.min(len, from + 100_000)]
+                r.count(words.len())?
+                for (_, s) in read_doc_shapes(words) { if !s.about.is_empty() { about = s.about.clone() } }
+            }
+            r.w.push_element("<drawing><docPr descr=\"${as_xml(about)}\"/><blip/></drawing>")?
+        }
+        8 => {
+            if !shown { return }
+            let .Some(id) = r.anchors.get_cloned(cp) else { return }
+            for k in r.groups.remove(id) ?? [] {
+                if r.boxes.remove(k) is .Some(s) {
+                    // a box may lie in the text of another one
+                    if r.w.stories.len() > 2 * MOST_NESTED { continue }
+                    let story = r.read_story(d, data, s, .Box)?
+                    r.w.place_story(.Box, story)?
+                    continue
+                }
+                let .Some(s) = r.shapes.remove(k) else { continue }
+                if s.picture { r.w.push_element("<drawing><docPr descr=\"${as_xml(s.about)}\"/><blip/></drawing>")? }
+                else if !s.words.is_empty() { r.w.push_element("<pict><textpath string=\"${as_xml(s.words)}\"/></pict>")? }
+            }
+        }
+        0x28 => if look.symbol is .Some(v) {
+            let font = v & 0xFFFF
+            if shown && font < r.w.fonts.len() { r.w.push_element("<sym font=\"${as_xml(r.w.fonts[font].name)}\" char=\"${hex_text(v >> 16)}\"/>")? }
+        } else { r.w.push_character(c)? }
+        0 => if shown { r.w.take_text_word("chpgn", 0, true, false)? }
+        2 | 3 | 4 | 5 | 6 => {}
+        _ => if c >= 0x20 { r.w.push_character(c)? }
+    }
+}
+
+/// Reads what a form's field has: a box that is ticked or not, or a list with the entry that was chosen.
+priv fn DocReader.read_form(mut r: DocReader, data: [u8], at: u64) fails { OfficeError } {
+    if !holds(data, at, 6) { return }
+    let i = at + le16(data, at + 4)
+    if !holds(data, i, 10) || le32(data, i) != 0xFFFF_FFFF { return }
+    let flags = le16(data, i + 4)
+    i += 10
+    let kind = (flags & 3).to_i64()
+    if kind != 1 && kind != 2 || doc_counted_text(data, mut i) is .None || !holds(data, i, 2) { return }
+    let usual = le16(data, i).to_i64()
+    i += 2
+    r.w.choices = []
+    if kind == 2 {
+        // its format, help and macros
+        for _ in 0..5u64 { if doc_counted_text(data, mut i) is .None { return } }
+        if !holds(data, i, 6) { return }
+        let n = le16(data, i + 2)
+        i += 6
+        for _ in 0..std.num.min(n, 1000) {
+            if !holds(data, i, 2) || !holds(data, i + 2, 2 * le16(data, i)) { break }
+            r.count(2 * le16(data, i))?
+            r.w.choices.push(doc_text(data, i + 2, le16(data, i)))
+            i += 2 + 2 * le16(data, i)
+        }
+    }
+    r.end_instruction()?
+    r.w.form = RtfForm { kind, usual, chosen: ((flags >> 2) & 31).to_i64() }
+    r.w.push_form()?
+    r.w.now.place = .Instruction
+    r.w.words = ""
+}
+
+priv fn hex_text(v: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_hex(v, 4, .Upper)
+    out.into_str_lossy()
+}

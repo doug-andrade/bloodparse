@@ -118,7 +118,7 @@ priv fn held_with(data: [u8], which: [u64]) -> HeldFile {
     let h = hold_objects<std.tasks.NoError>(data.len(), 1_000_000, { at, len, mut into => into.push_bytes(data[at..at + len]) }) ?? HeldFile {}
     let places: Vec<FileCut> = []
     for i in which { places.push(h.cuts[i]) }
-    let moves = make_room(mut h.bytes, mut h.cuts, which)
+    let moves = put_back(mut h.bytes, mut h.cuts, which)
     for k in 0..places.len() {
         let c = places[k]
         let to = c.held + (if k > 0 { moves[k - 1].1 } else { 0 })
@@ -142,7 +142,11 @@ test "a file without its streams has each page whose streams are put back" {
     let data = pdf_of(objects)
     let none = held_with(data, [])
     assert none.cuts.len() == 4 && none.bytes.len() < 20_000
-    for c in none.cuts { assert std.bytes.eq(data[c.from + c.len..c.from + c.len + 10], b"\nendstream") || std.bytes.eq(data[c.from + c.len..c.from + c.len + 9], b"endstream") }
+    for c in none.cuts {
+        // the last bytes stay where the dictionary doesn't say rightly how many there are
+        let behind = data[c.from + c.len..c.from + c.len + 12]
+        assert std.bytes.starts_with(behind, b"\nendstream") || std.bytes.eq(behind[1..], b"\nendstream\n") || std.bytes.eq(behind[2..11], b"endstream")
+    }
     assert held_pages(none.bytes, none.cuts).starts_with("Refusal.Damaged!")
     let all = held_with(data, [0, 1, 2, 3])
     assert all.cuts.is_empty() && all.bytes == data

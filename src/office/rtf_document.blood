@@ -1,0 +1,1472 @@
+/// Reads an RTF file without LibreOffice. It is written as the parts of a Word document, in memory, which
+/// `word_document.blood` then reads: RTF says the same things in other words. So headings, lists, tables, links, notes,
+/// comments, text boxes and equations come out as they do for a .docx file.
+///
+/// A file is a tree of groups in braces. What a group says about the look of text holds until its end, so each group has a
+/// `RtfState`, and the one around it is back afterwards.
+namespace bloodparse;
+
+/// Deeper groups are no document.
+priv const MOST_RTF_GROUPS: u64 = 20_000
+/// How deep tables may lie within each other. Deeper ones are read as if they were at this depth.
+priv const MOST_RTF_TABLES: u64 = 20
+/// How many cells a row may have. Word takes 63.
+priv const MOST_RTF_COLUMNS: u64 = 1000
+/// Edges of cells that are closer to each other than this, in twentieths of a point, are taken for one.
+priv const SAME_EDGE: i64 = 40
+/// Lists made from the numbers and bullets that old files write in front of each paragraph get numbers from here on.
+priv const FIRST_MADE_LIST: u64 = 10_000_000
+priv const MOST_MADE_LISTS: u64 = 10_000
+
+/// What the text of a group is.
+@derive(Copy, Eq)
+priv enum RtfPlace {
+    /// Text of the document, or of a note, a header and so on.
+    Text
+    /// Nothing that shows.
+    Skip
+    Fonts, Styles
+    Lists, LevelText, Overrides
+    /// What a field is, such as HYPERLINK.
+    Instruction
+    /// The number or bullet in front of a paragraph, written out.
+    Mark
+    /// The name and the value of something that a shape says about itself.
+    Name, Value
+    Author, NoteId, RangeStart, RangeEnd
+    /// What a form shows to choose from.
+    Choice
+    /// Parts of an equation, and one that is only a value, such as a bracket.
+    Math, MathValue
+}
+
+/// What is to be done when a group ends.
+@derive(Copy, Eq)
+priv enum RtfEnd {
+    Nothing, Field, Instruction, Footnote, Comment, Header, Box, Shape, Picture, Font, Style, List, Level, LevelText, Override, OverrideLevel
+    Mark, Name, Value, Author, Generator, NoteId, RangeStart, RangeEnd, Choice, Math, MathValue, Equation
+}
+
+@derive(Copy, Eq)
+priv struct RtfRun {
+    /// Nothing where the file doesn't say.
+    bold: Option<bool> = .None
+    italic: Option<bool> = .None
+    strike: Option<bool> = .None
+    hidden: Option<bool> = .None
+    /// 0, 1 for raised or 2 for lowered.
+    script: u8 = 0
+    /// Where its font is in `RtfReader.fonts`, if it is one of signs.
+    signs: Option<u32> = .None
+}
+
+@derive(Copy)
+priv struct RtfState {
+    place: RtfPlace = .Text
+    end: RtfEnd = .Nothing
+    run: RtfRun = RtfRun {}
+    /// Whether East Asian text is bold and italic, where LibreOffice says so apart from other text, and whether such
+    /// text comes now.
+    east_bold: Option<bool> = .None
+    east_italic: Option<bool> = .None
+    east: bool = false
+    deleted: bool = false
+    /// How many characters stand after `\u` for programs that don't know it.
+    fallback: u64 = 1
+    /// The encoding of its font.
+    page: u32 = 1252
+    style: i64 = 0
+    list: i64 = 0
+    level: u64 = 0
+    outline: Option<u64> = .None
+    large_letter: bool = false
+    in_table: bool = false
+    depth: u64 = 0
+    /// Where its first line starts, and how much further left or right than the others.
+    indent: i64 = 0
+    first_indent: i64 = 0
+    /// Within what is there once more for programs that don't know shapes.
+    repeated: bool = false
+    /// Within `\nesttableprops`.
+    inner_row: bool = false
+    /// Within a run of an equation.
+    math_text: bool = false
+}
+
+priv struct RtfFont { page: u32, signs: bool, name: str }
+
+@derive(Copy)
+priv struct RtfEdge { right: i64, first_below: bool = false, below: bool = false, beside: bool = false }
+
+@derive(Copy)
+priv struct RtfRowShape { left: i64 = 0, next: RtfEdge = RtfEdge { right: 0 } }
+
+@derive(Copy)
+priv struct RtfCell { from: u64, to: u64, edge: Option<RtfEdge> }
+
+priv struct RtfRow { left: i64, cells: Vec<RtfCell> }
+
+priv struct RtfTable {
+    rows: Vec<RtfRow> = []
+    /// The cells of the row that is being read.
+    cells: Vec<RtfCell> = []
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where the text of the cell that is being read starts.
+    from: u64 = 0
+}
+
+/// The document, or a note, a header, a comment or a text box: what has paragraphs of its own.
+priv struct RtfStory {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The paragraph that is being read.
+    line: std.bytes.Bytes = std.bytes.Bytes.new()
+    tables: Vec<RtfTable> = []
+    /// The number or bullet in front of the paragraph, as the file writes it.
+    mark: str = ""
+    /// A row was announced and hasn't ended yet.
+    in_row: bool = false
+    /// `\footnote` is followed by `\ftnalt` if it is an end note.
+    at_end: bool = false
+    /// Which header it is, if it is one.
+    header: str = ""
+    comment: Option<u64> = .None
+    /// How far from the edge the levels are of a list without a table of lists, as far as its last paragraph.
+    indents: Vec<i64> = []
+}
+
+/// A level of a list: the kind of its numbers, where they start, whether all are digits, and whether they go on
+/// where a higher level starts anew.
+@derive(Copy)
+priv struct RtfLevel { format: i64 = 0, start: i64 = 1, legal: bool = false, goes_on: bool = false }
+
+/// What a form's field is, what it starts with, and what was chosen.
+@derive(Copy)
+priv struct RtfForm { kind: i64 = 0, usual: i64 = 0, chosen: i64 = -1 }
+
+priv struct RtfShape { about: str = "", name: str = "", picture: bool = false, words: str = "" }
+
+struct RtfReader {
+    now: RtfState = RtfState {}
+    around: Vec<RtfState> = []
+    story: RtfStory = RtfStory {}
+    stories: Vec<RtfStory> = []
+    shapes: Vec<RtfShape> = []
+    /// Text that wasn't written yet, with its look.
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    text_run: RtfRun = RtfRun {}
+    /// Text of a group that is no part of the document.
+    words: str = ""
+    /// The first half of a character that `\u` gives in two.
+    high: u32 = 0
+    /// How many characters are still to be left out after `\u`.
+    skipping: u64 = 0
+    /// The encoding of the file, and the upper half of the one that was used last.
+    page: u32 = 1252
+    usual_font: i64 = 0
+    upper: Vec<u32> = []
+    upper_page: u32 = 0
+    fonts: Vec<RtfFont> = []
+    font_places: std.BTreeMap<i64, u64> = std.BTreeMap.new()
+    font: Option<u64> = .None
+    styles: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The same styles with the looks of their text. Word says these again with each paragraph, and LibreOffice doesn't.
+    full_styles: std.bytes.Bytes = std.bytes.Bytes.new()
+    from_libre_office: bool = false
+    based_on: i64 = 222
+    listed: std.bytes.Bytes = std.bytes.Bytes.new()
+    lists: std.bytes.Bytes = std.bytes.Bytes.new()
+    list_count: u64 = 0
+    /// Where each list of the table is, by its number in the file, and which lists paragraphs may name.
+    list_places: std.BTreeMap<i64, u64> = std.BTreeMap.new()
+    known_lists: std.BTreeSet<i64> = std.BTreeSet.new()
+    made_lists: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    made_labels: Vec<str> = []
+    list_id: i64 = 0
+    levels: u64 = 0
+    level: RtfLevel = RtfLevel {}
+    level_text: str = ""
+    starts_anew: bool = false
+    row: RtfRowShape = RtfRowShape {}
+    /// The same of a table within a table. The row around it says its own first.
+    nested_row: RtfRowShape = RtfRowShape {}
+    edges: Vec<RtfEdge> = []
+    inner_edges: Vec<RtfEdge> = []
+    relations: std.bytes.Bytes = std.bytes.Bytes.new()
+    parts: Vec<(str, Vec<u8>)> = []
+    footnotes: std.bytes.Bytes = std.bytes.Bytes.new()
+    endnotes: std.bytes.Bytes = std.bytes.Bytes.new()
+    comments: std.bytes.Bytes = std.bytes.Bytes.new()
+    notes: u64 = 0
+    author: str = ""
+    comment_count: i64 = 0
+    /// Headers and footers of the section that is being read.
+    running: std.bytes.Bytes = std.bytes.Bytes.new()
+    title_page: bool = false
+    two_sided: bool = false
+    /// The names of the elements of an equation that are open.
+    math: Vec<str> = []
+    /// Text that a field has only in its instruction: characters with their reading above them, or what a button shows.
+    ruby: str = ""
+    form: RtfForm = RtfForm {}
+    choices: Vec<str> = []
+    written: u64 = 0
+}
+
+fn is_rtf(d: [u8]) -> bool { d.starts_with(b"{\\rtf") }
+
+/// Reads an RTF file.
+fn read_rtf(d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let r = RtfReader {}
+    r.read(d)?
+    if r.from_libre_office { r.styles = std.mem.replace(mut r.full_styles, std.bytes.Bytes.new()) }
+    r.as_word(d, options)?
+}
+
+/// Reads what was written as the parts of a Word document. `d` is the file.
+fn RtfReader.as_word(mut r: RtfReader, d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let z = ZipPackage { parts: [], places: std.BTreeMap.new(), unpacked: std.BTreeMap.new() }
+    let relations = std.bytes.Bytes.new()
+    relations.push_str("<a>")
+    relations.push_bytes(r.relations)
+    for (kind, text) in [("styles", std.mem.replace(mut r.styles, std.bytes.Bytes.new())), ("numbering", r.numbering()), ("footnotes", std.mem.replace(mut r.footnotes, std.bytes.Bytes.new())), ("endnotes", std.mem.replace(mut r.endnotes, std.bytes.Bytes.new())), ("comments", std.mem.replace(mut r.comments, std.bytes.Bytes.new()))] {
+        if text.is_empty() { continue }
+        let whole = std.bytes.Bytes.new()
+        whole.push_str("<a>")
+        whole.push_bytes(text)
+        whole.push_str("</a>")
+        z.made.insert(kind.clone(), whole.into_vec())
+        relations.push_str("<Relationship Id=\"$kind\" Type=\"$kind\" Target=\"$kind\"/>")
+    }
+    for (name, text) in std.mem.replace(mut r.parts, []) { z.made.insert(name.clone(), text.clone()) }
+    if r.two_sided {
+        z.made.insert("settings", std.bytes.of_str("<a><evenAndOddHeaders/></a>"))
+        relations.push_str("<Relationship Id=\"settings\" Type=\"settings\" Target=\"settings\"/>")
+    }
+    relations.push_str("</a>")
+    z.made.insert("_rels/main.rels", relations.into_vec())
+    let main = std.bytes.Bytes.new()
+    main.push_str("<document><body>")
+    main.push_bytes(r.story.out)
+    main.push_str("</body></document>")
+    r.story.out = std.bytes.Bytes.new()
+    read_word(mut z, d, "main", main, options)?
+}
+
+priv fn bad_rtf() -> OfficeError { .Unreadable("the RTF file is damaged") }
+
+fn RtfReader.read(mut r: RtfReader, d: [u8]) fails { OfficeError } {
+    let i: u64 = 0
+    let star = false
+    while i < d.len() {
+        let c = d[i]
+        i += 1
+        if c == '{' {
+            r.skipping = 0
+            star = false
+            if r.around.len() >= MOST_RTF_GROUPS { fail bad_rtf() }
+            r.around.push(r.now)
+            r.now.end = .Nothing
+            continue
+        }
+        if c == '}' {
+            r.skipping = 0
+            star = false
+            r.high = 0
+            if r.around.is_empty() { fail bad_rtf() }
+            r.end_group()?
+            // what follows the last one is no part of the document
+            if r.around.is_empty() { return r.finish()? }
+            continue
+        }
+        if c == '\r' || c == '\n' || c == 0 { continue }
+        if c != '\\' {
+            star = false
+            if r.now.place == .Skip && r.skipping == 0 {
+                while i < d.len() && d[i] != '{' && d[i] != '}' && d[i] != '\\' { i += 1 }
+                continue
+            }
+            if r.now.place == .Text && r.skipping == 0 && !r.now.deleted && r.now.run.signs.is_none() && is_simple(c) && r.high == 0 {
+                let from = i - 1
+                while i < d.len() && is_simple(d[i]) { i += 1 }
+                r.look_as_now()?
+                r.text.push_bytes(d[from..i])
+                continue
+            }
+            r.push_byte_of_text(c)?
+            continue
+        }
+        if i >= d.len() { break }
+        let k = d[i]
+        i += 1
+        if !(k >= 'a' && k <= 'z' || k >= 'A' && k <= 'Z') {
+            if k == '*' {
+                star = true
+                continue
+            }
+            if k == '\'' {
+                if i + 2 > d.len() { break }
+                let b = rtf_hex(d[i]) * 16 + rtf_hex(d[i + 1])
+                i += 2
+                if b > 255 { continue }
+                if r.now.place == .LevelText && r.skipping == 0 { r.push_level_byte(b.to_u8()) } else { r.push_byte_of_text(b.to_u8())? }
+                continue
+            }
+            star = false
+            if r.skipping > 0 {
+                r.skipping -= 1
+                continue
+            }
+            match k {
+                '\\' | '{' | '}' => r.push_byte_of_text(k)?
+                '~' => r.push_character(0xA0)?
+                '_' => r.push_character('-')?
+                '\r' | '\n' => r.take_word("par", .None, false)?
+                '\t' => r.take_word("tab", .None, false)?
+                _ => {}
+            }
+            continue
+        }
+        let from = i - 1
+        while i < d.len() && (d[i] >= 'a' && d[i] <= 'z' || d[i] >= 'A' && d[i] <= 'Z') { i += 1 }
+        let name = d[from..i]
+        let value: Option<i64> = .None
+        let minus = i + 1 < d.len() && d[i] == '-' && d[i + 1] >= '0' && d[i + 1] <= '9'
+        if minus { i += 1 }
+        if i < d.len() && d[i] >= '0' && d[i] <= '9' {
+            let n: i64 = 0
+            while i < d.len() && d[i] >= '0' && d[i] <= '9' {
+                // no number of the format is larger than 32 bits
+                if n < 100_000_000_000 { n = n * 10 + (d[i] - '0').to_i64() }
+                i += 1
+            }
+            value = .Some(if minus { 0 - n } else { n })
+        }
+        if i < d.len() && d[i] == ' ' { i += 1 }
+        if name == b"bin" {
+            // that many bytes of a picture, which may be braces too
+            let n = std.num.max(value ?? 0, 0).to_u64()
+            if n > d.len() - i { fail bad_rtf() }
+            i += n
+            if r.skipping > 0 { r.skipping -= 1 }
+            continue
+        }
+        if r.skipping > 0 {
+            r.skipping -= 1
+            continue
+        }
+        // most groups that are left out are full of words that mean nothing here
+        if r.now.place == .Skip && !star && r.now.end != .Nothing && r.now.end != .Shape && r.now.end != .Picture { continue }
+        r.take_word(std.text.from_utf8_lossy(name), value, star)?
+        star = false
+    }
+    // LibreOffice may make something of the rest
+    fail .Unreadable("the RTF file ends too early")
+}
+
+fn RtfReader.finish(mut r: RtfReader) fails { OfficeError } {
+    r.end_section()?
+}
+
+/// Letters and signs that are the same in every encoding, and in XML.
+@inline
+priv fn is_simple(c: u8) -> bool { c >= ' ' && c < 0x7F && c != '{' && c != '}' && c != '\\' && c != '<' && c != '>' && c != '&' }
+
+priv fn rtf_hex(c: u8) -> u32 {
+    if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u32() } else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u32() } else { 256 }
+}
+
+/// Counts what was written.
+fn RtfReader.grow(mut r: RtfReader, n: u64) fails { OfficeError } {
+    r.written += n
+    check_written(r.written)?
+}
+
+/// Adds a character as the text of an element or of an attribute.
+priv fn push_escaped(mut out: std.bytes.Bytes, c: u32) {
+    if c == '<' { out.push_str("&lt;") } else if c == '>' { out.push_str("&gt;") } else if c == '&' { out.push_str("&amp;") } else if c == '"' { out.push_str("&quot;") }
+    else if c >= 0x20 { push_character(mut out, c) }
+}
+
+priv fn as_xml(t: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in to_chars(t) { push_escaped(mut out, if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c }) }
+    out.into_str_lossy()
+}
+
+/// Writes the text that has another look than what comes next.
+@inline
+fn RtfReader.look_as_now(mut r: RtfReader) fails { OfficeError } {
+    let run = r.now.run
+    if r.now.east {
+        if r.now.east_bold.is_some() { run.bold = r.now.east_bold }
+        if r.now.east_italic.is_some() { run.italic = r.now.east_italic }
+    }
+    if r.text_run != run {
+        r.end_text()?
+        r.text_run = run
+    }
+}
+
+fn RtfReader.start_run(mut r: RtfReader, run: RtfRun) {
+    r.story.line.push_str("<r>")
+    if run == (RtfRun {}) { return }
+    r.story.line.push_str("<rPr>")
+    push_switches(mut r.story.line, run)
+    if run.script > 0 { r.story.line.push_str(if run.script == 1 { "<vertAlign val=\"superscript\"/>" } else { "<vertAlign val=\"subscript\"/>" }) }
+    if run.signs is .Some(f) { r.story.line.push_str("<rFonts ascii=\"${as_xml(r.fonts[f.to_u64()].name)}\"/>") }
+    r.story.line.push_str("</rPr>")
+}
+
+priv fn push_switches(mut out: std.bytes.Bytes, run: RtfRun) {
+    for (name, on) in [("b", run.bold), ("i", run.italic), ("strike", run.strike), ("vanish", run.hidden)] {
+        if on is .Some(v) { out.push_str(if v { "<$name/>" } else { "<$name val=\"0\"/>" }) }
+    }
+}
+
+fn RtfReader.end_text(mut r: RtfReader) fails { OfficeError } {
+    if r.text.is_empty() { return }
+    let text = std.mem.replace(mut r.text, std.bytes.Bytes.new())
+    let from = r.story.line.len()
+    if r.now.math_text { r.story.line.push_str("<t>") } else {
+        r.start_run(r.text_run)
+        r.story.line.push_str("<t>")
+    }
+    r.story.line.push_bytes(text)
+    r.story.line.push_str(if r.now.math_text { "</t>" } else { "</t></r>" })
+    text.clear()
+    r.text = text
+    r.grow(r.story.line.len() - from)?
+}
+
+/// Adds an element to a run of its own, such as a tab.
+fn RtfReader.push_element(mut r: RtfReader, xml: str) fails { OfficeError } {
+    r.end_text()?
+    let from = r.story.line.len()
+    r.start_run(r.now.run)
+    r.story.line.push_str(xml)
+    r.story.line.push_str("</r>")
+    r.grow(r.story.line.len() - from)?
+}
+
+/// Takes a byte of text, in the encoding of its font.
+fn RtfReader.push_byte_of_text(mut r: RtfReader, b: u8) fails { OfficeError } {
+    if r.skipping > 0 {
+        r.skipping -= 1
+        return
+    }
+    r.high = 0
+    if r.now.place == .Skip { return }
+    if r.now.run.signs.is_some() && r.now.place == .Text {
+        r.push_character(if b < 0x20 { b.to_u32() } else { 0xF000 + b.to_u32() })?
+        return
+    }
+    if b < 0x80 {
+        r.push_character(b.to_u32())?
+        return
+    }
+    if r.upper_page != r.now.page || r.upper.is_empty() {
+        r.upper = upper_half(r.now.page)
+        r.upper_page = r.now.page
+    }
+    if r.upper.is_empty() {
+        if r.now.place != .Text { return }
+        fail .Unreadable("the RTF file has text in an old encoding (${r.now.page}) that isn't supported")
+    }
+    r.push_character(r.upper[(b - 0x80).to_u64()])?
+}
+
+/// The characters from 0x80 on in this encoding, or nothing if it isn't known.
+priv fn upper_half(page: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for (n, digits) in CODE_PAGES {
+        if n != page { continue }
+        for i in 0..128u64 {
+            let c: u32 = 0
+            for k in 0..4u64 { c = c * 16 + rtf_hex(digits.byte(i * 4 + k)) }
+            out.push(c)
+        }
+    }
+    out
+}
+
+/// Takes a character of text, wherever it belongs.
+fn RtfReader.push_character(mut r: RtfReader, c: u32) fails { OfficeError } {
+    match r.now.place {
+        .Text => {
+            if r.now.deleted { return }
+            r.look_as_now()?
+            push_escaped(mut r.text, c)
+            // the text is only added to what was written when it ends, and a small file can have a lot of it
+            check_written(r.written + r.text.len())?
+        }
+        .Math => if r.now.math_text { push_escaped(mut r.text, c) }
+        .Skip | .Lists | .Overrides => {}
+        .LevelText => r.push_level_sign(c)
+        .Fonts => if c == ';' { r.end_font() } else { r.words.push_char(as_char(c)) }
+        _ => {
+            r.words.push_char(as_char(c))
+            r.grow(1)?
+        }
+    }
+}
+
+/// Half of a character, or one that `\u` gives.
+fn RtfReader.push_unicode(mut r: RtfReader, value: i64) fails { OfficeError } {
+    r.skipping = 0
+    let c = (if value < 0 { value + 65536 } else { value }) & 0x1F_FFFF
+    let u = c.to_u32()
+    if u >= 0xD800 && u < 0xDC00 { r.high = u } else if u >= 0xDC00 && u < 0xE000 {
+        if r.high != 0 { r.push_character(0x10000 + ((r.high - 0xD800) << 10) + (u - 0xDC00))? }
+        r.high = 0
+    } else {
+        r.high = 0
+        if u <= 0x10FFFF { r.push_character(u)? }
+    }
+    r.skipping = r.now.fallback
+}
+
+/// Takes a byte of a list's pattern: how long it is, and then the numbers of its levels between its signs.
+fn RtfReader.push_level_byte(mut r: RtfReader, b: u8) {
+    if r.level_text.is_empty() { r.level_text = "=" }
+    else if b < 9 { r.level_text.push("%${b + 1}") }
+    else if b >= 0x20 {
+        // signs of bullets need no exact ones
+        r.push_level_sign(b.to_u32())
+    }
+}
+
+fn RtfReader.push_level_sign(mut r: RtfReader, c: u32) { if !r.level_text.is_empty() && c != ';' && r.level_text.len() < 200 { r.level_text.push_char(as_char(c)) } }
+
+fn RtfReader.end_font(mut r: RtfReader) {
+    if r.font is .Some(k) {
+        r.fonts[k].name = r.words.trim().clone()
+        let n = r.fonts[k].name.lower()
+        if n == "symbol" || n.starts_with("wingdings") || n == "webdings" { r.fonts[k].signs = true }
+    }
+    r.words = ""
+}
+
+/// Windows' number for the encoding of a font.
+priv fn page_of_charset(charset: i64, usual: u32) -> u32 {
+    match charset {
+        0 => 1252, 77 => 10000, 128 => 932, 129 => 949, 130 => 1361, 134 => 936, 136 => 950, 161 => 1253, 162 => 1254, 163 => 1258
+        177 => 1255, 178 => 1256, 186 => 1257, 204 => 1251, 222 => 874, 238 => 1250, 254 => 437, 255 => 850
+        _ => usual
+    }
+}
+
+fn RtfReader.use_font(mut r: RtfReader, number: i64) {
+    r.now.run.signs = .None
+    r.now.page = r.page
+    if r.font_places.get_cloned(number) is .Some(k) {
+        r.now.page = r.fonts[k].page
+        if r.fonts[k].signs { r.now.run.signs = .Some(k.to_u32()) }
+    }
+}
+
+/// Lets the text of the group that was just opened go to `place`.
+fn RtfReader.enter(mut r: RtfReader, place: RtfPlace, end: RtfEnd) {
+    r.now.place = place
+    r.now.end = end
+    if place != .Text && place != .Skip && place != .Math { r.words = "" }
+}
+
+/// Starts a part of the document with paragraphs of its own.
+fn RtfReader.enter_story(mut r: RtfReader, end: RtfEnd) fails { OfficeError } {
+    r.end_text()?
+    r.stories.push(std.mem.replace(mut r.story, RtfStory {}))
+    let page = r.now.page
+    r.now = RtfState { end, fallback: r.now.fallback, page, deleted: r.now.deleted }
+    r.use_font(r.usual_font)
+}
+
+/// Ends it, and gives what it has.
+fn RtfReader.leave_story(mut r: RtfReader) -> RtfStory fails { OfficeError } {
+    r.end_text()?
+    if !r.story.line.is_empty() { r.end_paragraph(0)? }
+    r.close_tables(0)?
+    let last: Option<RtfStory> = try r.stories.pop()
+    let .Some(outer) = last else { fail bad_rtf() }
+    std.mem.replace(mut r.story, outer)
+}
+
+fn RtfReader.take_word(mut r: RtfReader, name: str, value: Option<i64>, star: bool) fails { OfficeError } {
+    let on = value != .Some(0)
+    let n = value ?? 0
+    let fresh = !r.around.is_empty() && r.now.end == .Nothing
+    // within an equation, words name the elements that Word has for it
+    if r.now.place == .Math && name.len() > 1 && name.byte(0) == 'm' && fresh && !r.now.math_text && is_math_word(name) { return r.enter_math(name)? }
+    match name {
+        "u" => return if value.is_some() { r.push_unicode(n)? }
+        "uc" => {
+            r.now.fallback = std.num.clamp(n, 0, 100).to_u64()
+            return
+        }
+        "upr" => {
+            // the text comes twice, and the second time with all its letters
+            r.now.place = .Skip
+            return
+        }
+        "ud" => {
+            // the outer group is the one with the text in both ways
+            r.now.place = if r.around.len() > 1 { r.around[r.around.len() - 2].place } else { .Text }
+            return
+        }
+        "f" => {
+            if r.now.place == .Fonts {
+                r.words = ""
+                r.font = .Some(r.fonts.len())
+                r.font_places.insert(n, r.fonts.len())
+                r.fonts.push(RtfFont { page: r.page, signs: false, name: "" })
+            } else { r.use_font(n) }
+            return
+        }
+        "ansicpg" => {
+            if n > 0 && n < 65536 { r.page = n.to_u32() }
+            r.now.page = r.page
+            return
+        }
+        "mac" | "pc" | "pca" => {
+            r.page = if name == "mac" { 10000 } else if name == "pc" { 437 } else { 850 }
+            r.now.page = r.page
+            return
+        }
+        "deff" => {
+            r.usual_font = n
+            return
+        }
+        "plain" => {
+            r.now.run = RtfRun {}
+            r.now.east_bold = .None
+            r.now.east_italic = .None
+            r.now.east = false
+            r.now.deleted = false
+            r.use_font(r.usual_font)
+            return
+        }
+        _ => {}
+    }
+    match r.now.place {
+        .Fonts => {
+            if r.font is .Some(k) {
+                if name == "fcharset" {
+                    r.fonts[k].page = page_of_charset(n, r.page)
+                    r.fonts[k].signs = n == 2
+                } else if name == "cpg" && n > 0 && n < 65536 { r.fonts[k].page = n.to_u32() }
+            }
+            if star || name == "panose" || name == "falt" || name == "fname" { r.now.place = .Skip }
+            return
+        }
+        .Styles => return r.take_style_word(name, n, on, star)
+        .Lists | .Overrides => return r.take_list_word(name, n, star)?
+        .LevelText => return
+        _ => {}
+    }
+    if fresh && r.take_group(name, star)? { return }
+    if star {
+        // a group that this reader doesn't know may be left out
+        if name != "cs" { r.enter(.Skip, .Nothing) }
+        return
+    }
+    if r.now.place == .Text { return r.take_text_word(name, n, on, value.is_some())? }
+    r.take_other_word(name, n)?
+}
+
+/// Words within what isn't text itself.
+fn RtfReader.take_other_word(mut r: RtfReader, name: str, n: i64) fails { OfficeError } {
+    if r.now.place == .Instruction || r.now.place == .Value || r.now.place == .MathValue || r.now.math_text {
+        if written_sign(name) is .Some(c) { return r.push_character(c)? }
+    }
+    match name {
+        "trowd" | "cellx" | "clvmgf" | "clvmrg" | "clmrg" | "trleft" => r.take_row_word(name, n)
+        "nestrow" => r.end_row(true)?
+        "fftype" => r.form.kind = n
+        "ffdefres" => r.form.usual = n
+        "ffres" => r.form.chosen = n
+        _ => {}
+    }
+}
+
+/// Signs that have words of their own.
+priv fn written_sign(name: str) -> Option<u32> {
+    match name {
+        "emdash" => .Some(0x2014), "endash" => .Some(0x2013), "lquote" => .Some(0x2018), "rquote" => .Some(0x2019)
+        "ldblquote" => .Some(0x201C), "rdblquote" => .Some(0x201D), "bullet" => .Some(0x2022)
+        "emspace" => .Some(0x2003), "enspace" => .Some(0x2002), "qmspace" => .Some(0x2005)
+        "zwj" => .Some(0x200D), "zwnj" => .Some(0x200C), "ltrmark" => .Some(0x200E), "rtlmark" => .Some(0x200F)
+        _ => .None
+    }
+}
+
+/// Takes the first word of a group, if it says what the group is.
+fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fails { OfficeError } {
+    let shown = r.now.place == .Text
+    match name {
+        "fonttbl" => r.enter(.Fonts, .Nothing)
+        "stylesheet" => r.enter(.Styles, .Nothing)
+        "listtable" => r.enter(.Lists, .Nothing)
+        "listoverridetable" => r.enter(.Overrides, .Nothing)
+        // what the file says about itself, and what only older or newer programs show
+        "info" | "colortbl" | "nonshppict" | "xe" | "tc" | "tcn" | "rxe" | "txe" | "ftnsep" | "ftnsepc" | "ftncn" | "aftnsep" | "aftnsepc" | "aftncn"
+            | "pntxta" | "pntxtb" | "private" | "filetbl" | "revtbl" | "template" | "objdata" | "objclass" | "objname" | "list" | "listoverride" | "background" | "blipuid" | "mmathPict" => r.enter(.Skip, .Nothing)
+        "shprslt" => {
+            r.enter(.Skip, .Nothing)
+            r.now.repeated = true
+        }
+        "listtext" | "pntext" => if shown { r.enter(.Mark, .Mark) }
+        "field" => {
+            if !shown && r.now.place != .Instruction { return true }
+            if r.now.place == .Instruction { r.push_instruction()? }
+            r.now.place = .Text
+            r.now.end = .Field
+            r.ruby = ""
+            r.form = RtfForm {}
+            r.push_element("<fldChar fldCharType=\"begin\"/>")?
+        }
+        "fldinst" => {
+            if !shown { return true }
+            r.end_text()?
+            r.enter(.Instruction, .Instruction)
+        }
+        "fldrslt" => if r.form.kind == 1 || r.form.kind == 2 { r.enter(.Skip, .Nothing) } else if shown { r.push_element("<fldChar fldCharType=\"separate\"/>")? }
+        "formfield" => {
+            r.push_instruction()?
+            r.now.place = .Skip
+            r.now.end = .Shape
+            r.shapes.push(RtfShape { name: "form" })
+        }
+        "ffl" => r.enter(.Choice, .Choice)
+        "footnote" => {
+            if !shown { return true }
+            r.enter_story(.Footnote)?
+        }
+        "annotation" => {
+            if !shown { return true }
+            r.enter_story(.Comment)?
+        }
+        "atnauthor" => r.enter(.Author, .Author)
+        "generator" => r.enter(.Author, .Generator)
+        "atnref" => r.enter(.NoteId, .NoteId)
+        "atrfstart" => r.enter(.RangeStart, .RangeStart)
+        "atrfend" => r.enter(.RangeEnd, .RangeEnd)
+        "header" | "headerl" | "headerr" | "headerf" | "footer" | "footerl" | "footerr" | "footerf" => {
+            if !shown { return true }
+            r.enter_story(.Header)?
+            r.story.header = name.clone()
+        }
+        "shppict" => return shown
+        "pict" => {
+            // the picture in a shape is what the shape shows
+            if r.now.place == .Value && !r.shapes.is_empty() {
+                r.shapes[r.shapes.len() - 1].picture = true
+                r.enter(.Skip, .Nothing)
+                return true
+            }
+            if !shown {
+                r.enter(.Skip, .Nothing)
+                return true
+            }
+            r.end_text()?
+            r.shapes.push(RtfShape { picture: true })
+            r.enter(.Skip, .Picture)
+        }
+        "picprop" => r.now.place = .Skip
+        "shp" | "do" => {
+            if !shown && r.shapes.is_empty() || r.now.repeated { return true }
+            r.end_text()?
+            r.shapes.push(RtfShape {})
+            r.enter(.Skip, .Shape)
+        }
+        "shpgrp" | "shpinst" => if !r.shapes.is_empty() { r.now.place = .Skip }
+        "sp" => return true
+        "sn" => if !r.shapes.is_empty() { r.enter(.Name, .Name) }
+        "sv" => if !r.shapes.is_empty() { r.enter(.Value, .Value) }
+        "shptxt" | "dptxbxtext" => {
+            if r.shapes.is_empty() || r.now.repeated { return true }
+            if r.stories.len() > 2 * MOST_NESTED {
+                r.enter(.Skip, .Nothing)
+                return true
+            }
+            r.enter_story(.Box)?
+        }
+        "object" => r.now.place = if shown { .Skip } else { r.now.place }
+        // what an embedded file looked like
+        "result" => if r.now.place == .Skip && r.around.len() > 1 && r.around[r.around.len() - 2].place == .Text {
+            r.now.place = .Text
+        }
+        "nesttableprops" => {
+            r.now.inner_row = true
+            r.inner_edges = []
+        }
+        "nonesttables" => r.enter(.Skip, .Nothing)
+        "moMathPara" => return shown
+        "moMath" => {
+            if !shown { return true }
+            r.end_text()?
+            r.story.line.push_str("<oMath>")
+            r.now.place = .Math
+            r.now.end = .Equation
+        }
+        "pn" => r.enter(.Skip, .Nothing)
+        _ => return false
+    }
+    true
+}
+
+priv fn RtfRun.switch(mut run: RtfRun, name: str, on: bool) {
+    match name {
+        "b" => run.bold = .Some(on)
+        "i" => run.italic = .Some(on)
+        "strike" | "striked" => run.strike = .Some(on)
+        "v" => run.hidden = .Some(on)
+        _ => {}
+    }
+}
+
+/// Words within text: its look, and what stands between it.
+fn RtfReader.take_text_word(mut r: RtfReader, name: str, n: i64, on: bool, valued: bool) fails { OfficeError } {
+    if written_sign(name) is .Some(c) {
+        // these aren't in fonts of signs
+        let run = r.now.run
+        r.now.run.signs = .None
+        r.push_character(c)?
+        r.now.run = run
+        return
+    }
+    match name {
+        "b" | "i" | "strike" | "striked" | "v" => r.now.run.switch(name, on)
+        "dbch" => r.now.east = true
+        "loch" | "hich" | "ltrch" | "rtlch" => r.now.east = false
+        "ab" => if r.now.east { r.now.east_bold = .Some(on) }
+        "ai" => if r.now.east { r.now.east_italic = .Some(on) }
+        "deleted" => r.now.deleted = on
+        "super" => r.now.run.script = if on { 1 } else { 0 }
+        "sub" => r.now.run.script = if on { 2 } else { 0 }
+        "nosupersub" => r.now.run.script = 0
+        "par" => {
+            r.end_text()?
+            r.end_paragraph(r.level_now())?
+        }
+        "pard" => {
+            r.now.style = 0
+            r.now.list = 0
+            r.now.level = 0
+            r.now.outline = .None
+            r.now.in_table = false
+            r.now.depth = 0
+            r.now.large_letter = false
+            r.now.indent = 0
+            r.now.first_indent = 0
+        }
+        "s" => r.now.style = n
+        "ls" => r.now.list = n
+        "ilvl" => r.now.level = std.num.clamp(n, 0, 8).to_u64()
+        "outlinelevel" => r.now.outline = if n >= 0 && n < 9 { .Some(n.to_u64()) } else { .Some(9) }
+        "li" | "lin" => r.now.indent = n
+        "fi" => r.now.first_indent = n
+        "dropcapli" => r.now.large_letter = n > 1
+        "intbl" => r.now.in_table = true
+        "itap" => r.now.depth = std.num.clamp(n, 0, MOST_RTF_TABLES.to_i64()).to_u64()
+        "tab" => if !r.now.deleted { r.push_element("<tab/>")? }
+        "line" | "page" | "column" | "softline" | "lbr" => if !r.now.deleted { r.push_element("<br/>")? }
+        "cell" => r.end_cell(1)?
+        "nestcell" => r.end_cell(std.num.max(r.now.depth, 2))?
+        "row" => r.end_row(false)?
+        "nestrow" => r.end_row(true)?
+        "trowd" | "cellx" | "clvmgf" | "clvmrg" | "clmrg" | "trleft" => r.take_row_word(name, n)
+        "chpgn" => r.push_element("<fldChar fldCharType=\"begin\"/><instrText>PAGE</instrText><fldChar fldCharType=\"end\"/>")?
+        "ftnalt" => r.story.at_end = true
+        "sect" => r.end_section()?
+        "sectd" => r.title_page = false
+        "titlepg" => r.title_page = on
+        "facingp" => r.two_sided = on
+        _ => { let _ = valued }
+    }
+}
+
+/// How deep in tables the paragraph is that is being read.
+fn RtfReader.level_now(r: RtfReader) -> u64 {
+    let depth = if r.now.in_table { std.num.max(r.now.depth, 1) } else { r.now.depth }
+    // not all programs say so for each paragraph
+    if depth == 0 && r.story.in_row { 1 } else { depth }
+}
+
+/// Ends the paragraph, which lies in this many tables.
+fn RtfReader.end_paragraph(mut r: RtfReader, depth: u64) fails { OfficeError } {
+    r.close_tables(depth)?
+    while r.story.tables.len() < depth { r.story.tables.push(RtfTable {}) }
+    let head = std.bytes.Bytes.new()
+    head.push_str("<p><pPr>")
+    if r.now.style != 0 { head.push_str("<pStyle val=\"${r.now.style}\"/>") }
+    if r.now.outline is .Some(o) { head.push_str("<outlineLvl val=\"$o\"/>") }
+    let line = std.mem.replace(mut r.story.line, std.bytes.Bytes.new())
+    let mark = std.mem.replace(mut r.story.mark, "")
+    let from: u64 = 0
+    if mark.is_empty() && r.now.list == 0 && r.now.first_indent < 0 {
+        if typed_mark(line) is .Some(m) {
+            mark = m.0.clone()
+            from = m.1
+        }
+    }
+    if r.now.list != 0 && r.known_lists.contains(r.now.list) { head.push_str("<ilvl val=\"${r.now.level}\"/><numId val=\"${r.now.list}\"/>") }
+    else if !mark.is_empty() && !line.is_empty() {
+        let level = if r.now.level > 0 { r.now.level } else { r.story.level_of(r.now.indent) }
+        if r.list_for(mark) is .Some(id) { head.push_str("<ilvl val=\"$level\"/><numId val=\"$id\"/>") }
+    } else if !line.is_empty() && !r.story.indents.is_empty() && r.now.indent < r.story.indents[0] { r.story.indents = [] }
+    if r.now.large_letter { head.push_str("<framePr dropCap=\"drop\"/>") }
+    if r.now.deleted { head.push_str("<rPr><del/></rPr>") }
+    head.push_str("</pPr>")
+    r.grow(head.len() + 4)?
+    if depth > 0 {
+        r.story.tables[depth - 1].text.push_bytes(head)
+        r.story.tables[depth - 1].text.push_bytes(line.view_of()[from..])
+        r.story.tables[depth - 1].text.push_str("</p>")
+    } else {
+        r.story.out.push_bytes(head)
+        r.story.out.push_bytes(line.view_of()[from..])
+        r.story.out.push_str("</p>")
+    }
+    line.clear()
+    r.story.line = line
+}
+
+/// Which level of a list a paragraph is that starts this far from the edge.
+fn RtfStory.level_of(mut s: RtfStory, indent: i64) -> u64 {
+    while !s.indents.is_empty() && s.indents[s.indents.len() - 1] > indent { let _ = try s.indents.pop() }
+    if s.indents.is_empty() || s.indents[s.indents.len() - 1] < indent && s.indents.len() < 9 { s.indents.push(indent) }
+    s.indents.len() - 1
+}
+
+/// The number or bullet that a paragraph starts with, if a tab follows it, and where what comes after the tab starts.
+priv fn typed_mark(line: [u8]) -> Option<(str, u64)> {
+    let i = after_look(line, 0)?
+    if !line[i..].starts_with(b"<t>") { return .None }
+    let to = i + 3
+    while to < line.len() && line[to] != '<' && to < i + 40 { to += 1 }
+    if !line[to..].starts_with(b"</t></r>") { return .None }
+    let end = after_look(line, to + 8)?
+    if !line[end..].starts_with(b"<tab/></r>") { return .None }
+    // a number alone, as in a form to fill in, stays as it is
+    if end + 10 >= line.len() { return .None }
+    let mark = std.text.from_utf8_lossy(line[i + 3..to]).trim().clone()
+    if !is_typed_mark(mark) { return .None }
+    .Some((mark, end + 10))
+}
+
+/// Where the text of the run starts that is at `i`.
+priv fn after_look(line: [u8], i: u64) -> Option<u64> {
+    if !line[i..].starts_with(b"<r>") { return .None }
+    let at = i + 3
+    if !line[at..].starts_with(b"<rPr>") { return .Some(at) }
+    // no look is longer
+    while at < std.num.min(line.len(), i + 300) {
+        if line[at..].starts_with(b"</rPr>") { return .Some(at + 6) }
+        at += 1
+    }
+    .None
+}
+
+/// Whether this is a bullet, or a number such as "1.", "a)", "(iv)" or "2.1.".
+priv fn is_typed_mark(t: str) -> bool {
+    match t {
+        "•" | "·" | "▪" | "◦" | "–" | "-" | "\u{F0B7}" | "\u{F0A7}" => return true
+        _ => {}
+    }
+    if t.len() < 2 || t.len() > 10 || !t.ends_with(".") && !t.ends_with(")") { return false }
+    let inner = t[(if t.starts_with("(") { 1u64 } else { 0 })..t.len() - 1]
+    if inner.is_empty() { return false }
+    let digits = to_chars(inner).all { c => c >= '0' && c <= '9' || c == '.' }
+    let roman = to_chars(inner.lower()).all { c => c == 'i' || c == 'v' || c == 'x' }
+    let first = inner.byte(0)
+    digits && first != '.' || roman || inner.len() == 1 && (first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z')
+}
+
+/// A list for the number or bullet that the file writes in front of a paragraph.
+fn RtfReader.list_for(mut r: RtfReader, mark: str) -> Option<u64> {
+    let label = if (to_chars(mark).any { c => is_alphanumeric(c) }) && mark.len() < 100 { mark.replace("%", "") } else { "" }
+    if r.made_lists.get_cloned(label) is .Some(id) { return .Some(id) }
+    if r.made_lists.len() >= MOST_MADE_LISTS { return .None }
+    let id = FIRST_MADE_LIST + r.made_lists.len()
+    r.made_labels.push(label.clone())
+    r.made_lists.insert(label, id)
+    .Some(id)
+}
+
+/// Ends the tables that lie deeper than this.
+fn RtfReader.close_tables(mut r: RtfReader, depth: u64) fails { OfficeError } {
+    while r.story.tables.len() > depth {
+        let last: Option<RtfTable> = try r.story.tables.pop()
+        let .Some(t) = last else { return }
+        // text without an end of its cell or row
+        if t.text.len() > t.from { t.cells.push(RtfCell { from: t.from, to: t.text.len(), edge: .None }) }
+        if !t.cells.is_empty() { t.rows.push(RtfRow { left: 0, cells: std.mem.replace(mut t.cells, []) }) }
+        if r.story.tables.is_empty() { r.story.in_row = false }
+        if t.rows.is_empty() { continue }
+        let xml = t.as_xml()
+        r.grow(xml.len() - std.num.min(xml.len(), t.text.len()))?
+        let inner = r.story.tables.len()
+        if inner > 0 { r.story.tables[inner - 1].text.push_bytes(xml) } else { r.story.out.push_bytes(xml) }
+    }
+}
+
+priv fn RtfTable.as_xml(t: RtfTable) -> std.bytes.Bytes {
+    // where any cell ends, a column ends
+    let all: Vec<i64> = []
+    for r in t.rows {
+        if (r.cells.any { c => c.edge.is_some() }) { all.push(r.left) }
+        for c in r.cells { if c.edge is .Some(e) { all.push(e.right) } }
+    }
+    all.sort()
+    let edges: Vec<i64> = []
+    for e in all { if edges.is_empty() || e - edges[edges.len() - 1] > SAME_EDGE { edges.push(e) } }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<tbl>")
+    for r in t.rows {
+        out.push_str("<tr>")
+        let at = edge_place(edges, r.left)
+        if at > 0 && (r.cells.any { c => c.edge.is_some() }) { out.push_str("<trPr><gridBefore val=\"$at\"/></trPr>") }
+        for c in r.cells {
+            out.push_str("<tc>")
+            if c.edge is .Some(e) {
+                let to = edge_place(edges, e.right)
+                out.push_str("<tcPr>")
+                if to > at + 1 { out.push_str("<gridSpan val=\"${to - at}\"/>") }
+                if e.first_below { out.push_str("<vMerge val=\"restart\"/>") } else if e.below { out.push_str("<vMerge/>") }
+                if e.beside { out.push_str("<hMerge/>") }
+                out.push_str("</tcPr>")
+                at = std.num.max(at, to)
+            }
+            out.push_bytes(t.text.view_of()[c.from..c.to])
+            out.push_str("</tc>")
+        }
+        out.push_str("</tr>")
+    }
+    out.push_str("</tbl>")
+    out
+}
+
+/// Which of the edges is the one at `x`: the last that isn't right of it.
+priv fn edge_place(edges: [i64], x: i64) -> u64 {
+    let (a, b) = (0u64, edges.len())
+    while a < b {
+        let m = (a + b) / 2
+        if edges[m] <= x { a = m + 1 } else { b = m }
+    }
+    if a > 0 { a - 1 } else { 0 }
+}
+
+fn RtfReader.end_cell(mut r: RtfReader, depth: u64) fails { OfficeError } {
+    r.end_text()?
+    if !r.story.line.is_empty() || !r.story.mark.is_empty() { r.end_paragraph(depth)? } else {
+        r.close_tables(depth)?
+        while r.story.tables.len() < depth { r.story.tables.push(RtfTable {}) }
+    }
+    let k = depth - 1
+    let (from, to) = (r.story.tables[k].from, r.story.tables[k].text.len())
+    if r.story.tables[k].cells.len() < MOST_RTF_COLUMNS {
+        r.story.tables[k].cells.push(RtfCell { from, to, edge: .None })
+        r.story.tables[k].from = to
+    }
+    if depth == 1 { r.story.in_row = true }
+}
+
+fn RtfReader.end_row(mut r: RtfReader, inner: bool) fails { OfficeError } {
+    r.end_text()?
+    let depth = if inner { std.num.max(r.now.depth, 2) } else { 1 }
+    if !r.story.line.is_empty() { r.end_cell(depth)? }
+    r.close_tables(depth)?
+    if !inner { r.story.in_row = false }
+    if r.story.tables.len() < depth { return }
+    let t = depth - 1
+    // a cell that has text and no end
+    if r.story.tables[t].text.len() > r.story.tables[t].from {
+        let cell = RtfCell { from: r.story.tables[t].from, to: r.story.tables[t].text.len(), edge: .None }
+        r.story.tables[t].cells.push(cell)
+        r.story.tables[t].from = cell.to
+    }
+    let cells = std.mem.replace(mut r.story.tables[t].cells, [])
+    if cells.is_empty() { return }
+    let count = if inner { r.inner_edges.len() } else { r.edges.len() }
+    for i in 0..std.num.min(cells.len(), count) { cells[i].edge = .Some(if inner { r.inner_edges[i] } else { r.edges[i] }) }
+    let left = if inner { r.nested_row.left } else { r.row.left }
+    r.story.tables[t].rows.push(RtfRow { left, cells })
+}
+
+/// Words about the cells of a row.
+fn RtfReader.take_row_word(mut r: RtfReader, name: str, n: i64) {
+    let inner = r.now.inner_row
+    let row = if inner { r.nested_row } else { r.row }
+    match name {
+        "trowd" => {
+            row = RtfRowShape {}
+            if inner { r.inner_edges = [] } else {
+                r.edges = []
+                if r.now.place == .Text { r.story.in_row = true }
+            }
+        }
+        "trleft" => row.left = n
+        "clvmgf" => row.next.first_below = true
+        "clvmrg" => row.next.below = true
+        "clmrg" => row.next.beside = true
+        _ => {
+            row.next.right = n
+            if inner { if r.inner_edges.len() < MOST_RTF_COLUMNS { r.inner_edges.push(row.next) } }
+            else if r.edges.len() < MOST_RTF_COLUMNS { r.edges.push(row.next) }
+            row.next = RtfEdge { right: 0 }
+        }
+    }
+    if inner { r.nested_row = row } else { r.row = row }
+}
+
+/// Ends a section, with its headers and footers.
+fn RtfReader.end_section(mut r: RtfReader) fails { OfficeError } {
+    r.end_text()?
+    if !r.story.line.is_empty() { r.end_paragraph(r.level_now())? }
+    // within a note there is no section
+    if !r.stories.is_empty() { return }
+    r.close_tables(0)?
+    if r.running.is_empty() { return }
+    r.story.out.push_str("<sectPr>")
+    r.story.out.push_bytes(r.running)
+    r.running = std.bytes.Bytes.new()
+    r.story.out.push_str(if r.title_page { "<titlePg/></sectPr>" } else { "</sectPr>" })
+}
+
+fn RtfReader.push_instruction(mut r: RtfReader) fails { OfficeError } {
+    let words = std.mem.replace(mut r.words, "")
+    // a place in this document, as LibreOffice writes it
+    words = words.replace("HYPERLINK \"#", "HYPERLINK \\l \"")
+    if words.trim().upper().starts_with("HYPERLINK ") { words = quoted_address(words) }
+    if words.trim().starts_with("EQ ") { r.ruby = text_with_reading(words) }
+    else if words.trim().starts_with("MACROBUTTON ") { r.ruby = button_text(words) }
+    if !words.is_empty() { r.push_element("<instrText>${as_xml(words)}</instrText>")? }
+}
+
+/// "Click here" from `MACROBUTTON Name Click here`.
+priv fn button_text(t: str) -> str {
+    let words = t.trim()
+    if !words.starts_with("MACROBUTTON ") { return "" }
+    let rest = words[12..].trim()
+    let at: Option<u64> = try rest.find(" ")
+    if at is .Some(k) { rest[k + 1..].trim().clone() } else { "" }
+}
+
+/// Puts the address of a link in the quotes that it has in newer files.
+priv fn quoted_address(t: str) -> str {
+    let words = t.replace("“", "\"").replace("”", "\"")
+    if words.contains("\"") { return words }
+    let parts = words.trim().split(" ")
+    let k: u64 = 1
+    while k < parts.len() && parts[k].is_empty() { k += 1 }
+    if k == parts.len() || parts[k].starts_with("\\") { return words }
+    parts[k] = "\"${parts[k]}\""
+    std.text.join(parts, " ")
+}
+
+/// "(とう)東" from `EQ \\o\\ad(\\s\\up 9(とう),東)`, or "" for other equations of this old kind.
+priv fn text_with_reading(t: str) -> str {
+    let found_up: Option<u64> = try t.find("\\up ")
+    let .Some(up) = found_up else { return "" }
+    let rest = t[up..]
+    let found_open: Option<u64> = try rest.find("(")
+    let .Some(open) = found_open else { return "" }
+    let found_shut: Option<u64> = try rest.find("),")
+    let .Some(shut) = found_shut else { return "" }
+    let found_end: Option<u64> = try rest.rfind(")")
+    let .Some(end) = found_end else { return "" }
+    if open >= shut || shut + 2 > end { return "" }
+    "${rest[open..shut + 1]}${rest[shut + 2..end]}"
+}
+
+/// Does what the end of the group asks for, and goes back to the one around it.
+fn RtfReader.end_group(mut r: RtfReader) fails { OfficeError } {
+    let words = ""
+    match r.now.end {
+        .Mark | .Name | .Value | .Author | .Generator | .NoteId | .RangeStart | .RangeEnd | .Choice | .MathValue => words = std.mem.replace(mut r.words, "")
+        .Math | .Equation => r.end_text()?
+        _ => {}
+    }
+    if r.now.math_text { r.end_text()? }
+    let end = r.now.end
+    let ended = r.now
+    let story: Option<RtfStory> = .None
+    if end == .Footnote || end == .Comment || end == .Header || end == .Box { story = .Some(r.leave_story()?) }
+    // the text before it has the look of the group
+    let last: Option<RtfState> = try r.around.pop()
+    let .Some(outer) = last else { fail bad_rtf() }
+    if ended.place == .Styles && end == .Style { r.end_style(ended)? }
+    r.now = outer
+    if story is .Some(s) { return r.place_story(end, s)? }
+    match end {
+        .Field => {
+            r.push_element("<fldChar fldCharType=\"end\"/>")?
+            let ruby = std.mem.replace(mut r.ruby, "")
+            for c in to_chars(ruby) { r.push_character(c)? }
+        }
+        .Instruction => r.push_instruction()?
+        .Mark => { r.story.mark = words.trim().clone() }
+        .Name => { let k = r.shapes.len(); if k > 0 { r.shapes[k - 1].name = words.trim().clone() } }
+        .Value => {
+            let k = r.shapes.len()
+            if k > 0 {
+                if r.shapes[k - 1].name == "wzDescription" { r.shapes[k - 1].about = words }
+                else if r.shapes[k - 1].name == "gtextUNICODE" { r.shapes[k - 1].words = words }
+            }
+        }
+        .Choice => if r.choices.len() < 1000 { r.choices.push(words) }
+        .Author => r.author = words
+        .Generator => r.from_libre_office = words.contains("Office/") || words.starts_with("LibreOffice")
+        .NoteId => r.story.comment = known_number(words)
+        .RangeStart => if known_number(words) is .Some(id) { if r.now.place == .Text { r.push_element("<commentRangeStart id=\"$id\"/>")? } }
+        .RangeEnd => if known_number(words) is .Some(id) { if r.now.place == .Text { r.push_element("<commentRangeEnd id=\"$id\"/>")? } }
+        .Shape | .Picture => {
+            let shape: Option<RtfShape> = try r.shapes.pop()
+            let .Some(s) = shape else { return }
+            if s.name == "form" { return r.push_form()? }
+            if r.now.place != .Text { return }
+            if s.picture { r.push_element("<drawing><docPr descr=\"${as_xml(s.about)}\"/><blip/></drawing>")? }
+            else if !s.words.is_empty() { r.push_element("<pict><textpath string=\"${as_xml(s.words)}\"/></pict>")? }
+        }
+        .List => {
+            r.lists.push_str("</abstractNum>")
+            r.list_places.insert(r.list_id, r.list_count)
+            r.list_count += 1
+        }
+        .Level => r.end_level()?
+        .Override => {}
+        .OverrideLevel => {
+            if r.starts_anew && r.levels > 0 { r.listed.push_str("<lvlOverride ilvl=\"${r.levels - 1}\"><startOverride val=\"${std.num.max(r.level.start, 0)}\"/></lvlOverride>") }
+        }
+        .Math => {
+            let name: Option<str> = try r.math.pop()
+            if name is .Some(m) { r.story.line.push_str("</$m>") }
+        }
+        .MathValue => {
+            let name: Option<str> = try r.math.pop()
+            if name is .Some(m) { r.story.line.push_str("<$m val=\"${as_xml(words)}\"/>") }
+            r.grow(words.len() + 20)?
+        }
+        .Equation => r.story.line.push_str("</oMath>")
+        _ => {}
+    }
+}
+
+priv fn known_number(t: str) -> Option<u64> { whole_number(std.bytes.of_str(t.trim().clone())) }
+
+/// Puts a part of the document that just ended where it belongs.
+fn RtfReader.place_story(mut r: RtfReader, end: RtfEnd, s: RtfStory) fails { OfficeError } {
+    match end {
+        .Footnote => {
+            r.notes += 1
+            let what = if s.at_end { "endnote" } else { "footnote" }
+            let id = r.notes
+            let start = "<$what id=\"$id\">"
+            if s.at_end {
+                r.endnotes.push_str(start)
+                r.endnotes.push_bytes(s.out)
+                r.endnotes.push_str("</$what>")
+            } else {
+                r.footnotes.push_str(start)
+                r.footnotes.push_bytes(s.out)
+                r.footnotes.push_str("</$what>")
+            }
+            // the sign in front of it often says that it is raised, and that goes for the note's own
+            if !r.now.deleted { r.push_element("<${what}Reference id=\"$id\"/>")? }
+        }
+        .Comment => {
+            r.comment_count += 1
+            let id = if s.comment is .Some(n) { "$n" } else { "x${r.comment_count}" }
+            r.comments.push_str("<comment id=\"$id\" author=\"${as_xml(r.author)}\">")
+            r.comments.push_bytes(s.out)
+            r.comments.push_str("</comment>")
+            r.author = ""
+            r.push_element("<commentReference id=\"$id\"/>")?
+        }
+        .Header => {
+            let header = s.header.starts_with("header")
+            let which = s.header[6..].clone()
+            let id = "part${r.parts.len()}"
+            let kind = if header { "header" } else { "footer" }
+            let part = std.bytes.Bytes.new()
+            part.push_str("<a>")
+            part.push_bytes(s.out)
+            part.push_str("</a>")
+            r.parts.push((id.clone(), part.into_vec()))
+            r.relations.push_str("<Relationship Id=\"$id\" Type=\"$kind\" Target=\"$id\"/>")
+            r.running.push_str("<${kind}Reference type=\"${if which == "f" { "first" } else if which == "l" { "even" } else { "default" }}\" id=\"$id\"/>")
+        }
+        _ => {
+            if s.out.is_empty() { return }
+            // a shape's text belongs to the line that has the shape
+            r.end_text()?
+            r.story.line.push_str("<r><pict><txbxContent>")
+            r.story.line.push_bytes(s.out)
+            r.story.line.push_str("</txbxContent></pict></r>")
+        }
+    }
+}
+
+/// Writes a box to tick or a list to choose from, of a form.
+fn RtfReader.push_form(mut r: RtfReader) fails { OfficeError } {
+    let RtfForm { kind, usual, chosen } = r.form
+    let choices = std.mem.replace(mut r.choices, [])
+    // 25 stands for the one it starts with
+    let value = if chosen < 0 || chosen == 25 { usual } else { chosen }
+    if kind == 1 { r.push_element("<checkBox><default val=\"$value\"/></checkBox>")? }
+    else if kind == 2 {
+        let xml = ""
+        for c in choices { xml.push("<listEntry val=\"${as_xml(c)}\"/>") }
+        r.push_element("<result val=\"$value\"/>$xml")?
+    }
+}
+
+fn RtfReader.take_style_word(mut r: RtfReader, name: str, n: i64, on: bool, star: bool) {
+    let inside = r.around.len() > 0 && r.around[r.around.len() - 1].end == .Style
+    if r.now.end == .Nothing && !inside {
+        r.now.end = .Style
+        r.now.style = 0
+        r.now.outline = .None
+        r.now.run = RtfRun {}
+        r.based_on = 222
+        r.words = ""
+        // the looks of characters are said wherever they are used
+        if star || name == "cs" || name == "ds" || name == "ts" || name == "tsrowd" {
+            r.now.place = .Skip
+            return
+        }
+    } else if star {
+        r.now.place = .Skip
+        return
+    }
+    if name == "s" { r.now.style = n }
+    else if name == "sbasedon" { r.based_on = n }
+    else if name == "b" || name == "i" || name == "strike" || name == "v" { r.now.run.switch(name, on) }
+    else if name == "outlinelevel" { r.now.outline = if n >= 0 && n < 9 { .Some(n.to_u64()) } else { .Some(9) } }
+}
+
+fn RtfReader.end_style(mut r: RtfReader, s: RtfState) fails { OfficeError } {
+    let words = std.mem.replace(mut r.words, "")
+    // other names of the style may follow
+    let name = words.split(";")[0].split(",")[0].trim().clone()
+    let from = r.styles.len()
+    r.styles.push_str("<style type=\"paragraph\" styleId=\"${s.style}\"${if s.style == 0 { " default=\"1\"" } else { "" }}><name val=\"${as_xml(name)}\"/>")
+    if r.based_on != 222 && r.based_on != s.style { r.styles.push_str("<basedOn val=\"${r.based_on}\"/>") }
+    if s.outline is .Some(o) { r.styles.push_str("<outlineLvl val=\"$o\"/>") }
+    r.full_styles.push_bytes(r.styles.view_of()[from..])
+    push_switches(mut r.full_styles, s.run)
+    r.full_styles.push_str("</style>")
+    r.styles.push_str("</style>")
+    r.grow(2 * (r.styles.len() - from))?
+}
+
+/// Words of the lists and of what the document changes about them.
+fn RtfReader.take_list_word(mut r: RtfReader, name: str, n: i64, star: bool) fails { OfficeError } {
+    match name {
+        "list" => {
+            r.now.end = .List
+            r.levels = 0
+            r.lists.push_str("<abstractNum abstractNumId=\"${r.list_count}\">")
+        }
+        "listlevel" => {
+            r.now.end = .Level
+            r.level = RtfLevel {}
+            r.level_text = ""
+            // within an override, the level was counted already
+            if r.now.place == .Lists { r.levels += 1 }
+        }
+        "levelnfc" | "levelnfcn" => r.level.format = n
+        "levelstartat" => r.level.start = n
+        "levellegal" => r.level.legal = n != 0
+        "levelnorestart" => r.level.goes_on = n != 0
+        "leveltext" => {
+            r.now.place = .LevelText
+            r.level_text = ""
+        }
+        "levelnumbers" | "listname" | "liststylename" | "listpicture" => r.now.place = .Skip
+        "listid" => r.list_id = n
+        "listoverride" => {
+            r.now.end = .Override
+            r.levels = 0
+            r.listed.push_str("")
+        }
+        "ls" => if r.now.place == .Overrides && n > 0 && !r.known_lists.contains(n) {
+            // the lines about its levels came before
+            let changes = std.mem.replace(mut r.listed, std.bytes.Bytes.new())
+            if r.list_places.get_cloned(r.list_id) is .Some(k) {
+                r.known_lists.insert(n)
+                r.lists.push_str("<num numId=\"$n\"><abstractNumId val=\"$k\"/>")
+                r.lists.push_bytes(changes)
+                r.lists.push_str("</num>")
+            }
+        }
+        "lfolevel" => {
+            r.now.end = .OverrideLevel
+            r.levels += 1
+            r.starts_anew = false
+            r.level = RtfLevel {}
+        }
+        "listoverridestartat" => r.starts_anew = true
+        _ => if star { r.now.place = .Skip }
+    }
+    r.grow(20)?
+}
+
+/// Writes the level of a list that just ended.
+fn RtfReader.end_level(mut r: RtfReader) fails { OfficeError } {
+    let RtfLevel { format: kind, start, legal, goes_on } = r.level
+    if r.levels == 0 || r.levels > 9 { return }
+    let format = match kind {
+        1 => "upperRoman", 2 => "lowerRoman", 3 => "upperLetter", 4 => "lowerLetter", 5 => "ordinal", 22 => "decimalZero", 23 => "bullet", 255 => "none"
+        _ => "decimal"
+    }
+    let text = if r.level_text.is_empty() { "" } else { r.level_text[1..].clone() }
+    let xml = "<lvl ilvl=\"${r.levels - 1}\"><start val=\"${std.num.max(start, 0)}\"/><numFmt val=\"$format\"/><lvlText val=\"${as_xml(text)}\"/>${if legal { "<isLgl/>" } else { "" }}${if goes_on { "<lvlRestart val=\"0\"/>" } else { "" }}</lvl>"
+    r.grow(xml.len())?
+    if r.now.place == .Lists { r.lists.push_str(xml) } else { r.listed.push_str(xml) }
+}
+
+/// The lists as a part of a Word document, with those that were made from written numbers.
+fn RtfReader.numbering(mut r: RtfReader) -> std.bytes.Bytes {
+    let out = std.mem.replace(mut r.lists, std.bytes.Bytes.new())
+    for k in 0..r.made_labels.len() {
+        let (label, id) = (r.made_labels[k].clone(), FIRST_MADE_LIST + k)
+        let level = if label.is_empty() { "<numFmt val=\"bullet\"/>" } else { "<numFmt val=\"decimal\"/><lvlText val=\"${as_xml(label)}\"/>" }
+        out.push_str("<abstractNum abstractNumId=\"$id\">")
+        for i in 0..9u64 { out.push_str("<lvl ilvl=\"$i\">$level</lvl>") }
+        out.push_str("</abstractNum><num numId=\"$id\"><abstractNumId val=\"$id\"/></num>")
+    }
+    out
+}
+
+/// Starts an element of an equation. RTF has the names of Word's elements with an m in front.
+fn RtfReader.enter_math(mut r: RtfReader, name: str) fails { OfficeError } {
+    let element = name[1..].clone()
+    if r.math.len() > 1000 || element == "ctrlPr" || element == "mathPict" {
+        r.now.place = .Skip
+        return
+    }
+    r.math.push(element.clone())
+    if is_math_value(element) {
+        r.enter(.MathValue, .MathValue)
+        return
+    }
+    r.now.end = .Math
+    r.story.line.push_str("<$element>")
+    r.now.math_text = element == "r"
+    r.grow(2 * element.len() + 5)?
+}
+
+priv fn is_math_word(name: str) -> bool {
+    // those of the look of text start with m only by chance
+    name != "mac"
+}
+
+/// Whether an element of an equation has no parts, but only a value.
+priv fn is_math_value(e: str) -> bool {
+    match e {
+        "chr" | "begChr" | "endChr" | "sepChr" | "pos" | "vertJc" | "limLoc" | "type" | "subHide" | "supHide" | "degHide" | "grow" | "shp" | "count" | "mcJc" | "baseJc"
+            | "plcHide" | "nor" | "lit" | "scr" | "sty" | "aln" | "opEmu" | "noBreak" | "diff" | "hideTop" | "hideBot" | "hideLeft" | "hideRight" | "strikeH" | "strikeV"
+            | "strikeBLTR" | "strikeTLBR" | "show" | "zeroWid" | "zeroAsc" | "zeroDesc" | "transp" | "maxDist" | "objDist" | "rSpRule" | "rSp" | "cGpRule" | "cGp" | "cSp" | "argSz" | "alnScr" => true
+        _ => false
+    }
+}

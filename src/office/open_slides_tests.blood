@@ -1,0 +1,113 @@
+/// Small OpenDocument presentations made up here.
+namespace bloodparse;
+
+priv fn made_open_slides(styles: str, body: str, more: [(str, str)]) -> Vec<u8> {
+    let parts: Vec<(str, str)> = [
+        ("mimetype", "application/vnd.oasis.opendocument.presentation")
+        ("content.xml", "<office:document-content><office:automatic-styles>$styles</office:automatic-styles><office:body><office:presentation>$body</office:presentation></office:body></office:document-content>")
+    ]
+    for m in more { parts.push((m.0.clone(), m.1.clone())) }
+    made_zip(parts, true)
+}
+
+/// The slides, with "===" between them.
+priv fn slides_said(d: [u8], options: OfficeOptions) -> str {
+    match (try read_office(d, options)) {
+        .Ok(r) => {
+            let out: Vec<str> = []
+            for p in r.pages { out.push(p.content.clone()) }
+            std.text.join(out, "===\n")
+        }
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+/// What one slide with these shapes gives.
+priv fn slide_said(styles: str, shapes: str) -> str { slides_said(made_open_slides(styles, "<draw:page>$shapes</draw:page>", []), OfficeOptions {}) }
+
+/// A box at this height, which has this kind of place.
+priv fn slide_box(top: u64, class: str, inside: str) -> str { "<draw:frame presentation:class='$class' svg:x='1cm' svg:y='${top}cm' svg:width='5cm' svg:height='1cm'><draw:text-box>$inside</draw:text-box></draw:frame>" }
+
+priv const SLIDE_LISTS: str = r"<text:list-style style:name='L'><text:list-level-style-bullet text:level='1' text:bullet-char='-'/><text:list-level-style-number text:level='2' style:num-format='a' style:num-suffix=')' text:start-value='3'/></text:list-style><style:style style:name='N' style:family='paragraph'><style:paragraph-properties text:enable-numbering='false'/></style:style><style:style style:name='B' style:family='text'><style:text-properties fo:font-weight='bold'/></style:style>"
+
+test "title and lists of an OpenDocument slide" {
+    let list = "<text:list text:style-name='L'><text:list-item><text:p>a</text:p><text:list><text:list-item><text:p>b</text:p></text:list-item><text:list-item><text:p>c</text:p></text:list-item><text:list-item text:start-value='7'><text:p>d</text:p></text:list-item></text:list></text:list-item><text:list-header><text:p>e</text:p></text:list-header><text:list-item><text:p text:style-name='N'>f</text:p></text:list-item></text:list>"
+    let said = slide_said(SLIDE_LISTS, "${slide_box(5, "outline", list)}${slide_box(1, "title", "<text:p>Top<text:line-break/>line</text:p>")}")
+    assert said == "## Top line\n\n- a\n  - c) b\n  - d) c\n  - g) d\n\ne\n\nf\n"
+    // places that are empty, numbers and dates don't show
+    let empty = "<draw:frame presentation:class='outline' presentation:placeholder='true'><draw:text-box><text:p>Click</text:p></draw:text-box></draw:frame>"
+    assert slide_said("", "$empty${slide_box(1, "page-number", "<text:p>1</text:p>")}${slide_box(2, "", "<text:p><text:page-number>9</text:page-number></text:p>")}${slide_box(3, "", "<text:p>Page <text:page-number>9</text:page-number></text:p>")}") == "## Slide 1\n\nPage 1\n"
+}
+
+test "links, looks and spaces in OpenDocument slides" {
+    let line = "<text:p> a \n <text:span text:style-name='B'>b</text:span><text:s text:c='2'/><text:a xlink:href='http://x.org/?a&amp;b'>c d</text:a> <text:a xlink:href='#page2'>e</text:a>&quot;</text:p>"
+    assert slide_said(SLIDE_LISTS, slide_box(1, "", line)) == "## Slide 1\n\na **b** [c d](http://x.org/?a&b) e\"\n"
+    // a link of a whole shape
+    assert slide_said("", "<draw:a xlink:href='http://y.org'><draw:custom-shape><text:p>f</text:p></draw:custom-shape></draw:a>") == "## Slide 1\n\n[f](http://y.org)\n"
+}
+
+test "tables, pictures, charts and equations of OpenDocument slides" {
+    let table = "<draw:frame><table:table><table:table-column/><table:table-row><table:table-cell table:number-columns-spanned='2'><text:p>a</text:p></table:table-cell><table:covered-table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated='2'><text:p>b</text:p></table:table-cell></table:table-row></table:table></draw:frame>"
+    assert slide_said("", table) == "## Slide 1\n\n| a |  |\n|---|---|\n| b | b |\n"
+    assert slide_said("", "<draw:frame><draw:image/><svg:title>t</svg:title><svg:desc>a\ncat</svg:desc></draw:frame>").contains("a cat")
+    let math = "<draw:frame><draw:object><math><mi>x</mi></math></draw:object></draw:frame>"
+    assert slide_said("", math).contains("x")
+    // of a chart of points, the first series says where the places are
+    let row = "<table:table-row><table:table-cell><text:p>1</text:p></table:table-cell><table:table-cell office:value='2'/><table:table-cell office:value='3'/></table:table-row>"
+    let head = "<table:table-row><table:table-cell/><table:table-cell><text:p>P</text:p></table:table-cell><table:table-cell><text:p>Q</text:p></table:table-cell></table:table-row>"
+    for (series, want) in [("", "|  | P | Q |\n|---|---|---|\n| 1 | 2 | 3 |"), ("<chart:series chart:values-cell-range-address='t.$$B$$2:.$$B$$2'><chart:domain table:cell-range-address='t.$$C$$2:.$$C$$2'/></chart:series>", "|  | P |\n|---|---|\n| 3 | 2 |")] {
+        let part = "<office:document-content><office:body><office:chart><chart:chart><chart:title><text:p>Sales</text:p></chart:title><chart:plot-area>$series</chart:plot-area><table:table>$head$row</table:table></chart:chart></office:chart></office:body></office:document-content>"
+        let said = slides_said(made_open_slides("", "<draw:page><draw:frame><draw:object xlink:href='./O'/></draw:frame></draw:page>", [("O/content.xml", part)]), OfficeOptions {})
+        assert said.contains("Sales") && said.contains(want)
+    }
+}
+
+test "notes, comments, footers and hidden OpenDocument slides" {
+    let looks = "<style:style style:name='h' style:family='drawing-page'><style:drawing-page-properties presentation:visibility='hidden'/></style:style><style:style style:name='f' style:family='drawing-page'><style:drawing-page-properties presentation:display-footer='true'/></style:style>"
+    let notes = "<presentation:notes><draw:page-thumbnail/>${slide_box(1, "notes", "<text:p>said</text:p>")}</presentation:notes>"
+    let comment = "<office:annotation><dc:creator>Ann</dc:creator><dc:date>2020</dc:date><text:p>why</text:p><text:p>so</text:p></office:annotation>"
+    let first = "<draw:page draw:style-name='f' draw:master-page-name='M' presentation:use-footer-name='g'>$comment${slide_box(1, "", "<text:p>a</text:p>")}$notes</draw:page>"
+    let body = "<presentation:footer-decl presentation:name='g'>foot</presentation:footer-decl>$first<draw:page draw:style-name='h'>${slide_box(1, "", "<text:p>unseen</text:p>")}</draw:page>"
+    let master = "<office:document-styles><office:master-styles><style:master-page style:name='M'><draw:frame><draw:text-box><text:p><presentation:footer/></text:p></draw:text-box></draw:frame></style:master-page></office:master-styles></office:document-styles>"
+    let d = made_open_slides(looks, body, [("styles.xml", master)])
+    let said = slides_said(d, OfficeOptions {})
+    assert said.starts_with("## Slide 1\n\na\n\nfoot\n\n### Notes\n\nsaid\n") && said.contains("Ann") && said.contains("why so") && !said.contains("unseen")
+    assert slides_said(d, OfficeOptions { hidden: true }).ends_with("===\n## Slide 2\n\nunseen\n")
+    // the master page has no place for the footer
+    assert !slides_said(made_open_slides(looks, body, []), OfficeOptions {}).contains("foot")
+}
+
+test "OpenDocument shapes in groups and turned ones in their order" {
+    let turned = "<draw:custom-shape svg:width='2cm' svg:height='1cm' draw:transform='rotate (3.14159265358979) translate (3cm 9cm)'><text:p>low</text:p></draw:custom-shape>"
+    let group = "<draw:g><draw:g>${slide_box(5, "", "<text:p>b</text:p>")}</draw:g></draw:g>"
+    assert slide_said("", "$turned$group${slide_box(1, "", "<text:p>a</text:p>")}") == "## Slide 1\n\na\n\nb\n\nlow\n"
+}
+
+test "OpenDocument slides that LibreOffice must read, and harmful ones" {
+    assert slides_said(made_open_slides("", "", [("META-INF/manifest.xml", "<manifest:encryption-data/>")]), OfficeOptions {}).contains("password")
+    assert slides_said(made_open_slides("", "<draw:page><draw:g a='", []), OfficeOptions {}).contains("damaged")
+    assert slide_said("", "${"<draw:g>".repeat(100)}${"</draw:g>".repeat(100)}").contains("too deep")
+    assert slide_said("", "<draw:frame><table:table><table:table-row table:number-rows-repeated='99999999'/></table:table></draw:frame>").contains("repeated too often")
+    assert slide_said("", slide_box(1, "", "<text:p>a${"<text:s text:c='1000'/>".repeat(300_000)}</text:p>")).contains("more than 256 MB")
+    // a long text is read in pieces, and none is cut within a character
+    let long = "é&quot;".repeat(20_000)
+    assert slide_said("", slide_box(1, "", "<text:p>$long</text:p>")) == "## Slide 1\n\n${"é\"".repeat(20_000)}\n"
+}
+
+test "numbers of lists that go on in open slides" {
+    let marks = "<text:list-style style:name='N'><text:list-level-style-number text:level='1' style:num-format='1' style:num-suffix='.'/><text:list-level-style-number text:level='2' style:num-format='a' style:num-suffix=')'/></text:list-style>"
+    let boxed = r"<draw:frame><draw:text-box><text:list text:style-name='N'>"
+    let item = "<text:list-item><text:p>"
+    let end = "</text:p></text:list-item>"
+    let list = "<text:list text:style-name='N' text:continue-numbering='true'>"
+    let close = "</text:list></draw:text-box></draw:frame>"
+    // after a paragraph, also one level down, and each box counts for itself
+    let sub = "<text:list-item><text:list>${item}sub$end</text:list></text:list-item>"
+    let on = "$boxed${item}one$end$sub</text:list><text:p>between</text:p>$list$sub${item}two$end$close$boxed${item}other$end$close"
+    assert slide_said(marks, on) == "## Slide 1\n\n1. one\n   - a) sub\n\nbetween\n\n- b) sub\n2. two\n\n1. other\n"
+    // one that starts again in the middle, also with the number that it started with, and from 0
+    let again = "<text:list-item text:start-value='1'><text:p>"
+    assert slide_said(marks, "$boxed${item}a$end${again}b$end${item}c$end$close") == "## Slide 1\n\n1. a\n1. b\n2. c\n"
+    let zero = "<text:list-item text:start-value='0'><text:p>"
+    assert slide_said(marks, "$boxed${zero}a$end${item}b$end$close") == "## Slide 1\n\n0. a\n1. b\n"
+}

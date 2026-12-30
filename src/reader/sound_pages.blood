@@ -110,18 +110,21 @@ priv fn OwnDocument.add_streams(mut d: OwnDocument, path: str, mut check: PagesC
     for i in check.left_out.keys() { which.push(i) }
     which.sort()
     let streams: Vec<(FileCut, FoundObject)> = []
+    let cut_lens: Vec<u64> = []
     let more: u64 = 0
     for i in which {
         let at = d.opened.left_out()[i]
         more += at.len
-        if (try check.left_out.get(i)) is .Ok(o) { streams.push((at, o)) }
+        cut_lens.push(at.len)
+        // with its last bytes, which may be held
+        if (try check.left_out.get(i)) is .Ok(o) { streams.push((FileCut { len: o.stream_to - o.stream_from, ..at }, o)) }
     }
     if more > MOST_ADDED_BYTES { return .Heavy(LargeStreams { streams: move streams }) }
-    d.opened.make_room(mut d.data, which)
+    d.opened.put_back(mut d.data, which)
     let file = std.sys.Fs.open(path, .ReadNonBlock)?
     defer std.sys.Fs.close_quiet(move file)
     let part = std.bytes.Bytes.new()
-    let before: u64 = 0
+    let (before, k) = (0u64, 0u64)
     for (p, o) in streams {
         part.clear()
         let _ = std.sys.Fs.read_at(file, p.from, p.len, mut part)?
@@ -129,7 +132,8 @@ priv fn OwnDocument.add_streams(mut d: OwnDocument, path: str, mut check: PagesC
         if part.len() != p.len { return .Odd }
         if o.can_be_checked() && !check.streams.is_sound(o, part.view_of()) { return .Odd }
         d.data.copy_from_slice(p.held + before, part.view_of(), 0, p.len)
-        before += p.len
+        before += cut_lens[k]
+        k += 1
     }
     .Sound
 }
