@@ -187,6 +187,15 @@ test "where the 15 digits that Excel keeps matter" {
     check_refused(["ROUND(5.015*100,0)", "0.12345678901234567", "\"1234567890123456\"+0", "2^-5000", "10^-200*10^-200", "NOT(\"1\")"])
 }
 
+test "a formula shows a stored number as its own cell does" {
+    // just under 0.7030407620656315, and just over 0.7141294836112025
+    for (n, shown) in [("0.7030407620656315", "0.703040762065631"), ("0.70304076206563149", "0.703040762065631"), ("0.7141294836112025", "0.714129483611203")] {
+        let d = made_workbook("<sheetData><row r='1'><c r='A1'><v>$n</v></c><c r='B1'><f>A1</f></c></row></sheetData>", [])
+        let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions { markdown: false })
+        assert r is .Ok(doc) && doc.unsaved == 0 && doc.pages[0].content.contains("$shown") && doc.pages[0].content.split(shown).len() == 3
+    }
+}
+
 test "dates that count from 1904" {
     let book = ("xl/workbook.xml", "$BOOK_START<sheet name='One' r:id='s1'/></sheets></workbook>".replace("<sheets>", "<workbookPr date1904='1'/><sheets>"))
     let d = made_workbook("<sheetData><row r='1'><c r='A1'><v>43538</v></c><c r='B1' s='3'><f>A1+1</f></c></row></sheetData>", [book, ("xl/styles.xml", HELD_STYLES)])

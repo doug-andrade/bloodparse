@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Excel files whose formulas have no saved results, as scripts write them: common formulas, such as SUM, IF and VLOOKUP, are worked
   out without LibreOffice. A file with any other formula still goes to LibreOffice
 
+### Fixed
+- A number of 16 digits in an Excel file that is just under a 5 at its end, such as 0.7030407620656315, is shown as Excel shows it,
+  0.703040762065631 and not ...632
+
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

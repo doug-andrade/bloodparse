@@ -145,6 +145,14 @@ priv fn read_row(s: [u8], mut x: XmlScan, strings: SharedStrings, formats: CellF
 /// More cells than this with text aren't read: they would take over a gigabyte. Excel itself gets slow long before.
 priv const MOST_CELLS: u64 = 64_000_000
 
+/// Adds a stored number as its cell shows it. One of 16 digits that ends with a 5 may be a little less than it says, and is then
+/// rounded down, as the result of a formula with the same number is (`number_text`).
+priv fn push_stored_number(mut out: std.bytes.Bytes, format: NumberFormat, t: [u8], from_1904: bool) {
+    if t.len() > 16 && t[t.len() - 1] == '5' && (try std.num.parse_f64_bytes(t)) is .Ok(v) {
+        format.push_number(mut out, number_text(v), from_1904)
+    } else { format.push_number(mut out, t, from_1904) }
+}
+
 /// What the attribute `t` of a cell says it holds.
 @derive(Copy, Eq)
 priv enum CellKind { Number, Shared, Text, Bool, Error }
@@ -198,7 +206,7 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
                             .Bool => sheet.text.push_str(if v.trim_ascii() == b"0" { "FALSE" } else { "TRUE" })
                             .Number => {
                                 let t = v.trim_ascii()
-                                if !t.is_empty() { formats.of(style).push_number(mut sheet.text, t, formats.from_1904) }
+                                if !t.is_empty() { push_stored_number(mut sheet.text, formats.of(style), t, formats.from_1904) }
                             }
                             // Excel shows an error whatever the format of its cell, also with `;;;`
                             .Text | .Error => push_office_text(mut sheet.text, s, x)
