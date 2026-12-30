@@ -10,6 +10,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   benchmark take 27 to 57% of the processor time to plain text, and 500 other real files 59% (72% to Markdown). Small files that our
   reader has to leave to PDFium take about 5% longer. `pdfReader: "pdfium"` goes back to PDFium
 
+## 0.1.2 - 2026-12-30
+
+### Fixed
+- With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
+  most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
+  and the number stays at the first one for the rest of the run
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
