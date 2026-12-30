@@ -57,7 +57,6 @@ struct FormulaNode {
     place: CellRange = CellRange { top: 0, left: 0, bottom: 0, right: 0 }
     /// How many nodes lie below each other here.
     depth: u32 = 1
-    in_brackets: bool = false
 }
 
 struct FormulaReader {
@@ -152,7 +151,6 @@ priv fn FormulaReader.operand(mut r: FormulaReader, code: [u8], sheets: std.BTre
         node = r.expression(code, sheets, 1, depth + 1)?
         if r.peek(code) != ')' { fail NotWorkedOut { why: "its syntax" } }
         r.at += 1
-        r.nodes[node.to_u64()].in_brackets = true
     } else if c >= '0' && c <= '9' || c == '.' { node = r.number(code)? }
     else if c == '"' { node = r.text(code)? }
     else { node = r.name(code, sheets, depth)? }

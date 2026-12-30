@@ -96,7 +96,7 @@ priv fn FormulaWork.over_all(mut w: FormulaWork, f: FormulaFunction, first: u32)
         let one = RangeTally {}
         if n.part == .Cell || n.part == .Range { one = w.tally(n.sheet, n.place)? }
         else {
-            let v = w.value(node, false)?
+            let v = w.value(node)?
             match v.kind {
                 .Number => {
                     one.add(v.number)
@@ -144,10 +144,10 @@ priv fn FormulaWork.over_all(mut w: FormulaWork, f: FormulaFunction, first: u32)
     if all.several_errors { fail unlike() }
     if all.error is .Some(e) { return an_error(e) }
     match f {
-        .Sum => checked_sum(all.sum, all.size, all.inherits)?
+        .Sum => checked_sum(all.sum, all.size, all.whole, all.inherits)?
         .Average => {
             if all.numbers == 0 { return an_error(DIVISION_ERROR) }
-            let sum = checked_sum(all.sum, all.size, all.inherits)?
+            let sum = checked_sum(all.sum, all.size, all.whole, all.inherits)?
             a_number(sum.number / all.numbers.to_f64(), all.inherits)?
         }
         .Min => a_number(all.least, all.inherits)?
@@ -164,7 +164,7 @@ fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellV
         .SumProduct => w.sum_product(first)?
         .SumIf | .CountIf => w.over_fitting(f, first, second, third)?
         .Round => {
-            let v = w.value(first, true)?
+            let v = w.value(first)?
             let a = w.as_number(v)?
             let b = w.number_of(second)?
             if either_error(a, b)? is .Some(e) { return e }
@@ -178,7 +178,7 @@ fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellV
             a_number(d.to_f64(), a.inherits)?
         }
         .Abs | .Int | .Not => {
-            let given = w.value(first, false)?
+            let given = w.value(first)?
             // a text isn't taken for a truth value everywhere
             if f == .Not && given.kind == .Text { fail unlike() }
             let v = w.as_number(given)?
@@ -200,14 +200,14 @@ fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellV
             a_number(rest, a.inherits | b.inherits)?
         }
         .If => {
-            let c = w.value(first, false)?
+            let c = w.value(first)?
             if c.kind == .Error { return c }
             if c.kind == .Text { fail unlike() }
-            if c.number != 0.0 { w.value(second, false)? } else if third == NO_NODE { a_bool(false) } else { w.value(third, false)? }
+            if c.number != 0.0 { w.value(second)? } else if third == NO_NODE { a_bool(false) } else { w.value(third)? }
         }
         .IfError => {
-            let v = w.value(first, false)?
-            let r = if v.kind == .Error { w.value(second, false)? } else { v }
+            let v = w.value(first)?
+            let r = if v.kind == .Error { w.value(second)? } else { v }
             // Excel says that an empty cell gives an empty text here, but shows 0
             if r.kind == .Nothing { fail unlike() }
             r
@@ -217,7 +217,7 @@ fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellV
             let out = CellValue { kind: .Text }
             let node = first
             while node != NO_NODE {
-                let v = w.value(node, false)?
+                let v = w.value(node)?
                 // of several errors one would be the first
                 if v.kind == .Error { fail unlike() }
                 let t = w.as_text(v)?
@@ -259,7 +259,7 @@ priv fn FormulaWork.all_or_any(mut w: FormulaWork, all: bool, first: u32) -> Cel
             }
             w.spend(walk.steps)?
         } else {
-            let v = w.value(node, false)?
+            let v = w.value(node)?
             if v.kind == .Text || v.kind == .Nothing { fail unlike() }
             if v.kind == .Error {
                 let _ = either_error(error, v)?
@@ -285,6 +285,8 @@ priv fn same_shape(a: CellRange, b: CellRange) -> bool { a.bottom - a.top == b.b
 
 priv fn FormulaWork.sum_product(mut w: FormulaWork, first: u32) -> CellValue fails { NotWorkedOut } {
     let (sheet, place) = w.cells_of(first)?
+    // for Excel a text is 0 in a range, but an error in a single cell
+    if place.top == place.bottom && place.left == place.right { fail unlike() }
     let total = RangeTally {}
     let node = w.reader.nodes[first.to_u64()].next
     let others: Vec<(u32, CellRange)> = []
@@ -318,7 +320,7 @@ priv fn FormulaWork.sum_product(mut w: FormulaWork, first: u32) -> CellValue fai
         total.inherits = total.inherits | (v.inherits & OF_RESULTS)
     }
     w.spend(walk.steps)?
-    checked_sum(total.sum, total.size, total.inherits)?
+    checked_sum(total.sum, total.size, total.whole, total.inherits)?
 }
 
 /// What cells have to be like for SUMIF and COUNTIF.
@@ -371,7 +373,7 @@ priv fn FormulaWork.fits(mut w: FormulaWork, c: Criterion, v: CellValue) -> bool
 
 priv fn FormulaWork.over_fitting(mut w: FormulaWork, f: FormulaFunction, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
     let (sheet, place) = w.cells_of(first)?
-    let v = w.value(second, false)?
+    let v = w.value(second)?
     let c = w.criterion(v)?
     let (sum_sheet, sum_place) = if third == NO_NODE { (sheet, place) } else { w.cells_of(third)? }
     if !same_shape(place, sum_place) { fail unlike() }
@@ -402,18 +404,18 @@ priv fn FormulaWork.over_fitting(mut w: FormulaWork, f: FormulaFunction, first: 
     // empty cells are unlike anything too
     let all = (place.bottom - place.top + 1).to_u64() * (place.right - place.left + 1).to_u64()
     if c.part == .NotEqual && total.filled < all { fail unlike() }
-    if f == .CountIf { a_number(count.to_f64(), 0)? } else { checked_sum(total.sum, total.size, total.inherits)? }
+    if f == .CountIf { a_number(count.to_f64(), 0)? } else { checked_sum(total.sum, total.size, total.whole, total.inherits)? }
 }
 
 /// A whole number of at least `least`, such as the count of letters that LEFT takes.
 priv fn FormulaWork.count_of(mut w: FormulaWork, node: u32, least: f64) -> u64 fails { NotWorkedOut } {
-    let v = w.value(node, false)?
+    let v = w.value(node)?
     if v.kind != .Number || v.number < least || v.number > 2e6 || v.number.floor() != v.number { fail unlike() }
     v.number.to_u64()
 }
 
 priv fn FormulaWork.of_text(mut w: FormulaWork, f: FormulaFunction, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
-    let v = w.value(first, false)?
+    let v = w.value(first)?
     let (from, count) = (0u64, 1u64)
     if f == .Mid {
         from = w.count_of(second, 1.0)? - 1
@@ -462,14 +464,14 @@ priv fn continues_letter(c: u8) -> bool { c >= 0x80 && c < 0xC0 }
 
 /// What is looked for exactly. A text that could be a number finds other things in LibreOffice.
 priv fn FormulaWork.key(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
-    let v = w.value(node, false)?
+    let v = w.value(node)?
     if v.inherits & FROM_EMPTY != 0 { fail unlike() }
     if v.kind == .Number || v.kind == .Error || v.kind == .Text && means_itself(w.text_of(v)) { v } else { fail unlike() }
 }
 
 /// Fails unless a node says FALSE or 0: other ways to look something up need sorted cells.
 priv fn FormulaWork.need_exact(mut w: FormulaWork, node: u32) fails { NotWorkedOut } {
-    let v = w.value(node, false)?
+    let v = w.value(node)?
     if v.kind != .Number && v.kind != .Bool || v.number != 0.0 { fail NotWorkedOut { why: "how it looks for a value" } }
 }
 
@@ -598,7 +600,7 @@ priv fn FormulaWork.matched(mut w: FormulaWork, first: u32, second: u32, third: 
 priv fn FormulaWork.indexed(mut w: FormulaWork, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
     let (sheet, place) = w.cells_of(first)?
     // such as #N/A from MATCH
-    let v = w.value(second, false)?
+    let v = w.value(second)?
     if v.kind == .Error && third == NO_NODE && (place.left == place.right || place.top == place.bottom) { return v }
     let row = w.count_of(second, 1.0)?
     let column: u64 = 1

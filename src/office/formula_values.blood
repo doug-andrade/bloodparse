@@ -43,8 +43,6 @@ fn unlike() -> NotWorkedOut { NotWorkedOut { why: "where Excel and LibreOffice d
 /// What two numbers may differ by, for their size, and still be the same number that was worked out in two ways. Excel
 /// and LibreOffice then take them for equal, but not in the same cases.
 priv const NEARLY: f64 = 5.7e-14
-/// Both do up to here.
-priv const SURELY_EQUAL: f64 = 1.7e-15
 /// Whole numbers up to this have no rounding errors.
 priv const EXACT: f64 = 1e14
 
@@ -59,9 +57,10 @@ fn same_number(a: f64, b: f64) -> bool fails { NotWorkedOut } {
     false
 }
 
-/// A sum of numbers whose sizes add up to `size`. One that is nearly nothing may be only what rounding left over.
-fn checked_sum(sum: f64, size: f64, inherits: u8) -> CellValue fails { NotWorkedOut } {
-    if sum != 0.0 && !is_whole(size) && sum.abs() < NEARLY * size { fail unlike() }
+/// A sum of numbers whose sizes add up to `size`, and that are all `whole` or not. One that is nearly nothing may be only what
+/// rounding left over: Excel makes some of them 0 and keeps others.
+fn checked_sum(sum: f64, size: f64, whole: bool, inherits: u8) -> CellValue fails { NotWorkedOut } {
+    if sum != 0.0 && !(whole && is_whole(size)) && sum.abs() < NEARLY * size { fail unlike() }
     a_number(sum, inherits)?
 }
 
@@ -93,9 +92,8 @@ fn FormulaWork.cell_value(mut w: FormulaWork, sheet: u32, row: u32, column: u32)
     w.held_value(w.book.sheets[at].cells[k])?
 }
 
-/// The value of a node. `last` is true for a sum whose result is shown as it is or gets rounded: what rounding errors leave
-/// of nothing is 0 there.
-fn FormulaWork.value(mut w: FormulaWork, node: u32, last: bool) -> CellValue fails { NotWorkedOut } {
+/// The value of a node.
+fn FormulaWork.value(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
     let n = w.reader.nodes[node.to_u64()]
     match n.part {
         .Number => a_number(n.number, 0)?
@@ -120,18 +118,18 @@ fn FormulaWork.value(mut w: FormulaWork, node: u32, last: bool) -> CellValue fai
             if v.kind == .Error { return v }
             if n.part == .Minus { a_number(-v.number, v.inherits)? } else { a_number(v.number / 100.0, v.inherits | FROM_PERCENT)? }
         }
-        .Plus => w.value(n.first, false)?
-        .Add | .Subtract | .Multiply | .Divide | .Power => w.calculated(n, last && !n.in_brackets)?
+        .Plus => w.value(n.first)?
+        .Add | .Subtract | .Multiply | .Divide | .Power => w.calculated(n)?
         .Join => {
-            let a = w.value(n.first, false)?
-            let b = w.value(w.reader.nodes[n.first.to_u64()].next, false)?
+            let a = w.value(n.first)?
+            let b = w.value(w.reader.nodes[n.first.to_u64()].next)?
             if either_error(a, b)? is .Some(e) { return e }
             let (x, y) = (w.as_text(a)?, w.as_text(b)?)
             w.joined(x, y)?
         }
         .Equal | .NotEqual | .Less | .LessOrEqual | .More | .MoreOrEqual => {
-            let a = w.value(n.first, false)?
-            let b = w.value(w.reader.nodes[n.first.to_u64()].next, false)?
+            let a = w.value(n.first)?
+            let b = w.value(w.reader.nodes[n.first.to_u64()].next)?
             if either_error(a, b)? is .Some(e) { return e }
             a_bool(w.compared(n.part, a, b)?)
         }
@@ -149,7 +147,7 @@ fn either_error(a: CellValue, b: CellValue) -> Option<CellValue> fails { NotWork
 
 /// The value of a node as a number, or an error.
 fn FormulaWork.number_of(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
-    let v = w.value(node, false)?
+    let v = w.value(node)?
     w.as_number(v)?
 }
 
@@ -213,7 +211,7 @@ priv fn same_text(a: [u8], b: [u8]) -> bool fails { NotWorkedOut } {
     false
 }
 
-priv fn FormulaWork.calculated(mut w: FormulaWork, n: FormulaNode, last: bool) -> CellValue fails { NotWorkedOut } {
+priv fn FormulaWork.calculated(mut w: FormulaWork, n: FormulaNode) -> CellValue fails { NotWorkedOut } {
     let a = w.number_of(n.first)?
     let b = w.number_of(w.reader.nodes[n.first.to_u64()].next)?
     if either_error(a, b)? is .Some(e) { return e }
@@ -222,9 +220,7 @@ priv fn FormulaWork.calculated(mut w: FormulaWork, n: FormulaNode, last: bool) -
     match n.part {
         .Add | .Subtract => {
             let r = if n.part == .Add { x + y } else { x - y }
-            // 0.3-0.1-0.2 is 0 for both if nothing is done with it
-            if last && r.abs() <= SURELY_EQUAL * std.num.max(x.abs(), y.abs()) { return a_number(0.0, both)? }
-            checked_sum(r, std.num.max(x.abs(), y.abs()), both)?
+            checked_sum(r, std.num.max(x.abs(), y.abs()), is_whole(x) && is_whole(y), both)?
         }
         .Multiply => not_lost(x * y, x == 0.0 || y == 0.0, both & FROM_FORMAT)?
         .Divide => if y == 0.0 { an_error(DIVISION_ERROR) } else { not_lost(x / y, x == 0.0, both & FROM_FORMAT)? }
@@ -236,12 +232,16 @@ priv fn FormulaWork.calculated(mut w: FormulaWork, n: FormulaNode, last: bool) -
     }
 }
 
-/// Small whole powers are multiplied out, which is exact where the result is.
+/// Whole powers are made by squaring, as in Excel: (1-0.0000012)^80001 has the same last digits only that way.
 priv fn powered(x: f64, y: f64) -> f64 {
-    if y < 0.0 || y > 8.0 || y.floor() != y { return x.pow(y) }
-    let v = 1.0f64
-    for _ in 0..y.to_u64() { v *= x }
-    v
+    if y.floor() != y || y.abs() > 2147483647.0 { return x.pow(y) }
+    let (v, square, left) = (1.0f64, x, y.abs().to_u64())
+    while left > 0 {
+        if left % 2 == 1 { v *= square }
+        square *= square
+        left /= 2
+    }
+    if y < 0.0 { 1.0 / v } else { v }
 }
 
 priv fn FormulaWork.compared(mut w: FormulaWork, part: FormulaPart, a: CellValue, b: CellValue) -> bool fails { NotWorkedOut } {

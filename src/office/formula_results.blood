@@ -200,7 +200,7 @@ priv fn FormulaWork.push_needed(mut w: FormulaWork, mut waiting: Vec<u32>) fails
 /// Works out the formula that was read, and puts its result in the cell.
 priv fn FormulaWork.finish(mut w: FormulaWork, f: HeldFormula, root: u32, formats: CellFormats) fails { NotWorkedOut } {
     let start = w.book.text.len()
-    let v = w.value(root, true)?
+    let v = w.value(root)?
     let at = f.sheet.to_u64()
     let .Some(k) = w.book.sheets[at].find(f.row, f.column.to_u32()) else { fail NotWorkedOut { why: "a cell" } }
     let cell = w.book.sheets[at].cells[k]

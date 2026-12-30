@@ -1,4 +1,5 @@
-/// Formulas in small workbooks made up here. What they expect was compared with LibreOffice, and with what Excel documents.
+/// Formulas in small workbooks made up here. What they expect was compared with LibreOffice, and with what Excel
+/// documents and saves.
 namespace bloodparse;
 
 /// The cells that the formulas below use: numbers in A, texts in B, other things in C, formats in D.
@@ -87,7 +88,7 @@ test "sums and counts" {
     // Excel adds one number after the other, and keeps what that loses, also from one range to the next
     check_lines(["SUM(1000.1,0.3,-1000) -> 0.399999999999977", "1000.1+0 -> 1000.1", "0.3+0 -> 0.3", "-1000+0 -> -1000", "0.1+0 -> 0.1", "SUM(A12:A14) -> 0.399999999999977", "SUM(A15,A12:A14) -> 0.5", "AVERAGE(A12:A14) -> 0.133333333333326"])
     // TRUE counts for LibreOffice only, and of two errors each gives another
-    check_refused(["SUM(C1)", "COUNT(A1:C1)", "SUM(C2:C6)", "SUM(TRUE)", "SUM(\"5\")", "SUM(0.1,0.2,-0.3)", "SUM((A1:A2,A3))"])
+    check_refused(["SUM(C1)", "COUNT(A1:C1)", "SUM(C2:C6)", "SUM(TRUE)", "SUM(\"5\")", "SUM(0.1,0.2,-0.3)", "SUM(-0.9,-0.1,0.7,0.3)", "0.1+0.2-0.3", "ROUND(0.1+0.2-0.3,2)", "SUMPRODUCT(B1:B1,A1:A1)", "SUM((A1:A2,A3))"])
 }
 
 test "sums over some cells" {
@@ -103,7 +104,7 @@ test "sums over some cells" {
 
 test "rounding" {
     check_lines([
-        "ROUND(1.005,2) -> 1.01", "ROUND(-2.5,0) -> -3", "ROUND(1234.5,-2) -> 1200", "ROUND(0.37*50*0.19,2) -> 3.52", "ROUND(0.1+0.2-0.3,2) -> 0", "ROUND(B1,1) -> #VALUE!", "ABS(-3.5) -> 3.5"
+        "ROUND(1.005,2) -> 1.01", "ROUND(-2.5,0) -> -3", "ROUND(1234.5,-2) -> 1200", "ROUND(0.37*50*0.19,2) -> 3.52", "ROUND(B1,1) -> #VALUE!", "ABS(-3.5) -> 3.5"
         "INT(-1.5) -> -2", "INT(7) -> 7", "MOD(7,3) -> 1", "MOD(-7,3) -> 2", "MOD(7,-3) -> -2", "MOD(5.5,2) -> 1.5", "MOD(5,0) -> #DIV/0!", "MOD(6,3) -> 0"
     ])
     check_refused(["INT(2.9999999999999996)", "MOD(0.3,0.1)", "MOD(10^12,7)", "ROUND(1,1.5)", "ROUND(1,)"])
@@ -180,6 +181,8 @@ test "where the 15 digits that Excel keeps matter" {
     check_lines(["\"123456789.012345\"+0 -> 123456789.012345", "ROUND(1.255*100,1) -> 125.5", "ROUND(1.5*0.19,2) -> 0.29"])
     // 0.99999537037037045, whose shortest text ends in 705, and 0.0669000860837423
     check_lines(["86399.6/86400 -> 0.99999537037037", "43259.96/86400 -> 0.500693981481481", "4/3 -> 1.33333333333333", "2/3 -> 0.666666666666667"])
+    // squared again and again, as Excel does: 34741877.3576745 in a real workbook, and 34741877.3568563 in other ways
+    check_lines(["1.1^10 -> 2.5937424601", "2^-3 -> 0.125", "(-2)^3 -> -8", "9^0.5 -> 3", "((1-0.0000012)^80001-0.9)*10^12 -> 8462873579.71831"])
     // 501.49999999999994, and results too small for a number
     check_refused(["ROUND(5.015*100,0)", "0.12345678901234567", "\"1234567890123456\"+0", "2^-5000", "10^-200*10^-200", "NOT(\"1\")"])
 }
