@@ -70,7 +70,7 @@ OCR is on by default and reads only the pages that need it, so scans need no opt
   at the picture then.
 - OCR makes mistakes: a comma that is lost or became a point, `§` for `$`, `1` for `l`. Check that sums add up, and check amounts, dates and names
   against a screenshot, or say that they come from OCR.
-- A warning on stderr, or in `warnings` of the JSON, names pages that OCR was unsure of or could hardly read, which versions up to 0.1.0
+- A warning on stderr, or in `warnings` of the JSON, names pages that OCR was unsure of or could hardly read, which versions up to 0.1.1
   don't give. Look at a screenshot of those pages before you use their text. A page without a warning can still have mistakes.
 - `--dpi 300` can help with small print. It also makes other mistakes, so check again.
 
