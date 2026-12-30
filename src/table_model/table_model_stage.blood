@@ -72,49 +72,54 @@ priv fn without_extension(path: str) -> str {
     if end <= start + 1 { path.clone() } else { path[0..end - 1].clone() }
 }
 
+/// So many drawn pages are kept as they are, at most. Their pictures are made while the model runs, when every core has work.
+/// Before that, OCR needs the cores.
+const MOST_DRAWN_PAGES: u64 = 16
+
 /// What the model needs of `pages`, which were read from `doc` before. Without `pictures`, those are left to
-/// `add_pictures`. `image` is whether the model looks at the page itself, not only at its lines. The pictures are worked on by
-/// `workers` tasks.
+/// `add_pictures`. `image` is whether the model looks at the page itself, not only at its lines. `workers` tasks make the
+/// pictures of pages that would be too many to keep.
 pub fn table_inputs(doc: Doc, pages: [Page], pictures: bool, image: bool, workers: u64) -> Vec<TableInput> needs { Pdfium, std.tasks.Tasks } {
     let out: Vec<TableInput> = []
-    let drawn: Vec<DrawnInput> = []
     for p in pages {
         let .Some(page) = Pdfium.load_page(doc, (p.page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
         if table_input(page, p.page_number) is .Some(found) {
             found.wants_image = image
+            if pictures {
+                found.wants_picture = false
+                found.drawn = draw_for_model(page)
+            }
             out.push(found)
-            if pictures { drawn.push(DrawnInput { at: out.len() - 1, page: draw_for_model(page) }) }
+            make_room(mut out, workers)
         }
-        if drawn.len() >= workers { put_pictures(mut out, mut drawn) }
     }
-    put_pictures(mut out, mut drawn)
     out
 }
 
-/// The drawn page of an input.
-priv struct DrawnInput { at: u64, page: Option<GreyPage> }
-
-/// Gives the inputs the pictures made of `drawn`, one task for each, and empties it.
-priv fn put_pictures(mut inputs: Vec<TableInput>, mut drawn: Vec<DrawnInput>) needs { std.tasks.Tasks } {
-    let made: Vec<Option<PagePicture>> = std.tasks.for_n_bounded(drawn.len(), std.num.max(drawn.len(), 1)) { i => if drawn[i].page is .Some(g) { .Some(page_picture(g, inputs[drawn[i].at].wants_image)) } else { .None } }
+/// Makes the pictures of the drawn pages once there are `MOST_DRAWN_PAGES` of them, and lets go of the pages.
+fn make_room(mut inputs: Vec<TableInput>, workers: u64) needs { std.tasks.Tasks } {
+    let drawn: Vec<u64> = []
+    for i in 0..inputs.len() { if inputs[i].drawn.is_some() { drawn.push(i) } }
+    if drawn.len() < MOST_DRAWN_PAGES { return }
+    let made: Vec<Option<PagePicture>> = std.tasks.for_n_bounded(drawn.len(), std.num.max(workers, 1)) { i => inputs[drawn[i]].page_picture() }
     let k: u64 = 0
     for p in move made {
-        inputs[drawn[k].at].wants_picture = false
-        inputs[drawn[k].at].picture = p
+        inputs[drawn[k]].picture = p
+        inputs[drawn[k]].drawn = .None
         k += 1
     }
-    drawn.clear()
 }
 
-/// Adds the pictures of the pages up to number `last` that lack one, from `doc`, which was opened anew.
-pub fn add_pictures(doc: Doc, mut inputs: Vec<TableInput>, last: u64) needs { Pdfium } {
-    for input in mut inputs {
-        if input.page_number > last || !input.wants_picture { continue }
-        input.wants_picture = false
-        let .Some(page) = Pdfium.load_page(doc, (input.page_number - 1).to_i32()) else { continue }
+/// Draws the pages up to number `last` that weren't yet, from `doc`, which was opened anew. `workers` as for `table_inputs`.
+pub fn add_pictures(doc: Doc, mut inputs: Vec<TableInput>, last: u64, workers: u64) needs { Pdfium, std.tasks.Tasks } {
+    for i in 0..inputs.len() {
+        if inputs[i].page_number > last || !inputs[i].wants_picture { continue }
+        inputs[i].wants_picture = false
+        let .Some(page) = Pdfium.load_page(doc, (inputs[i].page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
-        if draw_for_model(page) is .Some(g) { input.picture = .Some(page_picture(g, input.wants_image)) }
+        inputs[i].drawn = draw_for_model(page)
+        make_room(mut inputs, workers)
     }
 }
 

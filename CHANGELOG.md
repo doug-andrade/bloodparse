@@ -47,7 +47,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   benchmark take 27 to 57% of the processor time to plain text, and 500 other real files 59% (72% to Markdown). Small files that our
   reader has to leave to PDFium take about 5% longer. `pdfReader: "pdfium"` goes back to PDFium
 - Table models and ocria-nano take less processor time and memory, with the same output: a scanned page of the tests went from 1.7 to
-  1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a table model from 470 to 350 MB
+  1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a made-up table model from 345 to 212 MB
 - On Linux, `batch-parse` reads small files at once by itself in folders of 300 files or more, for 2 to 4 MB more memory. 500 PDFs of a
   few pages to Markdown took 0.8 s in place of 2.3 on 4 cores. Folders of longer files take as long as before
 - A PDF with the same logo, or note in the margin that is a picture, on page after page isn't read by the built-in OCR for it on each:

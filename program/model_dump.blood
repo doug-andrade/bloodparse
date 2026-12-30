@@ -35,7 +35,7 @@ priv fn rule_numbers(rules: Vec<[f32; 3]>) -> Vec<Vec<f32>> { rules.map { r => [
 fn read_facts(input: TableInput) -> ReadFacts {
     let rules: Option<Vec<Vec<Vec<f32>>>> = .None
     let image: Option<ImageFacts> = .None
-    if input.picture is .Some(p) {
+    if input.page_picture() is .Some(p) {
         rules = .Some([rule_numbers(p.rules.across), rule_numbers(p.rules.down)])
         if p.image is .Some(m) { image = .Some(ImageFacts { width: m.width, height: m.height, scale: m.scale, pixels: pixel_hash(m.data) }) }
     }

@@ -109,3 +109,36 @@ test "a page's picture is made only for a model that looks at it" {
     assert lines_only.image.is_none()
     assert lines_only.rules.across == drawn_rules(g).across
 }
+
+/// An input whose page is drawn, but for the one of page 4.
+priv fn drawn_input(i: u64) -> TableInput {
+    TableInput { page_number: i + 1, units: [], width: 60.0, height: 50.0, is_ocr: true, wants_picture: false, wants_image: i % 2 == 0, drawn: if i == 3 { .None } else { .Some(specked_page(130, 97, i)) } }
+}
+
+test "drawn pages are kept until there are too many, and their pictures are the same either way" {
+    provide { std.tasks.PoolTasks } {
+        let inputs: Vec<TableInput> = []
+        for i in 0..MOST_DRAWN_PAGES {
+            inputs.push(drawn_input(i))
+            make_room(mut inputs, 3)
+            // the page that couldn't be drawn doesn't count
+            assert inputs.all { t => t.picture.is_none() }
+        }
+        inputs.push(drawn_input(MOST_DRAWN_PAGES))
+        make_room(mut inputs, 3)
+        assert inputs.all { t => t.drawn.is_none() }
+        for i in 0..inputs.len() {
+            if i == 3 {
+                assert inputs[i].page_picture().is_none()
+                continue
+            }
+            let (kept, made) = (drawn_input(i).page_picture(), inputs[i].page_picture())
+            assert kept.is_some() && made.is_some()
+            if kept is .Some(k) && made is .Some(m) {
+                assert k.rules.across == m.rules.across && k.rules.down == m.rules.down
+                assert m.image.is_some() == (i % 2 == 0)
+                assert k.image.map { move v => v.data } == m.image.map { move v => v.data }
+            }
+        }
+    }
+}

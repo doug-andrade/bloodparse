@@ -231,14 +231,14 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
 }
 
 /// Adds the pictures of the pages before `pages[at]`. Always `.None`.
-priv fn add_passed_pictures(input: PdfInput, pages: [Page], at: u64, config: LiteParseConfig, mut inputs: Vec<TableInput>) -> Option<OcrPage> needs { Pdfium } fails { ParseError } {
+priv fn add_passed_pictures(input: PdfInput, pages: [Page], at: u64, config: LiteParseConfig, mut inputs: Vec<TableInput>) -> Option<OcrPage> needs { Pdfium, std.tasks.Tasks } fails { ParseError } {
     if at == 0 { return .None }
     let last = pages[at - 1].page_number
     if !(inputs.any { t => t.wants_picture && t.page_number <= last }) { return .None }
     defer keep(input)
     let doc = open_document(input, config)?
     defer Pdfium.close(doc)
-    add_pictures(doc, mut inputs, last)
+    add_pictures(doc, mut inputs, last, config.model_workers(std.tasks.Tasks.width()))
     .None
 }
 
