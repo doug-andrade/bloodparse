@@ -623,7 +623,7 @@ priv fn cells_of_row(t: TextLevels, from: u64, to: u64) -> Vec<PlacedCell> {
 }
 
 /// Reads the words in a box as a table, in the way that costs least.
-priv fn read_whole(mut page: WholePage, box: RectF) -> Option<TextReading> {
+priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3) -> Option<TextReading> {
     let own = page.own.filter { w => is_word_in(page.words[w], box) }
     if own.len() < 6 || own.len() > MOST_WHOLE_WORDS { return .None }
     let rules = page.rules.filter { r => r.at > box.top - 3.0 && r.at < box.bottom + 3.0 }
@@ -635,7 +635,7 @@ priv fn read_whole(mut page: WholePage, box: RectF) -> Option<TextReading> {
     let looks_before = page.looks
     let high = letters_high(page.words, own)
     let lines = pieces_of_words(page, own)
-    if lines.len() < 3 || lines.len() > MOST_WHOLE_LINES || high <= 0.0 { return .None }
+    if lines.len() < least_lines || lines.len() > MOST_WHOLE_LINES || high <= 0.0 { return .None }
     let pieces = lines.fold(0u64) { n, l => n + l.len() }
     page.looks += pieces * pieces
     if page.looks > MOST_WHOLE_LOOKS { return .None }

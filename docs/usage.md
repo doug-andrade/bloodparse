@@ -140,6 +140,9 @@ Extras come with `--extract-annotations`, `--extract-form-fields`, `--extract-st
 `--extract-vector-graphics`, `--extract-xfa-packets`, `--extract-content-bounds`, `--extract-text-metadata` and
 `--extract-images --image-output-dir DIR`. `--complexity` adds what `is-complex` says of each page. All but the image files are in the JSON.
 
+`--new-tables` finds tables in a new way that is being tried out, and what it gives can change with each version. Only the command
+line has it. It finds more tables of text, and still misses some that are found without it.
+
 `--extract-blocks`, with `--format json`, lists the blocks of each page: headings, paragraphs, list items, tables with a box for
 each cell, code, rules and figures. Each has its box and the places in `text_items` of the text it was read from. They are
 the blocks that the Markdown is written from.

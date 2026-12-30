@@ -52,6 +52,7 @@ priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: V
         chrome: page_chrome(page, rules.body, config.keep_headers_footers)
         outline: outline.filter { o => o.page_index >= 0 && o.page_index.to_u64() + 1 == page.page_number }
         image_mode: config.image_mode
+        new_tables: config.new_tables
     }
     // finding the blocks takes the lines, which others may still read
     let kept = if config.pages_unused && !config.extract_blocks { [] } else { page.projected_lines.clone() }

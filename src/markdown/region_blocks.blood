@@ -27,6 +27,8 @@ pub struct PageRules {
     is_turned: bool
     /// The page's horizontal rules.
     drawn: Vec<Rect> = []
+    /// Whether `leftover_tables` has looked for tables, so that LiteParse's ways aren't needed.
+    new_tables: bool = false
 }
 
 /// No rule or figure stands so many rows above a table or closer: its header may be there.
@@ -133,7 +135,9 @@ pub fn note_block(note: Cell) -> PositionedBlock {
 
 /// The tables of a region, and those that the learned model denies. `known` are those found while
 /// its rows were joined, if they were.
-priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, segs: RuleSegments, known: Option<Vec<TableRun>>) -> (Vec<TableRun>, Vec<TableRun>) {
+priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, known: Option<Vec<TableRun>>) -> (Vec<TableRun>, Vec<TableRun>) {
+    if rules.new_tables { return ([], []) }
+    let segs = rules.segs
     let ruled = detect_ruled_tables(lines, segs, page.page_width, page.page_height)
     let borderless: Vec<TableRun> = []
     if known is .Some(runs) && (runs.all { r => r.start < r.end && r.end <= lines.len() }) {
@@ -255,10 +259,10 @@ priv fn level_by_size(lines: Vec<ProjectedLine>, i: u64, above: Option<u64>, siz
 /// The blocks of the region with `lines`. `interruptions` are those beside them, from the top, and
 /// `known` its tables if they were found before.
 pub fn classify_region(own_lines: Vec<ProjectedLine>, move interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, known: Option<Vec<TableRun>>) -> Vec<PositionedBlock> {
-    let (runs, denied) = region_tables(own_lines, page, rules.segs, known)
+    let (runs, denied) = region_tables(own_lines, page, rules, known)
     for r in denied {
         // lists side by side are read one after the other
-        if lists_side_by_side(own_lines, r) is .Some(lines) { return lines_to_blocks(lines, region_tables(lines, page, rules.segs, .None).0, interruptions, page, rules) }
+        if lists_side_by_side(own_lines, r) is .Some(lines) { return lines_to_blocks(lines, region_tables(lines, page, rules, .None).0, interruptions, page, rules) }
     }
     lines_to_blocks(own_lines, runs, interruptions, page, rules)
 }

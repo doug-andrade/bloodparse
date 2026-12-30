@@ -14,6 +14,8 @@ pub struct BlockOptions {
     /// The bookmarks that point at the page.
     outline: Vec<OutlineTarget> = []
     image_mode: ImageMode = .Placeholder
+    /// Whether tables are found by `leftover_tables` in place of LiteParse's ways.
+    new_tables: bool = false
 }
 
 /// How many cut tables are put together again on one page.
@@ -300,6 +302,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         is_toc
         is_turned
         drawn
+        new_tables: options.new_tables
     }
     let learned = place_model_tables(page, lines)
     lines = without_lines(lines, learned.used)
@@ -308,6 +311,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let parts = pages_of_words(words, page.page_width)
     let gutter = parts[0].gutter
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
+    if rules.new_tables { add_leftover_tables(mut found, page, parts) }
     let tables = std.mem.take(mut learned.found)
     let known_footers = footers.len()
     if !found.is_empty() {
@@ -360,7 +364,8 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     for g in grids { for w in g.words { closed.insert(w) } }
     grids.append_move(ruled_row_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words).filter { t => !(t.words.any { w => closed.contains(w) }) })
     if found.is_empty() && other.is_empty() && grids.is_empty() { return ([], .None) }
-    let blocks = classify_lines(lines.clone(), page, rules, image_mode, gutter, [], mut seen)
+    // the new way has no other tables to compare with
+    let blocks = if rules.new_tables { [] } else { classify_lines(lines.clone(), page, rules, image_mode, gutter, [], mut seen) }
     // a closed grid says where its table's cells are, so no other table takes text from it
     if !grids.is_empty() {
         let (new, taken) = sorted_grids(grids, blocks, found, other)
@@ -380,7 +385,7 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     }
     found.append_move(grids)
     for i in 0..found.len() { take_leaders(mut found[i], parts[0].words) }
-    (found, .Some(blocks))
+    (found, if rules.new_tables { .None } else { .Some(blocks) })
 }
 
 /// Whether two tables stand closer than two lines of text, one above the other.
@@ -432,12 +437,12 @@ priv fn seen_as(seen: Vec<SeenRegion>, lines: Vec<ProjectedLine>) -> Option<u64>
 
 /// The blocks of the lines, with `tables` among them. Regions in `seen` were read before with the same rules, and the others are added.
 priv fn classify_lines(move lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, image_mode: ImageMode, gutter: Option<PageGutter>, move given: Vec<Interruption>, mut seen: Vec<SeenRegion>) -> Vec<PositionedBlock> {
-    let global = tables_across_regions(lines, page, rules.segs)
+    let global = if rules.new_tables { GlobalTables {} } else { tables_across_regions(lines, page, rules.segs) }
     lines = without_lines(lines, global.used)
     let tables = std.mem.take(mut global.found)
     tables.append_move(given)
     let joined: Vec<JoinedRows> = []
-    if !rules.is_toc {
+    if !rules.is_toc && !rules.new_tables {
         let (whole, found) = join_cut_tables(lines, gutter)
         lines = whole
         joined = found

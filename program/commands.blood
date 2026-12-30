@@ -81,6 +81,8 @@ struct ParseCommand {
     extract_structure_tree: bool
     /// Include each page's classified layout blocks (headings, paragraphs, list items, tables with a box for each cell, code, rules, figures) with their boxes, in reading order
     extract_blocks: bool
+    /// Find tables in a new way that is being tried out. The output can change with each version
+    new_tables: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -159,6 +161,8 @@ struct BatchParseCommand {
     extract_structure_tree: bool
     /// Include each page's classified layout blocks (headings, paragraphs, list items, tables with a box for each cell, code, rules, figures) with their boxes, in reading order
     extract_blocks: bool
+    /// Find tables in a new way that is being tried out. The output can change with each version
+    new_tables: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -373,6 +377,7 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         extract_form_fields: c.extract_form_fields
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
+        new_tables: c.new_tables
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity
@@ -413,6 +418,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         extract_form_fields: c.extract_form_fields
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
+        new_tables: c.new_tables
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity

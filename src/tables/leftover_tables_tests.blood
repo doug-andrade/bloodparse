@@ -1,0 +1,48 @@
+/// Tests of our own, for tables of text that are found without LiteParse's steps. Characters are 5 points wide here.
+namespace bloodparse;
+
+/// The rows of the tables that are found in lines, as "a | b". Each line has its height and its pieces.
+priv fn leftover_rows(lines: [(f32, Vec<(str, f32)>)]) -> Vec<Vec<str>> {
+    let page = page_of(lines.to_vec().map { l => pieces_line(l.0, l.1) })
+    let found: Vec<NumberTable> = []
+    add_leftover_tables(mut found, page, number_pages(page.projected_lines, 612.0))
+    found.map { t => (plain_rows(t.block.block) ?? []).map { row => std.text.join(row_of_texts(row), " | ") } }
+}
+
+test "a table of text without lines is found, with a cell of two lines" {
+    assert leftover_rows([
+        (100.0, [("Name", 72.0), ("Office", 200.0), ("Town", 340.0)])
+        (118.0, [("Jo Smith", 72.0), ("President of", 200.0), ("Portland", 340.0)])
+        (130.0, [("the board", 200.0)])
+        (148.0, [("Al Jones", 72.0), ("Director", 200.0), ("San Mateo", 340.0)])
+        (166.0, [("Bo Lee", 72.0), ("Clerk", 200.0), ("Salem", 340.0)])
+    ]) == [["Name | Office | Town", "Jo Smith | President of the board | Portland", "Al Jones | Director | San Mateo", "Bo Lee | Clerk | Salem"]]
+}
+
+test "a table of two lines is found where it has three columns" {
+    assert leftover_rows([
+        (100.0, [("Year", 72.0), ("Approved", 200.0), ("Effective", 340.0)])
+        (114.0, [("Third", 72.0), ("November", 200.0), ("April", 340.0)])
+    ]) == [["Year | Approved | Effective", "Third | November | April"]]
+}
+
+test "running text in two columns is no table" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..8u64 {
+        lines.push((100.0 + 12.0 * i.to_f32(), [
+            ("the seller keeps parts ready for the buyer and", 60.0)
+            ("no other party may ask for them before the end", 320.0)
+        ]))
+    }
+    lines[3].1[0].0 = "of each month, which the buyer has to pay for"
+    assert leftover_rows(lines) == []
+}
+
+test "names with a colon and what they stand for are no table" {
+    assert leftover_rows([
+        (100.0, [("State:", 72.0), ("Texas", 200.0)])
+        (114.0, [("Kind of filing:", 72.0), ("New", 200.0)])
+        (128.0, [("Company:", 72.0), ("Monitor Life", 200.0)])
+        (142.0, [("Product:", 72.0), ("Group health", 200.0)])
+    ]) == []
+}
