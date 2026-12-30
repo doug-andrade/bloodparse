@@ -3,10 +3,14 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.1.1 - 2026-12-30
+## Unreleased
 
 ### Added
 - `--new-tables`, a new way to find tables that is being tried out. It is off unless asked for
+
+## 0.1.1 - 2026-12-30
+
+### Added
 - `BloodParse` is the main name of the class in the Python, Node and browser packages. `LiteParse` keeps working: it is the same
   class
 - A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
