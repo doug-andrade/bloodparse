@@ -144,7 +144,7 @@ test "formulas of an old workbook" {
     assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(d) && d.unsaved == 1
     // LibreOffice doesn't ask for it
     push_record(mut m.book, 0x5C, b"\x04\x00\x00Calc    ")
-    assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(calc) && calc.unsaved == 2
+    assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(calc) && calc.unsaved == 2 && calc.pages[0].content.ends_with("\n\n| =? | =? |\n|---|---|\n")
 }
 
 test "hidden places, links, shapes and comments of an old workbook" {
