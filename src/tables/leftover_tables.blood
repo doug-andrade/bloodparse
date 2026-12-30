@@ -26,6 +26,8 @@ const MOST_WORDY_COST: f32 = 0.4
 const MOST_LOOSE_COST: f32 = 1.0
 /// From how many words on a cell over many columns is a text of its own.
 const LEFT_LONG_TEXT: u64 = 14
+/// What a line costs at most in a table that takes the place of others.
+const MOST_JOINED_COST: f32 = 0.5
 /// The most tables to fill in on a page.
 const MOST_FORMS: u64 = 20
 /// How often lines are parted again.
@@ -333,7 +335,7 @@ priv fn empty_form(rules: Vec<Rule>, lines: Vec<Vec<TextPiece>>, above: Rule, hi
 }
 
 /// The tables among the words of `page` that aren't `gone`. The boxes `taken` have tables already.
-priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), items: Vec<TextItem>, least_columns: u64) -> Vec<NumberTable> {
+priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), items: Vec<TextItem>, least_columns: u64, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = []) -> Vec<NumberTable> {
     let own: Vec<u64> = []
     for row in page.rows { for p in row { for w in p.words { if !gone[w] { own.push(w) } } } }
     own = without_dot_runs(page.words, own)
@@ -358,7 +360,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     while !left.is_empty() {
         let s = left[left.len() - 1]
         left.truncate(left.len() - 1)
-        if s.to < s.from + 2 { continue }
+        if s.to < s.from + 2 || (!known.is_empty() && !has_more_beside(lines, s.from, s.to, known)) { continue }
         let words: Vec<u64> = []
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
         state.own = words
@@ -377,6 +379,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
                 continue
             }
         }
+        if r.cost > most_cost * r.lines.to_f32() { continue }
         let .Some(t) = table_of_reading(state, r, items, true) else { continue }
         let .Table { header, rows } = t.block else { continue }
         if !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
@@ -396,12 +399,84 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     kept
 }
 
+/// Whether some of these lines are in tables that are `known`, and others that are not stand between them or are whole rows.
+priv fn has_more_beside(lines: Vec<Vec<TextPiece>>, from: u64, to: u64, known: Vec<bool>) -> bool {
+    let first: Option<u64> = .None
+    let last: u64 = from
+    for k in from..to { if (lines[k].any { p => known[p.words[0]] }) {
+        if first.is_none() { first = .Some(k) }
+        last = k
+    } }
+    let .Some(start) = first else { return false }
+    for k in from..to {
+        let free = lines[k].count { p => !known[p.words[0]] }
+        if (k >= start && k <= last && free > 0) || (free >= 3 && free == lines[k].len()) { return true }
+    }
+    false
+}
+
+/// Reads found tables again together with the text beside, between and around them, and takes the whole where it is one table that
+/// fits well: columns of numbers inside a table of text were found alone.
+priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: NumberPage, rules: (Vec<Rule>, Vec<Rule>)) {
+    let state_words = part.words.len()
+    let owner: Vec<Option<u64>> = Vec.filled(state_words, .None)
+    for k in 0..found.len() { for w in found[k].words { owner[w] = .Some(k) } }
+    let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, page.text_items, 3, MOST_JOINED_COST, owner.map { o => o.is_some() })
+    let keep = Vec.filled(found.len(), true)
+    let add: Vec<NumberTable> = []
+    for t in more {
+        let inside: Vec<u64> = []
+        for w in t.words { if owner[w] is .Some(k) && !inside.contains(k) { inside.push(k) } }
+        let (top, bottom) = (std.f32.INFINITY, -std.f32.INFINITY)
+        for k in inside { if found[k].block.bbox is .Some(b) {
+            top = top.min(b.y)
+            bottom = bottom.max(b.y + b.height)
+        } }
+        // the words beside and between them, and whole rows above and below, but not a title
+        let beside = t.words.count { w => owner[w].is_none() && mid_of(part.words[w]) > top && mid_of(part.words[w]) < bottom }
+        let free = t.words.count { w => owner[w].is_none() }
+        if inside.is_empty() || !(beside * 8 >= t.words.len() || (beside > 0 && beside == free) || has_row_outside(t.block.block, top, bottom)) || (inside.any { k => !keep[k] }) { continue }
+        let own: Set<u64> = Set.new()
+        for w in t.words { own.insert(w) }
+        // all of these tables, with no fewer columns
+        if (inside.any { k => found[k].words.any { w => !own.contains(w) } || width_of_table(found[k].block.block) > width_of_table(t.block.block) }) { continue }
+        for k in inside { keep[k] = false }
+        add.push(t.clone())
+    }
+    if add.is_empty() { return }
+    let kept: Vec<NumberTable> = []
+    for k in 0..found.len() { if keep[k] { kept.push(found[k].clone()) } }
+    kept.append_move(add)
+    found = kept
+}
+
+/// Whether a table has a row above or below this place with something in all columns but one, and in three at least.
+priv fn has_row_outside(block: Block, top: f32, bottom: f32) -> bool {
+    let .Table { header, rows } = block else { return false }
+    table_rows(header.clone(), rows.clone()).any { row =>
+        let full = row.count { c => !is_blank(c.text) }
+        // a title over several columns is in each of them
+        let is_title = (Vec.from_fn(row.len()) { c => c }).any { c => c > 0 && !is_blank(row[c].text) && row[c].text == row[c - 1].text }
+        !is_title && full >= 3 && full + 1 >= row.len() && row.all { c => if c.bbox is .Some(b) { b.y + b.height / 2.0 < top || b.y + b.height / 2.0 > bottom } else { true } }
+    }
+}
+
+priv fn width_of_table(block: Block) -> u64 {
+    match block {
+        .Table { header, rows } => if header is .Some(h) { h.len() } else if rows.is_empty() { 0 } else { rows[0].len() }
+        .MergedTable { rows, .. } => if rows.is_empty() { 0 } else { rows[0].fold(0u64) { n, c => n + std.num.max(c.colspan, 1).to_u64() } }
+        _ => 0
+    }
+}
+
 /// Adds to `found` the tables of text on a page that are in none of them, first those that go over both columns of a page.
 pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts: Vec<NumberPage>) {
+    let rules = whole_rules(page.graphics)
+    // a half of the page may have only a part of a table
+    if !found.is_empty() { join_with_text(mut found, page, if parts.len() == 1 { parts[0].clone() } else { whole_page(parts[0]) }, rules) }
     let gone = Vec.filled(parts[0].words.len(), false)
     let boxes: Vec<RectF> = []
     for t in found { note_table(t, mut gone, mut boxes) }
-    let rules = whole_rules(page.graphics)
     if parts.len() > 1 && !(parts[0].gutter is .Some(g) && g.is_twin) {
         let more = leftover_tables(whole_page(parts[0]), gone, boxes, rules, page.text_items, 3)
         for t in more { note_table(t, mut gone, mut boxes) }
