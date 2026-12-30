@@ -18,6 +18,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **OpenDocument spreadsheets (`.ods`) are read directly for Markdown and text too.** One of 60,000 rows takes 0.2 seconds in place of 13,
   and 48 MB in place of 325
 
+### Fixed
+- Ticked and empty boxes of older forms in Word files, and what was chosen from a list, no longer vanish from Markdown and text where the
+  program that saved the file also marked an empty text for them
+
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

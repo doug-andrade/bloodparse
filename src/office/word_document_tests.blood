@@ -256,3 +256,20 @@ test "the numbers of a chart in a document" {
     let body = "<w:p><w:r><w:t>a</w:t><w:drawing><c:chart r:id='part'/></w:drawing></w:r></w:p>"
     assert word_text(body, [("chart", "part", chart)], OfficeOptions {}) == "a\n\n*Chart: Sales*\n\n|  | Series 1 |\n|---|---|\n| East | 7 |\n"
 }
+
+priv fn field_mark(kind: str, form: str) -> str { "<w:r><w:fldChar w:fldCharType='$kind'>$form</w:fldChar></w:r>" }
+priv fn word_run(text: str) -> str { "<w:r><w:t xml:space='preserve'>$text</w:t></w:r>" }
+
+test "boxes and lists of older forms" {
+    let ticked = "<w:ffData><w:checkBox><w:default w:val='1'/></w:checkBox></w:ffData>"
+    let open = "<w:ffData><w:checkBox><w:default w:val='1'/><w:checked w:val='0'/></w:checkBox></w:ffData>"
+    let list = "<w:ffData><w:ddList><w:result w:val='1'/><w:listEntry w:val='one'/><w:listEntry w:val='two'/></w:ddList></w:ffData>"
+    let end = field_mark("end", "")
+    let shows = field_mark("separate", "")
+    assert word_plain("<w:p>${field_mark("begin", ticked)}$end${word_run(" a ")}${field_mark("begin", open)}$end${word_run(" b ")}${field_mark("begin", list)}$end</w:p>") == "☒ a ☐ b two\n"
+    // the same from programs that also say where the text of the field starts, which has none
+    assert word_plain("<w:p>${field_mark("begin", ticked)}$shows$end${word_run(" a ")}${field_mark("begin", open)}$shows${word_run(" ")}$end${word_run(" b ")}${field_mark("begin", list)}$shows$end</w:p>") == "☒ a  ☐ b two\n"
+    // what it does show counts
+    assert word_plain("<w:p>${field_mark("begin", list)}$shows${word_run("one")}$end${word_run(" ")}${field_mark("begin", ticked)}$shows${word_run("☒")}$end</w:p>") == "one ☒\n"
+    assert word_plain("<w:p>${word_run("x")}${field_mark("begin", "")}$shows$end${word_run("y")}</w:p>") == "xy\n"
+}
