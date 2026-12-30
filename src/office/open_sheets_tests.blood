@@ -1,0 +1,114 @@
+/// Small OpenDocument spreadsheets made up here.
+namespace bloodparse;
+
+/// A spreadsheet with this between the start of its content and its end.
+priv fn made_open(content: str, more: [(str, str)]) -> Vec<u8> {
+    let parts: Vec<(str, str)> = [
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+        ("content.xml", "<?xml version='1.0' encoding='UTF-8'?><office:document-content>$content</office:spreadsheet></office:body></office:document-content>")
+    ]
+    for m in more { parts.push((m.0.clone(), m.1.clone())) }
+    made_zip(parts, true)
+}
+
+priv const OPEN_BODY: str = "<office:body><office:spreadsheet>"
+
+/// The same with one sheet called "One".
+priv fn made_open_sheet(sheet: str) -> Vec<u8> { made_open("$OPEN_BODY<table:table table:name='One'>$sheet</table:table>", []) }
+
+priv fn read_open(d: [u8], options: OfficeOptions) -> str {
+    match (try read_office(d, options)) {
+        .Ok(r) => {
+            let out = ""
+            for p in r.pages { out.push(p.content) }
+            out
+        }
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+priv fn open_text(sheet: str) -> str { read_open(made_open_sheet(sheet), OfficeOptions {}) }
+
+priv fn words_cell(words: str) -> str { "<table:table-cell office:value-type='string'><text:p>$words</text:p></table:table-cell>" }
+
+test "cells of an OpenDocument sheet show what the file says" {
+    let number = "<table:table-cell office:value-type='float' office:value='1234.5' calcext:value-type='float'><text:p>1,234.50</text:p></table:table-cell>"
+    assert open_text("<table:table-row>${words_cell("a|b")}${words_cell("x")}</table:table-row><table:table-row>$number${words_cell("&lt;i&gt; &amp;")}</table:table-row>")
+        == "## One\n\n| a\\|b | x |\n|---|---|\n| 1,234.50 | \\<i> & |\n"
+    // spaces, line ends and parts with other looks; XML that was wrapped has none of its own
+    assert open_text("<table:table-row>${words_cell("a<text:s text:c='2'/>b  c<text:span>d</text:span><text:line-break/>e</text:p><text:p>\n  f\n g")}</table:table-row>") == "## One\n\na  b  cd  \ne  \nf g\n"
+}
+
+test "values without a text are shown plainly" {
+    let cells = ""
+    for (kind, value) in [("float' office:value", "0.10"), ("percentage' office:value", "0.125"), ("date' office:date-value", "2026-12-30T10:00:00"), ("boolean' office:boolean-value", "true"), ("string' office:string-value", "x")] {
+        cells.push("<table:table-cell office:value-type='$kind='$value'/>")
+    }
+    let text = OfficeOptions { markdown: false }
+    assert read_open(made_open_sheet("<table:table-row>$cells</table:table-row>"), text) == "One\n\n0.1\t12.50%\t2026-12-30 10:00:00\tTRUE\tx\n"
+    // a formula that nobody has worked out goes to LibreOffice
+    let d = made_open_sheet("<table:table-row><table:table-cell table:formula='of:=1+1'/></table:table-row>")
+    assert (try read_office(d, text)) is .Ok(r) && r.unsaved == 1 && r.pages[0].content == "One\n\n=1+1\n"
+    // so does one that a script gave a type or a 0, but not text that is empty and says so
+    let of = "table:formula='of:=1+1' office:value-type"
+    let typed = made_open_sheet("<table:table-row><table:table-cell $of='float'/><table:table-cell $of='float' office:value='0'/><table:table-cell $of='string'/><table:table-cell $of='string' office:string-value=''/></table:table-row>")
+    assert (try read_office(typed, text)) is .Ok(t) && t.unsaved == 3 && t.pages[0].content == "One\n\n=1+1\t=1+1\t=1+1\n"
+    // XML may have spaces around =
+    assert read_open(made_open_sheet("<table:table-row><table:table-cell table:number-columns-repeated = '3' office:value-type = 'float' office:value= '7'/></table:table-row>"), text) == "One\n\n7\t7\t7\n"
+}
+
+test "repeated and merged cells of an OpenDocument sheet" {
+    let row = "<table:table-row table:number-rows-repeated='2'><table:table-cell/><table:table-cell table:number-columns-repeated='2' office:value-type='string'><text:p>r</text:p></table:table-cell>${words_cell("z")}</table:table-row>"
+    let merged = "<table:table-row><table:table-cell table:number-columns-repeated='1'/><table:table-cell table:number-columns-spanned='2' table:number-rows-spanned='1' office:value-type='string'><text:p>m</text:p></table:table-cell><table:covered-table-cell>${"<text:p>gone</text:p>"}</table:covered-table-cell>${words_cell("y")}</table:table-row>"
+    let empty = "<table:table-row table:number-rows-repeated='1048573'><table:table-cell table:number-columns-repeated='16384'/></table:table-row>"
+    assert open_text("$row$merged$empty") == "## One\n\n| r | r | z |\n|---|---|---|\n| r | r | z |\n| m |  | y |\n"
+    assert open_text("$row$merged$empty$row") == "error: a sheet has more than 1048576 rows"
+    let wide = "<table:table-row table:number-rows-repeated='1000'><table:table-cell table:number-columns-repeated='16384' office:value-type='string'><text:p>r</text:p></table:table-cell></table:table-row>"
+    assert open_text(wide) == "error: the cells or rows of the sheets are repeated too often"
+    assert open_text("<table:table-row><table:table-cell table:number-columns-repeated='16385'/></table:table-row>") == "error: a sheet has more than 16384 columns"
+}
+
+test "hidden places of an OpenDocument spreadsheet" {
+    let styles = "<office:automatic-styles><style:style style:name='off' style:family='table'><style:table-properties table:display='false'/></style:style></office:automatic-styles>"
+    let columns = "<table:table-column/><table:table-column table:visibility='collapse'/>"
+    let rows = "<table:table-row>${words_cell("a")}${words_cell("b")}${words_cell("c")}</table:table-row><table:table-row table:visibility='filter'>${words_cell("d")}</table:table-row><table:table-row-group table:display='false'><table:table-row>${words_cell("e")}</table:table-row></table:table-row-group><table:table-row>${words_cell("f")}${words_cell("")}${words_cell("g")}</table:table-row>"
+    let other = "<table:table table:name='No' table:style-name='off'><table:table-row>${words_cell("n")}</table:table-row></table:table><table:table table:name=\"'file:///x.ods'#$$S\"><table:table-row>${words_cell("n")}</table:table-row></table:table>"
+    let d = made_open("$styles$OPEN_BODY<table:table table:name='One'>$columns$rows</table:table>$other", [])
+    assert read_open(d, OfficeOptions {}) == "## One\n\n| a | c |\n|---|---|\n| f | g |\n"
+    assert (try read_office(d, OfficeOptions {})) is .Ok(r) && r.total_pages == 1 && r.notes.len() == 2
+    assert read_open(d, OfficeOptions { hidden: true }) == "## One\n\n| a | b | c |\n|---|---|---|\n| d |  |  |\n| e |  |  |\n| f |  | g |\n## No\n\nn\n"
+}
+
+test "links, comments, shapes and charts of an OpenDocument sheet" {
+    let link = "<table:table-cell office:value-type='string'><text:p>see <text:a xlink:href='../b.pdf'>it</text:a></text:p></table:table-cell>"
+    let formula = "<table:table-cell table:formula='of:=HYPERLINK(&quot;h:x&quot;;&quot;t&quot;)' office:value-type='string'><text:p>t</text:p></table:table-cell>"
+    let comment = "<table:table-cell office:value-type='string'><office:annotation><dc:creator>Al</dc:creator><dc:date>2026-01-01</dc:date><text:p>Al:</text:p><text:p>no</text:p></office:annotation><text:p>c</text:p></table:table-cell>"
+    let shapes = "<table:shapes><draw:g><draw:custom-shape><text:p>box</text:p></draw:custom-shape><draw:frame><draw:image/><svg:desc>a cat</svg:desc></draw:frame></draw:g><draw:frame><draw:object xlink:href='./Object 1'/><draw:image/></draw:frame><draw:control/></table:shapes>"
+    let chart = "<office:document-content><office:body><office:chart><chart:chart><chart:title><text:p>Sum</text:p></chart:title><chart:plot-area><chart:axis><chart:title><text:p>x</text:p></chart:title></chart:axis></chart:plot-area></chart:chart></office:chart></office:body></office:document-content>"
+    let d = made_open("$OPEN_BODY<table:table table:name='One'>$shapes<table:table-row>$link$formula$comment</table:table-row></table:table>", [("Object 1/content.xml", chart)])
+    assert read_open(d, OfficeOptions {}) == "## One\n\n| [see it](b.pdf) | [t](h:x) | c |\n|---|---|---|\n\nbox\n\n*Picture: a cat*\n\n*Chart: Sum*\n\n- Comment on C1 by Al: no\n"
+    assert read_open(d, OfficeOptions { markdown: false }) == "One\n\nsee it\tt\tc\n\nbox\nPicture: a cat\nChart: Sum\n\nComment on C1 by Al: no\n"
+}
+
+test "a large OpenDocument sheet is read piece by piece" {
+    let rows = ""
+    let n: u64 = 0
+    // more than two pieces of 1 MB
+    while rows.len() < 3_000_000 {
+        n += 1
+        rows.push("<table:table-row table:style-name='ro1'>${words_cell("row $n")}${words_cell("é")}</table:table-row>")
+    }
+    let text = read_open(made_open_sheet(rows), OfficeOptions { markdown: false })
+    assert text.starts_with("One\n\nrow 1\té\nrow 2\té\n") && text.ends_with("row $n\té\n") && text.split("\n").len() == n + 3
+    // where a row stands in something that isn't known, it isn't lost without a word
+    assert read_open(made_open_sheet("<table:unknown>$rows</table:unknown>"), OfficeOptions {}) == "error: the XML of a part of the file is damaged"
+}
+
+test "what isn't read of OpenDocument files" {
+    let locked = made_open(OPEN_BODY, [("META-INF/manifest.xml", "<manifest:encryption-data/>")])
+    assert read_open(locked, OfficeOptions {}) == "error: the file is protected by a password"
+    assert read_open(made_zip([("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", "<a/>")], true), OfficeOptions {}).starts_with("error: ")
+    assert read_open(made_open("", []), OfficeOptions {}) == "error: the XML of a part of the file is damaged"
+    assert reads_directly("a.ODS", LiteParseConfig { output_format: .Text })? && reads_directly("a.ots", LiteParseConfig { output_format: .Markdown })?
+    assert !reads_directly("a.odt", LiteParseConfig { output_format: .Text })? && reads_directly("a.ods", LiteParseConfig {})?
+}

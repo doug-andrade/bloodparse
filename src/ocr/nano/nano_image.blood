@@ -330,31 +330,112 @@ fn ScanImage.warp_perspective(img: ScanImage, m: [f64; 9], w: u64, h: u64, table
     let inv = inverse(m)
     let ch = img.ch
     let data = Vec.with_capacity<u8>(w * h * ch)
-    let (most_x, most_y) = (img.w.to_i64() - 1, img.h.to_i64() - 1)
-    let pixels: [u8] = img.data
     let weights: [i32] = table
+    let wide = img.w * ch
+    // Of the four pixels at x, the first and the last are x - 1 and x + 2. In color a byte after the last is read too.
+    let (inner_x, inner_y) = (img.w.to_i64() - (if ch == 1 { 2 } else { 3 }), img.h.to_i64() - 2)
+    let far = is_far_from_horizon(inv, w, h)
+    let (xs, ys) = ([0i64; 4], [0i64; 4])
     for y in 0..h {
-        let yf = y.to_f64()
         for x in 0..w {
-            let xf = x.to_f64()
-            let scale = inv[6] * xf + inv[7] * yf + inv[8]
-            scale = if scale != 0.0 { 32.0 / scale } else { 0.0 }
-            let xi = cv_round(((inv[0] * xf + inv[1] * yf + inv[2]) * scale).clamp(-2147483648.0, 2147483647.0))
-            let yi = cv_round(((inv[3] * xf + inv[4] * yf + inv[5]) * scale).clamp(-2147483648.0, 2147483647.0))
-            let (sx, sy) = ((xi >> 5) - 1, (yi >> 5) - 1)
+            let lane = x % 4
+            if lane == 0 { if far { four_places(inv, x, y, mut xs, mut ys) } else { for i in 0u64..4 { warped_place(inv, x + i, y, mut xs[i], mut ys[i]) } } }
+            let (xi, yi) = (xs[lane], ys[lane])
+            let (sx, sy) = (xi >> 5, yi >> 5)
             let first = (((yi & 31) * WARP_STEPS + (xi & 31)) * 16).to_u64()
-            let sums = [0i32; 3]
-            let k = first
-            for i in 0i64..4 {
-                let row = (std.num.clamp(sy + i, 0i64, most_y) * img.w.to_i64()).to_u64()
-                for j in 0i64..4 {
-                    let from = (row + std.num.clamp(sx + j, 0i64, most_x).to_u64()) * ch
-                    for c in 0..ch { sums[c] += pixels[from + c].to_i32() * weights[k] }
-                    k += 1
-                }
+            let k = weights[first..first + 16]
+            if sx < 1 || sy < 1 || sx >= inner_x || sy >= inner_y {
+                img.push_edge_pixel(mut data, sx, sy, k)
+                continue
             }
-            for c in 0..ch { data.push(std.num.clamp((sums[c] + 16384) >> 15, 0i32, 255i32).to_u8()) }
+            let at = (sy - 1).to_u64() * wide + (sx - 1).to_u64() * ch
+            if ch == 1 { data.push(weighted_grey(img.data, at, wide, k)) } else {
+                let color = weighted_color(img.data, at, wide, k)
+                for c in 0u64..3 { data.push(std.num.clamp((color[c] + 16384) >> 15, 0i32, 255i32).to_u8()) }
+            }
         }
     }
     ScanImage { w, h, ch, data }
+}
+
+/// Where pixel (`x`, `y`) of the warped picture lies in the other one, in steps of a 32nd of a pixel.
+priv fn warped_place(inv: [f64; 9], x: u64, y: u64, mut xi: i64, mut yi: i64) {
+    let (xf, yf) = (x.to_f64(), y.to_f64())
+    let scale = inv[6] * xf + inv[7] * yf + inv[8]
+    scale = if scale != 0.0 { 32.0 / scale } else { 0.0 }
+    xi = cv_round(((inv[0] * xf + inv[1] * yf + inv[2]) * scale).clamp(-2147483648.0, 2147483647.0))
+    yi = cv_round(((inv[3] * xf + inv[4] * yf + inv[5]) * scale).clamp(-2147483648.0, 2147483647.0))
+}
+
+/// Whether `warped_place` divides by a number well above 0 everywhere in a picture of `w` by `h`, and up to 3 pixels
+/// right of it. Between the corners it can't be less than at the least of them.
+priv fn is_far_from_horizon(inv: [f64; 9], w: u64, h: u64) -> bool {
+    let (right, low) = ((w + 3).to_f64(), h.to_f64())
+    [(0f64, 0f64), (right, 0.0), (0.0, low), (right, low)].all { c => inv[6] * c.0 + inv[7] * c.1 + inv[8] > 0.001 }
+}
+
+/// Added to a number and taken away again, this leaves the nearest whole one, or the even one of two. In between, the
+/// last bits of the sum are the number.
+priv const ROUNDER: f64 = 6755399441055744.0
+
+/// `warped_place` for four pixels from `x` on, with the same operations in the same order.
+@inline
+priv fn four_places(inv: [f64; 9], x: u64, y: u64, mut xs: [i64; 4], mut ys: [i64; 4]) {
+    let from = x.to_f64()
+    let (xf, yf) = (std.simd.f64x4.from_array([from, from + 1.0, from + 2.0, from + 3.0]), y.to_f64())
+    let scale = std.simd.f64x4.div(std.simd.f64x4.splat(32.0), linear_of(inv, 6, xf, yf))
+    xs = rounded_bits(linear_of(inv, 0, xf, yf), scale)
+    ys = rounded_bits(linear_of(inv, 3, xf, yf), scale)
+}
+
+@inline
+priv fn linear_of(inv: [f64; 9], at: u64, xf: simd<f64, 4>, yf: f64) -> simd<f64, 4> {
+    std.simd.f64x4.add(std.simd.f64x4.add(std.simd.f64x4.mul(std.simd.f64x4.splat(inv[at]), xf), std.simd.f64x4.splat(inv[at + 1] * yf)), std.simd.f64x4.splat(inv[at + 2]))
+}
+
+@inline
+priv fn rounded_bits(v: simd<f64, 4>, scale: simd<f64, 4>) -> [i64; 4] {
+    let most = std.simd.f64x4.clamp(std.simd.f64x4.mul(v, scale), -2147483648.0, 2147483647.0)
+    let r = std.simd.f64x4.to_array(std.simd.f64x4.add(most, std.simd.f64x4.splat(ROUNDER)))
+    let zero = std.f64.to_bits(ROUNDER).to_i64()
+    [std.f64.to_bits(r[0]).to_i64() - zero, std.f64.to_bits(r[1]).to_i64() - zero, std.f64.to_bits(r[2]).to_i64() - zero, std.f64.to_bits(r[3]).to_i64() - zero]
+}
+
+/// Four bytes as numbers.
+@inline
+priv fn four_bytes(p: [u8], at: u64) -> simd<i32, 4> {
+    let q = p[at..at + 4]
+    std.simd.i32x4.from_array([q[0].to_i32(), q[1].to_i32(), q[2].to_i32(), q[3].to_i32()])
+}
+
+/// The mean of 4 by 4 pixels with the weights `k`. The first is at `at`, and the next row `wide` further.
+@inline
+priv fn weighted_grey(pixels: [u8], at: u64, wide: u64, k: [i32]) -> u8 {
+    let sums = std.simd.i32x4.splat(0)
+    for i in 0u64..4 { sums = std.simd.i32x4.wrapping_add(sums, four_bytes(pixels, at + i * wide) * std.simd.i32x4.load_slice(k, 4 * i)) }
+    std.num.clamp((std.simd.i32x4.reduce_add(sums) + 16384) >> 15, 0i32, 255i32).to_u8()
+}
+
+/// The same for three channels, as sums before they are rounded, with a fourth that means nothing.
+@inline
+priv fn weighted_color(pixels: [u8], at: u64, wide: u64, k: [i32]) -> [i32; 4] {
+    let sums = std.simd.i32x4.splat(0)
+    for i in 0u64..4 {
+        for j in 0u64..4 { sums = std.simd.i32x4.wrapping_add(sums, four_bytes(pixels, at + i * wide + 3 * j) * std.simd.i32x4.splat(k[4 * i + j])) }
+    }
+    std.simd.i32x4.to_array(sums)
+}
+
+/// A pixel between (`sx`, `sy`) and the next ones, some of which are past the edge, where the last pixel goes on.
+fn ScanImage.push_edge_pixel(img: ScanImage, mut data: Vec<u8>, sx: i64, sy: i64, k: [i32]) {
+    let (most_x, most_y) = (img.w.to_i64() - 1, img.h.to_i64() - 1)
+    let sums = [0i32; 3]
+    for i in 0i64..4 {
+        let row = (std.num.clamp(sy - 1 + i, 0i64, most_y) * img.w.to_i64()).to_u64()
+        for j in 0i64..4 {
+            let from = (row + std.num.clamp(sx - 1 + j, 0i64, most_x).to_u64()) * img.ch
+            for c in 0..img.ch { sums[c] += img.data[from + c].to_i32() * k[(4 * i + j).to_u64()] }
+        }
+    }
+    for c in 0..img.ch { data.push(std.num.clamp((sums[c] + 16384) >> 15, 0i32, 255i32).to_u8()) }
 }

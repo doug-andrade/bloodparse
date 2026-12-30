@@ -88,6 +88,8 @@ export class Instance {
   #exports;
   /** What the module gave during the request that is running. */
   #given = [];
+  /** The pages that it gave, one at a time. */
+  #pages = [];
   /** It got its share for a large document. */
   #hasGrown = false;
 
@@ -96,7 +98,9 @@ export class Instance {
     const it = new Instance();
     const bp_host_give = (part, pointer, length) => {
       const start = pointer >>> 0;
-      it.#given[part] = new Uint8Array(it.#exports.memory.buffer).slice(start, start + (length >>> 0));
+      const bytes = new Uint8Array(it.#exports.memory.buffer).slice(start, start + (length >>> 0));
+      if (part === 2) it.#pages.push(JSON.parse(new TextDecoder().decode(bytes)));
+      else it.#given[part] = bytes;
     };
     // browsers don't allow the main thread to do this without waiting for a module of this size
     it.#exports = (await WebAssembly.instantiate(compiled, { env: { bp_host_give } })).exports;
@@ -123,6 +127,7 @@ export class Instance {
     }
     const json = encode(withFloatBits(what));
     this.#given = [];
+    this.#pages = [];
     try {
       const jsonAt = this.#store(json);
       const dataAt = this.#store(data);
@@ -137,6 +142,8 @@ export class Instance {
     this.#given = [];
     const out = JSON.parse(new TextDecoder().decode(answer));
     if (out.error !== undefined) throw new Error(out.error);
+    if (this.#pages.length > 0) out.result.pages = this.#pages;
+    this.#pages = [];
     return { ...out, files };
   }
 
