@@ -1,0 +1,137 @@
+/// Reads a large PDF from disk for our own reader without its pictures, which it never looks into, so that a file full of them takes
+/// no more memory than its text and drawings.
+///
+/// What is left out is only the packed bytes of pictures, and where they were is kept as a `FileCut`. The places that the file itself names,
+/// such as those in its table of contents, are looked up with those (`PdfFile.held_place`). Whatever would need a part that
+/// was left out is a `Refusal`.
+namespace bloodparse;
+
+/// A part of the file that isn't held.
+@derive(Copy, Eq, Show)
+pub struct FileCut {
+    /// Where it starts in the file.
+    from: u64
+    len: u64
+    /// Where it would be among the bytes that are held.
+    held: u64
+}
+
+/// A file as our reader holds it.
+struct HeldFile {
+    bytes: Vec<u8> = []
+    /// In the order of the file.
+    cuts: Vec<FileCut> = []
+}
+
+/// How much is read at a time. Behind each picture that is left out, reading starts anew.
+priv const HELD_PART: u64 = 32 * 1024
+/// Smaller pictures aren't worth leaving out.
+priv const SMALLEST_CUT: u64 = 16 * 1024
+/// Nothing is left out so close to the start or the end of a file, where its header and the place of its table of contents are looked for.
+priv const UNCUT_EDGE: u64 = 8 * 1024
+/// A picture's dictionary is found if it isn't longer.
+priv const LONGEST_PICTURE_DICT: u64 = 4096
+
+/// The file `path` without its pictures. `.TooLarge` if more than `most` bytes would be left, `.None` if it can't be read.
+fn HeldFile.read(path: str, most: u64) -> Option<HeldFile> needs { std.sys.Fs } fails { Refusal } {
+    let read = try {
+        // as it might be a pipe by now
+        let file = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move file)
+        let size = std.sys.Fs.size(file)?
+        hold_without_pictures<std.sys.IoError>(size, most, { at, len, mut into => { let _ = std.sys.Fs.read_at(file, at, len, mut into)? } })?
+    }
+    let .Ok(held) = move read else { return .None }
+    let .Some(h) = move held else { fail .TooLarge }
+    .Some(move h)
+}
+
+/// The same for a file of `size` bytes that `read` adds parts of to a buffer. `.None` if more than `most` bytes would be left.
+fn hold_without_pictures<E>(size: u64, most: u64, read: (u64, u64, mut std.bytes.Bytes) -> () fails E) -> Option<HeldFile> fails E {
+    let out = HeldFile { bytes: Vec.with_capacity(std.num.min(size, most) + HELD_PART) }
+    let part = std.bytes.Bytes.new()
+    let at: u64 = 0
+    // where the next stream is looked for among what is held
+    let next: u64 = 0
+    while at < size {
+        part.clear()
+        read(at, std.num.min(HELD_PART, size - at), mut part)?
+        // the file got shorter in the meantime
+        if part.is_empty() { break }
+        out.bytes.push_bytes(part.view_of())
+        at += part.len()
+        while next < out.bytes.len() && next_stream(out.bytes, next) is .Some(from) {
+            next = from
+            let .Some(length) = picture_length(out.bytes, from) else { continue }
+            let start = at - (out.bytes.len() - from)
+            if start < UNCUT_EDGE { continue }
+            let .Some(end) = picture_end<E>(start, length, size, mut part, read)? else {
+                // Nothing behind here ends a stream, so the rest is held as it is. To look again for each picture would take long
+                next = std.u64.MAX
+                break
+            }
+            let to = std.num.min(end, size.saturating_sub(UNCUT_EDGE))
+            if to < start + SMALLEST_CUT { continue }
+            out.bytes.truncate(from)
+            out.cuts.push(FileCut { from: start, len: to - start, held: from })
+            at = to
+            break
+        }
+        if out.bytes.len() > most { return .None }
+        // the word may go on in the next part
+        next = std.num.max(next, out.bytes.len() - std.num.min(out.bytes.len(), 8))
+    }
+    .Some(move out)
+}
+
+/// Where the bytes of the first stream start whose word is found from `from` on, if they are held.
+priv fn next_stream(d: [u8], from: u64) -> Option<u64> {
+    let i = from
+    loop {
+        i = std.bytes.find(d, i, d.len(), b"stream")
+        // with the line break behind it
+        if i + 8 > d.len() { return .None }
+        let word = i
+        i += 6
+        if word == 0 || !(d[word - 1] == '>' || is_pdf_space(d[word - 1])) { continue }
+        if d[i] == '\n' { return .Some(i + 1) }
+        if d[i] == '\r' && d[i + 1] == '\n' { return .Some(i + 2) }
+    }
+}
+
+/// How long the picture whose bytes start at `from` says it is, 0 if another object says that. `.None` if it is no picture.
+priv fn picture_length(d: [u8], from: u64) -> Option<u64> {
+    let word = from - (if d[from - 2] == '\r' { 8 } else { 7 })
+    let first = word - std.num.min(word, LONGEST_PICTURE_DICT)
+    let i = word
+    while i > first + 4 {
+        i -= 1
+        if d[i] != 'j' || d[i - 1] != 'b' || d[i - 2] != 'o' || !is_pdf_space(d[i - 3]) { continue }
+        let head = d[..word]
+        let (end, facts) = read_value(head, skip_space(head, i + 1))
+        let .At(to) = end else { return .None }
+        if facts.kind != .Picture || skip_space(head, to) != word { return .None }
+        return .Some(facts.length ?? 0)
+    }
+    .None
+}
+
+/// Where in the file the stream that starts at `from` ends: after `length` bytes, or before the first word that ends one.
+priv fn picture_end<E>(from: u64, length: u64, size: u64, mut part: std.bytes.Bytes, read: (u64, u64, mut std.bytes.Bytes) -> () fails E) -> Option<u64> fails E {
+    if length > 0 && length < size - std.num.min(from, size) {
+        part.clear()
+        read(from + length, std.num.min(64, size - from - length), mut part)?
+        if ends_stream(part.view_of()).is_some() { return .Some(from + length) }
+    }
+    let at = from
+    while at < size {
+        part.clear()
+        read(at, std.num.min(HELD_PART, size - at), mut part)?
+        let d = part.view_of()
+        let i = std.bytes.find(d, 0, d.len(), b"endstream")
+        if i < d.len() { return .Some(at + i) }
+        if d.len() < 9 { return .None }
+        at += d.len() - 8
+    }
+    .None
+}

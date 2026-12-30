@@ -26,6 +26,9 @@ pub struct OfficeDocument {
     pages: Vec<OfficePage> = []
     /// How many there are, also past `max_pages`. Hidden slides past a limit below the default count too, as nobody looks at them.
     total_pages: u64 = 0
+    /// The size of a page in points, or 0 where the file doesn't say it: of all slides, or of the first page of a text document.
+    page_width: f32 = 0.0
+    page_height: f32 = 0.0
     /// What was left out, for the user.
     notes: Vec<str> = []
     /// How many cells have a formula without a result, as in files that no spreadsheet program has saved.
@@ -35,6 +38,13 @@ pub struct OfficeDocument {
 /// The most text that a document may give, as Markdown or not. A small file can ask for any amount, with one long string in
 /// each of its cells.
 const MOST_WRITTEN: u64 = 256 * 1024 * 1024
+
+/// `length` in points, of which one has `per_point`. 0 if it isn't one that a page can have: no program makes pages of over 200 inches.
+fn page_points(length: Option<u64>, per_point: u64) -> f32 {
+    let n = length ?? 0
+    if n / per_point >= 14400 { return 0.0 }
+    (n.to_f64() / per_point.to_f64()).to_f32()
+}
 
 /// Fails if there are more bytes of text than that.
 @inline
