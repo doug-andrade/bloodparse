@@ -26,6 +26,8 @@ const MOST_LEFT_CELL_LINES: u64 = 8
 const MOST_WORDY_COST: f32 = 0.4
 /// What a line costs in a table with many empty cells at most.
 const MOST_LOOSE_COST: f32 = 1.0
+/// What a line costs in a table of few high rows at most.
+const MOST_SHORT_COST: f32 = 1.8
 /// What a line costs at least in parts of charts read as a table.
 const LEAST_CHART_COST: f32 = 1.2
 /// From how many words on a cell over many columns is a text of its own.
@@ -177,6 +179,8 @@ priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 
     let filled = rows.fold(0u64) { n, row => n + (row.count { c => !is_blank(c.text) }) }
     // the names and numbers of drawings, which stand anywhere
     if (columns == 3 || columns == 4) && cost > MOST_LOOSE_COST && filled * 9 < rows.len() * columns * 5 { return true }
+    // few high rows of a text
+    if columns > 2 && rows.len() <= 4 && cost > MOST_SHORT_COST && lines > 2 * rows.len() { return true }
     // the names and numbers of charts beside each other, in very high rows
     if (columns == 3 || columns == 4) && cost > LEAST_CHART_COST && lines > 3 * rows.len() && filled * 4 <= rows.len() * columns * 3 { return true }
     // the parts of formulas, as in a matrix

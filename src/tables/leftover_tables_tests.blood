@@ -163,3 +163,11 @@ test "a row far below belongs to the table if it starts where the others do" {
     assert !goes_on_below(other, 0, 3, 10.0)
     assert line_stretches(line, 10.0, []).len() == 1
 }
+
+test "a few high rows of a text are no table" {
+    let rows: Vec<Vec<Cell>> = []
+    for k in 0..4u64 { rows.push([Cell { text: "Every copy ${k * 7 % 4}" }, Cell { text: "published by" }, Cell { text: "the printer" }]) }
+    assert is_other_text(rows, 3, 2.0, 9)
+    assert !is_other_text(rows, 3, 2.0, 8)
+    assert !is_other_text(rows, 3, 1.5, 9)
+}
