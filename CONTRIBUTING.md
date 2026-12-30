@@ -40,7 +40,7 @@ its fonts, which change what PDFium measures, so most checks fail with them.
 Everything downloaded goes to `vendor`, which Git ignores, and `~/.blood`.
 
 Blood is young and changes often, so what you remember of it may be out of date. The guide of the pinned version is in
-`~/.blood/toolchains/v0.0.26/share/skill/SKILL.md`, and `blood guide` lists more. Please don't change the version as part of
+`~/.blood/toolchains/v0.0.28/share/skill/SKILL.md`, and `blood guide` lists more. Please don't change the version as part of
 other work.
 
 ## Make a change

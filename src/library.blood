@@ -5,4 +5,4 @@ namespace bloodparse;
 pub bundle Parsing = { Pdfium, Resvg, Tesseract, OnnxRuntime, PageDrawing, GlyphShapes, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 
 /// For `provide` in a `main`: the real thing for each of `Parsing`, but for ONNX Runtime.
-pub bundle Host = { http.Client.Host, Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown }
+pub bundle Host = { tls.Unaudited, http.Client.Host, Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown }

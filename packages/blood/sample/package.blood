@@ -2,7 +2,7 @@
 Package {
     name: "sample"
     entry: "sample.main"
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
     deps: [
         Dep {
             name: "bloodparse"
@@ -13,9 +13,9 @@ Package {
         }
     ]
     grants: [
-        Grant { via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["bloodparse", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["bloodparse", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

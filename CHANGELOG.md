@@ -21,6 +21,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   doesn't say where its words stand. It says `"has_places": false` then, and the packages warn who looks for them: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
   "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
   LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
+- **Built with Blood 0.0.28.** A Blood project that uses bloodparse needs that version too, and `source: .Blood` in each of its grants for
+  bloodparse: [packages/blood](packages/blood/README.md) shows them
 - **Older Office files (`.doc`, `.xls`, `.ppt`), RTF, OpenDocument (`.odt`, `.ods`, `.odp`), CSV and TSV files are read directly too,** in milliseconds and
   without LibreOffice. Headings, lists with their numbers, tables, links, notes and comments are kept, as in `.docx`, `.xlsx` and `.pptx` files.
   `--office-reader libreoffice` gives what it gave before, and files of Office 95 and before still need LibreOffice. In seconds:
@@ -41,6 +43,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   0.703040762065631 and not ...632
 - Ticked and empty boxes of older forms in Word files, and what was chosen from a list, no longer vanish from Markdown and text where the
   program that saved the file also marked an empty text for them
+- BMP pictures whose header lists the bits of the colours and of the transparency apart (compression type 6) are read. They were
+  refused
 
 ### Speed
 - The package for the browser reads PDFs with bloodparse's own reader by default, with the same output: in Node the 11 PDFs of the
