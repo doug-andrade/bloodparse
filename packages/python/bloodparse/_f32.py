@@ -13,3 +13,8 @@ def f32(value: float) -> float:
         return rounded
     except OverflowError:
         return math.copysign(math.inf, value)
+
+
+def f32_of(text: str) -> float:
+    """What the program means by a number: it writes the shortest text that stands for each."""
+    return f32(float(text))

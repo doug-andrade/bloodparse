@@ -246,6 +246,9 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       sooner, and filled cells are gone over once. In processor time to Markdown, arXiv 2506.02303v1 went from 22.3 to 11.6 s,
       2607.28494v2 from 6.9 to 3.3 s and a map of Brooklyn from 1.64 to 0.96 s. PDFium also loads the text of a scanned page
       once in place of twice (10 to 15% less on long scans)
+- [x] Text items in the packages are made when they are first asked for. In Python that work holds the lock that all threads
+      share, so a pool of programs waited for it, also where only the Markdown was wanted. Apple's 10-K to Markdown in a pool went from
+      0.95-1.18 to 0.50-0.58 s a file, the calling program's own processor time from about 0.29 to 0.02 s and its peak from about 180 to 83 MB
 - [x] Finding what is underlined, struck through or linked compares only what is at the same height. Topographic maps, with
       thousands of drawn lines and texts on a page, took 3.4, 3.5 and 4.9 seconds of processor time and take 1.0, 1.0 and
       2.0; two with fewer lines gained about a third. Ordinary documents take as long as before

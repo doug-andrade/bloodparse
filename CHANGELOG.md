@@ -43,6 +43,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
   page is drawn while the server reads
 
+### Speed
+- The Python and Node packages make the text items of a page only when they are asked for. Several PDFs to Markdown at once in
+  Python (`pool_size`) take about half the time, and the calling program needs about half the memory
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

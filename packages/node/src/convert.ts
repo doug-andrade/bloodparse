@@ -94,9 +94,48 @@ export function toComplexity(stats: Json): PageComplexityStats {
   return camel(stats);
 }
 
-function toPage(page: Json): ParsedPage {
-  const { text_items, vector_graphics, annotations, form_fields, structure_tree, blocks, ...rest } = page;
-  const out: ParsedPage = { ...camel(rest), textItems: text_items.map(toTextItem) };
+/**
+ * Gives `page` its `textItems`, which are read when somebody asks for them: as JSON they take less memory, and most
+ * callers only want the text. Then, or when they are replaced, it is an ordinary property.
+ */
+function addTextItems(page: Json, json: Buffer): void {
+  let unread: Buffer | undefined = json;
+  let items: TextItem[] = [];
+  const become = (target: object, value: unknown) =>
+    Reflect.defineProperty(target, "textItems", { value, writable: true, enumerable: true, configurable: true });
+  const read = () => {
+    if (unread !== undefined) {
+      items = JSON.parse(unread.toString()).map(toTextItem);
+      unread = undefined;
+      become(page, items); // not if the page is frozen
+      Reflect.deleteProperty(page, INSPECT);
+    }
+    return items;
+  };
+  Object.defineProperty(page, "textItems", {
+    get: read,
+    set(value: unknown) {
+      if (!become(this, value)) throw new TypeError("Cannot assign to read only property 'textItems' of object");
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  // console.log would show that they are still to be read
+  Object.defineProperty(page, INSPECT, {
+    value: () => {
+      read();
+      return page;
+    },
+    configurable: true,
+  });
+}
+
+const INSPECT = Symbol.for("nodejs.util.inspect.custom");
+
+function toPage(page: Json, files: Files): ParsedPage {
+  const { text_items_size, vector_graphics, annotations, form_fields, structure_tree, blocks, ...rest } = page;
+  const out = camel(rest);
+  addTextItems(out, files.take(text_items_size));
   if (vector_graphics) out.vectorGraphics = toVectorGraphics(vector_graphics);
   if (annotations) out.annotations = annotations.map(toAnnotation);
   if (form_fields) out.formFields = form_fields.map(toFormField);
@@ -105,7 +144,7 @@ function toPage(page: Json): ParsedPage {
   return out;
 }
 
-/** The pictures of an answer, which follow each other without a gap. Each gets memory of its own. */
+/** The pictures and text items of an answer, which follow each other without a gap. Each gets memory of its own. */
 class Files {
   private start = 0;
   constructor(private readonly data: Buffer) {}
@@ -140,11 +179,13 @@ export function toScreenshots(shots: Json[], data: Buffer): ScreenshotResult[] {
 export function toParseResult(result: Json, data: Buffer): ParseResult {
   const files = new Files(data);
   const { pages, images, screenshots, ...rest } = result;
+  const pictures = toImages(images, files);
+  const shots = screenshots.map((shot: Json) => toScreenshot(shot, files));
   return {
     ...camel(rest),
-    pages: pages.map(toPage),
-    images: toImages(images, files),
-    screenshots: screenshots.map((shot: Json) => toScreenshot(shot, files)),
+    pages: pages.map((page: Json) => toPage(page, files)),
+    images: pictures,
+    screenshots: shots,
   };
 }
 
