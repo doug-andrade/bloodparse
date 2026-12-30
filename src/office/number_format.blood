@@ -88,7 +88,7 @@ priv fn Decimal.drop_zeros(mut d: Decimal) {
 }
 
 /// Rounds to `places` digits after the decimal point, a half away from zero.
-priv fn Decimal.round(mut d: Decimal, places: i64) {
+fn Decimal.round(mut d: Decimal, places: i64) {
     let keep = d.point + places
     if d.len == 0 || keep >= d.len.to_i64() { return }
     if keep < 0 {
@@ -556,6 +556,38 @@ pub fn NumberFormat.push_text(f: NumberFormat, mut out: std.bytes.Bytes, text: [
     for p in section.parts {
         if p is .Literal(t) { out.push_str(t) } else if p is .Text | .General { out.push_bytes(text) }
     }
+}
+
+/// What a formula has to know of the format of a cell. Without a format of its own, a formula takes over currencies, dates
+/// and the like from the cells it uses in LibreOffice, but not in Excel.
+@derive(Copy, Eq)
+enum FormatLook { General, Plain, Date, Text, Other }
+
+fn NumberFormat.look(f: NumberFormat) -> FormatLook {
+    if f.sections.is_empty() && f.text.is_some() { return .Text }
+    if f.general { return .General }
+    if f.sections.any({ s => s.kind == .Date }) { return .Date }
+    // digits and signs around them only: any other letter may be a currency
+    let plain = f.sections.all { s =>
+        s.kind == .Number && s.scale == 0 && !s.has_exponent && s.condition == .None
+            && (s.parts.all { p => !(p is .Literal(t)) || (std.bytes.of_str(t).all { c => c == ' ' || c == '-' || c == '(' || c == ')' }) })
+    }
+    if plain { .Plain } else if f.sections[0].kind == .Text { .Text } else { .Other }
+}
+
+/// Whether Excel and LibreOffice surely round `v` alike to show it, where `d` is the same number with 15 digits. If just a 5 is
+/// left to round, Excel goes by those digits, and LibreOffice by the binary number: for 0.565 as `0%` it shows 56%, not 57%.
+fn NumberFormat.rounds_alike(f: NumberFormat, v: f64, d: Decimal) -> bool {
+    if f.general { return true }
+    let .Some((at, _)) = f.section_for(d) else { return true }
+    let s = f.sections[at]
+    // LibreOffice has no text for very many hours, and shows a zero of some calculations with a minus sign
+    if s.parts.any({ p => p is .Elapsed { .. } }) { return false }
+    if s.kind == .Fraction || s.has_exponent && (s.whole != 1 || v == 0.0) { return false }
+    if s.kind != .Number { return true }
+    let keep = s.decimals.to_i64() + (if s.has_exponent { 1 } else { d.point + s.scale })
+    if keep < 0 || keep + 1 != d.len.to_i64() || d.digits[keep.to_u64()] != 5 { return true }
+    s.scale == 0 && !s.has_exponent && (if s.decimals == 0 { v * 2.0 == (v * 2.0).floor() } else { v.abs() < 1e9 })
 }
 
 /// Whether text goes through unchanged.

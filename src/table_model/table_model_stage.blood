@@ -73,19 +73,38 @@ priv fn without_extension(path: str) -> str {
 }
 
 /// What the model needs of `pages`, which were read from `doc` before. Without `pictures`, those are left to
-/// `add_pictures`.
-pub fn table_inputs(doc: Doc, pages: [Page], pictures: bool) -> Vec<TableInput> needs { Pdfium } {
+/// `add_pictures`. `image` is whether the model looks at the page itself, not only at its lines. The pictures are worked on by
+/// `workers` tasks.
+pub fn table_inputs(doc: Doc, pages: [Page], pictures: bool, image: bool, workers: u64) -> Vec<TableInput> needs { Pdfium, std.tasks.Tasks } {
     let out: Vec<TableInput> = []
+    let drawn: Vec<DrawnInput> = []
     for p in pages {
         let .Some(page) = Pdfium.load_page(doc, (p.page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
         if table_input(page, p.page_number) is .Some(found) {
-            let input = found
-            if pictures { input.add_picture(page) }
-            out.push(input)
+            found.wants_image = image
+            out.push(found)
+            if pictures { drawn.push(DrawnInput { at: out.len() - 1, page: draw_for_model(page) }) }
         }
+        if drawn.len() >= workers { put_pictures(mut out, mut drawn) }
     }
+    put_pictures(mut out, mut drawn)
     out
+}
+
+/// The drawn page of an input.
+priv struct DrawnInput { at: u64, page: Option<GreyPage> }
+
+/// Gives the inputs the pictures made of `drawn`, one task for each, and empties it.
+priv fn put_pictures(mut inputs: Vec<TableInput>, mut drawn: Vec<DrawnInput>) needs { std.tasks.Tasks } {
+    let made: Vec<Option<PagePicture>> = std.tasks.for_n_bounded(drawn.len(), std.num.max(drawn.len(), 1)) { i => if drawn[i].page is .Some(g) { .Some(page_picture(g, inputs[drawn[i].at].wants_image)) } else { .None } }
+    let k: u64 = 0
+    for p in move made {
+        inputs[drawn[k].at].wants_picture = false
+        inputs[drawn[k].at].picture = p
+        k += 1
+    }
+    drawn.clear()
 }
 
 /// Adds the pictures of the pages up to number `last` that lack one, from `doc`, which was opened anew.
@@ -95,7 +114,7 @@ pub fn add_pictures(doc: Doc, mut inputs: Vec<TableInput>, last: u64) needs { Pd
         input.wants_picture = false
         let .Some(page) = Pdfium.load_page(doc, (input.page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
-        input.add_picture(page)
+        if draw_for_model(page) is .Some(g) { input.picture = .Some(page_picture(g, input.wants_image)) }
     }
 }
 

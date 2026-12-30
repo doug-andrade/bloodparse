@@ -3,14 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Speed
-- PDFs of more than 8 MB that are mostly pictures, such as papers with photos, are read by bloodparse's own reader too, with the same
-  output
-- Less memory on Linux: what PDFium lets go of is given back at once. With OCR, 39 large PDFs took 10% less in all and none took more, and with
-  PDFium's reader digital PDFs take 9 to 28% less, for 1 to 4% more processor time
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

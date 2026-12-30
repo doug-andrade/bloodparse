@@ -69,3 +69,46 @@ test "a page fails with the reason why the models can't be loaded" {
         assert read is .Err(e) && e.message.contains("/nowhere/rec_latin.charset.json")
     }
 }
+
+priv fn scan_of_two_pixels(data: Vec<u8>, grayscale: bool) -> ScanImage { scan_of(OcrPixels { data: data.clone(), width: 2, height: 1, grayscale, dpi: 250.0 }) }
+
+test "a page without color becomes a picture with one channel" {
+    let grey = scan_of_two_pixels([7, 7, 7, 200, 200, 200], false)
+    assert grey.ch == 1 && grey.data == [7, 200]
+    assert scan_of_two_pixels([7, 200], true).data == [7, 200]
+    // one pixel with color is enough
+    for data in [[7u8, 7, 7, 200, 200, 201], [7u8, 7, 7, 200, 201, 201], [8u8, 7, 7, 200, 200, 200]] {
+        let color = scan_of_two_pixels(data.to_vec(), false)
+        assert color.ch == 3 && color.data == data.to_vec()
+    }
+}
+
+/// Opens any model but those of the readers.
+layer OnnxRuntime.WithoutReaders: OnnxRuntime {
+    fn open(model: str, _threads: OnnxThreads) -> OnnxModel fails { BadTableModel } {
+        if model.contains("rec_") { fail BadTableModel { message: "opened $model" } }
+        OnnxModel { api: 0, session: 0, memory: 0, outputs: [] }
+    }
+    fn metadata(_m: OnnxModel, _key: std.ffi.CStr) -> Option<str> fails { BadTableModel } { .None }
+    fn run(_m: OnnxModel, _features: [f32], _lines: [f32], _n: u64, _image: ModelImageInput) -> Vec<Option<OnnxTensor>> fails { BadTableModel } { [] }
+    fn run_on_pictures(_m: OnnxModel, _x: [f32], _shape: [i64; 4], _wanted: [str]) -> Vec<OnnxOutput> fails { BadTableModel } { [] }
+}
+
+test "a reader's file has to be there, but is opened for the first line that needs it" {
+    provide { std.sys.Host, OnnxRuntime.WithoutReaders } {
+        let temp = std.r#test.TempDir.with_prefix("nano")?
+        defer temp.close_quiet()
+        let dir = temp.path().clone()
+        for name in ["det.onnx", "router.onnx"] { std.sys.Fs.write(std.path.join(dir, name), std.bytes.of_str("x"))? }
+        for group in SCRIPT_GROUPS {
+            std.sys.Fs.write(std.path.join(dir, "rec_$group.charset.json"), std.bytes.of_str("[\"a\"]"))?
+            for end in ["onnx", "u8.onnx"] { std.sys.Fs.write(std.path.join(dir, "rec_$group.$end"), std.bytes.of_str("x"))? }
+        }
+        let engine = load_nano_engine(dir)?
+        let crops: Vec<ScanImage> = [speckled_picture(40, 20, 1)]
+        assert engine.readers[0].read(crops, [])?.is_empty()
+        assert (try engine.readers[0].read(crops, [0])) is .Err(e) && e.message.contains("rec_latin")
+        for end in ["onnx", "u8.onnx"] { std.sys.Fs.remove(std.path.join(dir, "rec_world.$end"))? }
+        assert (try load_nano_engine(dir)) is .Err(e) && e.message.contains("missing") && e.message.contains("rec_world")
+    }
+}

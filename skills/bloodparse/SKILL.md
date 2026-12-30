@@ -89,15 +89,16 @@ bloodparse parse budget.xlsx --format markdown -o /tmp/budget.md
 ```
 
 - A Word document is one page. Comments and footnotes come at the end.
-- Tracked changes in a `.docx` are read as accepted, but only as Markdown or text. As JSON or with `--target-pages`, and in `.doc`, `.odt` and other
-  files that go through LibreOffice, deleted words can stand right beside the new ones with nothing to mark them. So read a `.docx` as
-  Markdown or text. For the others, tell the user that deleted text may be in there, above all in a contract.
+- Tracked changes in a `.docx` are read as accepted, but not with `--target-pages` or `--office-reader libreoffice`. There, and in `.doc`, `.odt` and other
+  files that go through LibreOffice, deleted words can stand right beside the new ones with nothing to mark them. So read a `.docx` without
+  those. For the others, tell the user that deleted text may be in there, above all in a contract.
 - Each sheet or slide is a page. Speaker notes and the numbers of charts are included.
 - Hidden sheets, rows, columns, slides and text are left out. For sheets, cells and slides a note on stderr says how many, unless `-q` is given.
   Tell the user, or read them with `--include-hidden`.
 - A spreadsheet written by a script may have formulas without results. LibreOffice then works them out, if it is
   installed, but the table can come out badly. `--office-reader direct` keeps the table and shows the formulas.
-- `.doc`, `.xls`, `.ppt`, `.odt`, `.rtf` and `.csv`, JSON output and `--target-pages` need LibreOffice.
+- `.doc`, `.xls`, `.ppt`, `.odt`, `.rtf` and `.csv`, and `--target-pages`, need LibreOffice. JSON of the newer formats has each page's text but
+  no text items; `--office-reader libreoffice` gives those, in seconds.
 
 ## Many files
 

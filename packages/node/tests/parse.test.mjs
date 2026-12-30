@@ -2,6 +2,7 @@
 // punctuation are ported from LiteParse packages/node/tests/outline.test.mjs and punctuation.test.mjs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -268,6 +269,48 @@ for (const name of ["jpeg_color.jpg", "gif_plain.gif", "svg_shapes.svg"]) {
     }
   });
 }
+
+test("Office files read directly", async (t) => {
+  const file = join(dirname(PUNCTUATION), "two_sheets.xlsx");
+  const texts = ["Costs\n\n1.5\ta|b\n", "Notes\n\npaid\n"];
+  const options = { ...QUIET, officeReader: "direct" };
+  // no LibreOffice to be found
+  const path = process.env.PATH;
+  t.after(() => void (process.env.PATH = path));
+  process.env.PATH = dirname(file);
+  // JSON, the default, has the text of a page without places
+  const parser = new LiteParse(QUIET);
+  for (const document of [file, readFileSync(file)]) {
+    const result = await parser.parse(document);
+    assert.equal(result.text, texts.join("\n\n"));
+    assert.equal(result.totalPages, 2);
+    assert.deepEqual(
+      result.pages.map((p) => [p.pageNum, p.pageLabel, p.width, p.height, p.text, p.markdown, p.textItems]),
+      [[1, "Costs", 0, 0, texts[0], "", []], [2, "Notes", 0, 0, texts[1], "", []]],
+    );
+    const batches = [];
+    for await (const batch of parser.parseBatches(document, { batchSize: 1 })) batches.push(batch);
+    assert.deepEqual(batches.map((b) => [b.startPage, b.endPage, b.totalPages, b.result.text]), [[1, 1, 2, texts[0]], [2, 2, 2, texts[1]]]);
+    assert.deepEqual(batches.map((b) => b.result.pages[0]), result.pages);
+  }
+  const markdown = await new LiteParse({ ...options, outputFormat: "markdown" }).parse(file);
+  // who looks for places is told once that there are none, and who only takes the text isn't
+  const code = `import { LiteParse } from ${JSON.stringify(import.meta.resolve("bloodparse"))};
+    const [file, officeReader, look] = process.argv.slice(1);
+    const result = await new LiteParse({ quiet: true, officeReader }).parse(file);
+    let n = result.hasPlaces === false ? result.text.length : NaN;
+    if (look) for (const page of result.pages) for (const item of page.textItems) n += item.x;
+    if (look) result.pages[0].textItems = [1];
+    console.log(n, look ? JSON.stringify(result.pages[0].textItems) : "");`;
+  const said = (...args) => spawnSync(process.execPath, ["--input-type=module", "-e", code, file, ...args], { encoding: "utf8" });
+  const [looked, text, chosen] = [said("auto", "yes"), said("auto"), said("direct", "yes")];
+  assert.equal(looked.stderr.match(/BLOODPARSE_NO_PLACES/g)?.length, 1, looked.stderr);
+  assert.match(looked.stderr, /officeReader: "libreoffice"/);
+  assert.equal(looked.stdout, "29 [1]\n");
+  assert.deepEqual([text.stderr, text.stdout, chosen.stderr, chosen.stdout], ["", "29 \n", "", "29 [1]\n"]);
+  assert.equal(markdown.text, "## Costs\n\n| 1.5 | a\\|b |\n|---|---|\n\n## Notes\n\npaid\n");
+  await assert.rejects(new LiteParse({ ...options, extractBlocks: true }).parse(file), /needs LibreOffice, so office_reader can't be direct/);
+});
 
 test("the reader of PDFs", async () => {
   assert.equal(new LiteParse().getConfig().pdfReader, "auto");

@@ -1,0 +1,68 @@
+namespace bloodparse;
+
+/// Fails, or finds a word that names the darkest pixel. `seen` counts the pictures.
+layer OcrEngine.Darkest(seen: std.sync.Channel<u8>, fails_always: bool): OcrEngine {
+    fn recognize(image: OcrPixels, _options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
+        let darkest: u8 = 255
+        for b in image.data { if b < darkest { darkest = b } }
+        let _ = seen.send(darkest)
+        if fails_always { fail OcrFailure { message: "it broke" } }
+        [OcrResult { text: "darkest $darkest", bbox: [10.0, 10.0, 60.0, 20.0], confidence: 0.9 }]
+    }
+}
+
+priv const LOGO: str = "20 20 m 40 60 60 60 80 20 c f "
+priv const PALER: str = "q 0.5 g 20 20 m 40 60 60 60 80 20 c f Q "
+
+priv fn words(i: u64) -> str { "BT /F1 12 Tf 50 ${600 - i * 10} Td (These are the words of page $i) Tj ET " }
+
+/// How many pictures were read of a PDF whose pages draw `contents`, and what was found on each page.
+priv fn read_drawn_pages(contents: [str], workers: u64, fails_always: bool) -> (u64, Vec<str>) needs { Pdfium, PageDrawing, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let seen: std.sync.Channel<u8> = std.sync.Channel.unbounded<u8>()
+    defer { seen.release() }
+    provide { OcrEngine.Darkest(seen, fails_always) } {
+        Pdfium.init()
+        let kids = ""
+        let objects: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        for c in contents {
+            let at = objects.len() + 1
+            kids.push("$at 0 R ")
+            objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents ${at + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>")
+            objects.push(stream_of(c))
+        }
+        objects[1] = "<< /Type /Pages /Kids [$kids] /Count ${contents.len()} >>"
+        let data = pdf_of(objects)
+        let inputs: Vec<TableInput> = []
+        let config = LiteParseConfig { ocr_enabled: true, dpi: .Some(72.0), num_workers: workers }
+        let outcomes = ocr_document(.Bytes(data), extracted_pages(data)?, Set.new(), Map.new(), config, mut inputs)?
+        let count: u64 = 0
+        while seen.try_recv() is .Ok(_) { count += 1 }
+        (count, outcomes.map { o => "${o.page_number} ${if o.results.is_empty() { o.error ?? "nothing" } else { o.results[0].text }}" })
+    }
+}
+
+test "pages with the same picture are read once, and each gets what was found" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, PageDrawing.Unwatched } {
+        // the text differs, but is painted over
+        let pages = ["$LOGO${words(0)}", "$PALER${words(1)}", "$LOGO${words(2)}", "$PALER${words(3)}", "$LOGO${words(4)}"]
+        for workers in [1u64, 3] {
+            let (count, found) = read_drawn_pages(pages, workers, false)?
+            assert count == 2
+            assert found == ["1 darkest 0", "2 darkest 128", "3 darkest 0", "4 darkest 128", "5 darkest 0"]
+            assert read_drawn_pages(pages, workers, true)?.1 == ["1 it broke", "2 it broke", "3 it broke", "4 it broke", "5 it broke"]
+        }
+        // more in a row than the document stays open for
+        let many: Vec<str> = []
+        for i in 0..40u64 { many.push("$LOGO${words(i)}") }
+        let (count, found) = read_drawn_pages(many, 1, false)?
+        assert count == 1 && found.len() == 40 && found[39] == "40 darkest 0"
+    }
+}
+
+test "a page with any other pixel is read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, PageDrawing.Unwatched } {
+        for other in ["300 300 m 500 300 l S ", "0.99 g 300 300 1 1 re f ", "q 1 0 0 1 1 0 cm $LOGO Q "] {
+            assert read_drawn_pages(["$LOGO${words(0)}", "$LOGO$other${words(1)}"], 1, false)?.0 == 2
+        }
+    }
+}

@@ -43,11 +43,11 @@ two files have the same name, and this page names them without their folder.
    Beside that, `damage.blood` looks for damage (below).
 3. **OCR, where it's needed.** `page_complexity.blood` finds the pages, mostly while they are still open from step 2.
    `ocr_engine.blood` opens only those again and has them read, but for those that show only text already read, lines and boxes,
-   which `nothing_to_read.blood` leaves out. Where text of the page stays in the picture, Tesseract leaves out the lines whose
+   which `nothing_to_read.blood` leaves out. Pages with the same picture, byte for byte, are read once (`same_pictures.blood`). Where text of the page stays in the picture, Tesseract leaves out the lines whose
    words the merge would drop for it (`staying_text`). `ocr_merge.blood` puts the results among the page's own text.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five
-   lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. None of the five is from LiteParse.
+   lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. None of the six is from LiteParse.
 4. **Layout.** `projection.blood` cuts the page into regions in reading order (`xy_cut.blood`, `column_cut.blood`), gathers
    lines (`lines.blood`) and draws them on a grid of characters (`grid.blood`). Several pages at once, in tasks, as nothing
    from here on needs PDFium, but for the pictures of the table model. What the pages say together (sizes of headings,
@@ -140,8 +140,9 @@ Otherwise PDFium isn't even loaded.
 After a change here, run `compare_readers.py` and `fuzz_reader.py` ([docs/checks.md](docs/checks.md#our-own-pdf-reader-against-pdfium)).
 
 ## Office files without a PDF
-For Markdown and text, a Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
+A Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
 PDF if the file can't be read. These files have no pages and no places in points, so everything that needs those goes the long way.
+Their JSON has the text of each page without text items. `parse_session.blood` keeps such a parse and hands out its pages in batches.
 
 1. `zip_package.blood` finds the parts in the ZIP file, checks them and limits what they may unpack to. `xml_scan.blood` walks
    through their XML without a tree. `office_document.blood` has what Office formats share: relations between parts, and escaping.
@@ -150,6 +151,12 @@ PDF if the file can't be read. These files have no pages and no places in points
 2. `workbook.blood` reads the list of sheets, then each sheet. `sheet_cells.blood` turns its XML into cells of 16 bytes that
    point into one long text; a large sheet is unpacked and read a megabyte at a time. `number_format.blood` writes numbers
    and dates as Excel shows them.
+   At the first formula without a saved result, reading stops, and `formula_results.blood` works out all such formulas of the
+   workbook, or none. It looks through the formulas first, so that one with an unknown function or name costs little time. Then
+   `held_cells.blood` holds the values of all cells, 16 bytes each, `formula_syntax.blood` reads a formula,
+   `formula_values.blood` and `formula_functions.blood` work it out, and give up wherever Excel and LibreOffice may differ. Then
+   the sheets are read again as always, and the results put in the place of the formulas. A workbook without such formulas does
+   none of this.
 3. `sheet_layout.blood` drops what doesn't show and finds the tables: cells between empty rows, and the tables that
    Excel itself knows. `sheet_text.blood` writes them. `drawing_text.blood` reads text boxes, pictures and charts.
 4. A Word document is written while its text is walked through once, by `word_document.blood`. `word_styles.blood` knows what
@@ -165,7 +172,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | For | Files |
 |:---|:---|
 | Types and options | `types.blood`, `config.blood`, `errors.blood`, `page_limit.blood` |
-| The command line | `program/main.blood`, `program/commands.blood`, `program/arguments.blood`, `batch_output.blood`, `program/batch_jobs.blood` for `--jobs` |
+| The command line | `program/main.blood`, `program/commands.blood`, `program/arguments.blood`, `batch_output.blood`, `program/batch_ahead.blood` with `program/batch_memory.c` for the files that `batch-parse` reads at once, `program/batch_jobs.blood` for `--jobs` |
 | Opening a PDF with PDFium | `pdf_input.blood`, `pdf_page.blood`, `page.blood`, `page_tree.blood`. `pdf_save.blood` and `acroform_repair.blood` make copies in memory of files that are encrypted or whose form is broken |
 | Our own PDF reader | `own_parse.blood` and `own_reader.blood` run it. `program/page_order_dump.blood` checks that the order of the pages doesn't matter. `held_file.blood` reads a large file without its pictures. `pdf_file.blood` finds the objects and pages of a file, with `pdf_objects.blood` for values, `long_dictionaries.blood` for those with thousands of names, `pdf_streams.blood` for packed streams and `decryption.blood` for encrypted files, `page_commands.blood` runs a page's commands, with `page_forms.blood`, `inline_images.blood`, `inline_fax.blood`, `drawn_paths.blood`, `drawn_colors.blood`, and its table `cmyk_colors.blood`. `shadings.blood` says which shadings PDFium draws, and `mesh_shading.blood` how large those are whose colours lie on a mesh. `file_spaces.blood` has the colour spaces that a file describes, with `color_functions.blood` for inks and `icc_profiles.blood`, which makes sRGB of the colours of a profile as Little CMS does in PDFium. `document_fonts.blood` opens the fonts, and `reader_types.blood` has what goes from one to the next |
 | Text of our own PDF reader | `text_page.blood` puts the characters of a page in PDFium's order, with `letter_tables.blood` for what a letter is, the table `letter_ways.blood` for right-to-left text and `content_marks.blood` for what marked content says it stands for. `own_letters.blood` has what the layout asks about letters, and `system_angle.blood` gives angles as the C library does |
@@ -182,7 +189,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Math set by TeX | `tex_*.blood` |
 | Right-to-left text | `bidi.blood`, `run_order.blood`, `actual_text.blood`, `visual_order.blood` |
 | Annotations, forms, images, metadata | `page_extras.blood`, `annotations.blood`, `form_fields.blood`, `images.blood`, `vector_graphics.blood`, `structure_tree.blood`, `document_metadata.blood` |
-| Office files read directly | `word_*.blood`, `slide*.blood`, `chart_data.blood`, `office_math.blood`, `workbook.blood`, `sheet_*.blood`, `number_format.blood`, with `office_*.blood` and `zip_package.blood` |
+| Office files read directly | `word_*.blood`, `slide*.blood`, `chart_data.blood`, `office_math.blood`, `workbook.blood`, `sheet_*.blood`, `number_format.blood`, `formula_*.blood`, `held_cells.blood`, with `office_*.blood` and `zip_package.blood` |
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |

@@ -7,17 +7,21 @@ priv fn is_sheet_kind(kind: str) -> bool {
     kind == "worksheet" || kind == "chartsheet" || kind == "dialogsheet" || kind == "xlMacrosheet" || kind == "xlIntlMacrosheet"
 }
 
-priv struct SheetEntry { name: str, part: str, hidden: bool, chart: bool }
+struct SheetEntry { name: str, part: str, hidden: bool, chart: bool }
 
 /// What all sheets of a workbook share.
-priv struct Workbook {
+struct Workbook {
     sheets: Vec<SheetEntry>
     strings: SharedStrings
+    /// The part that they come from, or "".
+    strings_part: str
     formats: CellFormats
     /// The names of those who write threaded comments, by id.
     people: std.BTreeMap<str, str>
     /// How many sheets have nothing that belongs to them.
     missing: u64
+    /// Formulas use the numbers as they are shown.
+    rounds_values: bool
 }
 
 priv fn open_workbook(mut z: ZipPackage, d: [u8], name: str) -> Workbook fails { OfficeError } {
@@ -28,6 +32,7 @@ priv fn open_workbook(mut z: ZipPackage, d: [u8], name: str) -> Workbook fails {
     let by_id = relations_by_id(relations)
     let from_1904 = false
     let is_workbook = false
+    let rounds_values = false
     let x = XmlScan {}
     while true {
         match x.next(s) {
@@ -35,6 +40,7 @@ priv fn open_workbook(mut z: ZipPackage, d: [u8], name: str) -> Workbook fails {
             .Start => {
                 if x.is(s, "workbook") { is_workbook = true }
                 else if x.is(s, "workbookPr") { from_1904 = x.is_on(s, "date1904") }
+                else if x.is(s, "calcPr") { rounds_values = x.attribute(s, "fullPrecision") is .Some(v) && v != b"1" && v != b"true" }
                 else if x.is(s, "sheet") {
                     let state = x.text_of(s, "state")
                     let id = x.text_of(s, "id")
@@ -56,7 +62,8 @@ priv fn open_workbook(mut z: ZipPackage, d: [u8], name: str) -> Workbook fails {
     let formats = CellFormats { from_1904 }
     if first_of_kind(relations, "styles") is .Some(p) && z.read_xml(d, p)? is .Some(t) { formats = read_cell_formats(t, from_1904)? }
     let strings = SharedStrings {}
-    if first_of_kind(relations, "sharedStrings") is .Some(p) && z.read_large_xml(d, p)? is .Some(t) { strings = read_shared_strings(t)? }
+    let strings_part = first_of_kind(relations, "sharedStrings") ?? ""
+    if !strings_part.is_empty() && z.read_large_xml(d, strings_part)? is .Some(t) { strings = read_shared_strings(t)? }
     let people: std.BTreeMap<str, str> = std.BTreeMap.new()
     if first_of_kind(relations, "person") is .Some(p) && z.read_xml(d, p)? is .Some(t) {
         let y = XmlScan {}
@@ -68,7 +75,7 @@ priv fn open_workbook(mut z: ZipPackage, d: [u8], name: str) -> Workbook fails {
             }
         }
     }
-    Workbook { sheets, strings, formats, people, missing }
+    Workbook { sheets, strings, strings_part, formats, people, missing, rounds_values }
 }
 
 /// Reads the workbook whose main part is `name`.
@@ -78,14 +85,28 @@ fn read_workbook(mut z: ZipPackage, d: [u8], name: str, options: OfficeOptions) 
     let hidden_sheets: u64 = 0
     let hidden_cells: u64 = 0
     let written: u64 = 0
-    for entry in book.sheets {
+    let results: Vec<SheetResults> = []
+    // up to the first formula without a result, sheets are read as if there were none
+    let tried = false
+    for i in 0..book.sheets.len() {
+        let entry = book.sheets[i]
         if entry.hidden && !options.hidden {
             hidden_sheets += 1
             continue
         }
         out.total_pages += 1
         if out.total_pages > options.max_pages { continue }
-        let (content, unseen, unsaved) = read_sheet(mut z, d, book, entry, options)?
+        let (content, unseen, unsaved) = read_sheet(mut z, d, book, entry, options, !tried, results_for(mut results, i))?
+        if !tried && unsaved > 0 {
+            // we work out all of them, or none. This sheet is read again either way
+            tried = true
+            results = work_out_formulas(d, book) ?? []
+            z = ZipPackage.open(d)?
+            let (c, hidden, left) = read_sheet(mut z, d, book, entry, options, false, results_for(mut results, i))?
+            content = c
+            unseen = hidden
+            unsaved = left
+        }
         hidden_cells += unseen
         out.unsaved += unsaved
         written += content.len()
@@ -98,11 +119,17 @@ fn read_workbook(mut z: ZipPackage, d: [u8], name: str, options: OfficeOptions) 
     out
 }
 
-/// The text of a sheet, how many cells with text are hidden in it, and how many formulas have no result.
-priv fn read_sheet(mut z: ZipPackage, d: [u8], book: Workbook, entry: SheetEntry, options: OfficeOptions) -> (str, u64, u64) fails { OfficeError } {
+priv fn results_for(mut results: Vec<SheetResults>, i: u64) -> SheetResults {
+    if i < results.len() { std.mem.take(mut results[i]) } else { SheetResults {} }
+}
+
+/// The text of a sheet, how many cells with text are hidden in it, and how many formulas have no result. If it `stops`
+/// at such a formula, there is no text.
+priv fn read_sheet(mut z: ZipPackage, d: [u8], book: Workbook, entry: SheetEntry, options: OfficeOptions, stops: bool, move results: SheetResults) -> (str, u64, u64) fails { OfficeError } {
     let relations = read_relations(mut z, d, entry.part)?
     let sheet = SheetData {}
-    read_cells(mut z, d, entry.part, book, mut sheet)?
+    read_cells(mut z, d, entry.part, book, mut sheet, stops, mut results)?
+    if stops && sheet.unsaved > 0 { return ("", 0, sheet.unsaved) }
     let hidden = if options.hidden { HiddenPlaces {} } else { hidden_places(sheet) }
     let cells = std.mem.take(mut sheet.cells)
     sort_cells(mut cells)
@@ -126,25 +153,42 @@ priv fn read_sheet(mut z: ZipPackage, d: [u8], book: Workbook, entry: SheetEntry
 }
 
 /// Reads the cells of a sheet. A large one is read some rows at a time, as its XML is many times larger than the cells.
-priv fn read_cells(mut z: ZipPackage, d: [u8], name: str, book: Workbook, mut sheet: SheetData) fails { OfficeError } {
+priv fn read_cells(mut z: ZipPackage, d: [u8], name: str, book: Workbook, mut sheet: SheetData, stops: bool, mut results: SheetResults) fails { OfficeError } {
     let .Some(part) = z.find(name) else { fail .Unreadable("a sheet is missing in the file") }
     let .Some(stream) = z.stream(d, part)? else {
         if z.read_large_xml(d, name)? is .Some(s) { read_sheet_part(s, book.strings, book.formats, mut sheet)? }
+        if !results.all.is_empty() { results.fill(mut sheet, 0, 0, book.formats)? }
         return
     }
-    let xml: Vec<u8> = []
-    while !stream.done {
-        let known = xml.len()
-        stream.next(d, mut xml)?
-        if known == 0 && !is_known_encoding(xml) { fail other_encoding() }
-        if xml.len() >= 2 && (xml[0] == 0xFF || xml[0] == 0xFE) { fail .Unreadable("a large sheet isn't in UTF-8") }
-        if xml.len() > MOST_ROW_BYTES { fail .TooLarge("a row of a sheet has more than ${MOST_ROW_BYTES >> 20} MB") }
-        let to = if stream.done { xml.len() } else { after_last_row(xml, std.num.max(known, 20) - 20) }
-        read_sheet_part(xml[..to], book.strings, book.formats, mut sheet)?
-        let rest = xml.len() - to
-        xml.copy_within(0, to, rest)
-        xml.truncate(rest)
+    let rows = SheetRows {}
+    while !stream.done && !(stops && sheet.unsaved > 0) {
+        rows.next(d, mut stream)?
+        let (cells, bytes) = (sheet.cells.len(), sheet.text.len())
+        read_sheet_part(rows.whole_rows(), book.strings, book.formats, mut sheet)?
+        if !results.all.is_empty() { results.fill(mut sheet, cells, bytes, book.formats)? }
     }
+}
+
+/// The XML of a large sheet, some rows at a time.
+struct SheetRows {
+    xml: Vec<u8> = []
+    /// Where the last whole row ends.
+    to: u64 = 0
+}
+
+fn SheetRows.whole_rows(r: SheetRows) -> [u8] { r.xml.view_of()[..r.to] }
+
+/// Goes on to the next rows.
+fn SheetRows.next(mut r: SheetRows, d: [u8], mut stream: PartStream) fails { OfficeError } {
+    let known = r.xml.len() - r.to
+    let first = r.xml.is_empty()
+    r.xml.copy_within(0, r.to, known)
+    r.xml.truncate(known)
+    stream.next(d, mut r.xml)?
+    if first && !is_known_encoding(r.xml) { fail other_encoding() }
+    if r.xml.len() >= 2 && (r.xml[0] == 0xFF || r.xml[0] == 0xFE) { fail .Unreadable("a large sheet isn't in UTF-8") }
+    if r.xml.len() > MOST_ROW_BYTES { fail .TooLarge("a row of a sheet has more than ${MOST_ROW_BYTES >> 20} MB") }
+    r.to = if stream.done { r.xml.len() } else { after_last_row(r.xml, std.num.max(known, 20) - 20) }
 }
 
 /// What a row may take, and all that comes after the rows, such as the places of links.
