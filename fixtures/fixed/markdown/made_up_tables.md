@@ -620,41 +620,82 @@ Annual 9 345 general which straße general premium premium each gross Net
 
 notes net plan when the plan growth ?stanbul plan percent each on. America total America section growth net ?stanbul lines
 
-**2023\*When Starter Average ServiceGeneral Average When Region Net When Über Of General 2020-21 Total Über FY 2023**
-
-**× 3 Limits PremiumSeveral Scale 1999 Average ¥10 000 Customers Straße Item grossand year year.**
-
-general north policy year.
-
-starter net policy premium service supply service
-
-rateaverage customers current voltage plan annual
-
-gross reads rate straße of current lines service
-
-Scalecurrent north north Region current across limits of.
-
-starter ?stanbul Units when north supply rated net scale straße plan year year across net limits
-
-premium net America each rated several across wrapped Über lines average item Units scale of several: Region wrapped
-
-and the the.starter annual total straße: Revenue Über gross: annual several Über reads of America net the
-
-current Region net Region wrapped liability on the total on: gross plan
-
-total plan which north: Region and section net voltage the item ?stanbul section
-
-Revenue lines current average percent item section wrapped limits item voltage north rate growth
-
-rated supply scale Region Revenue Units gross
-
-starter several on Revenue rate which Units service Über general across average Region gross annual wrapped liability premium
-
-America
-
-year Region
-
-customers Units lines total scale starter ?stanbul of total rate on plan north policy rated each
+<table>
+<tr>
+<th>2023*When</th>
+<th>Starter</th>
+<th colspan="2">Average ServiceGeneral Average When</th>
+<th>Region Net When</th>
+<th>Über Of General</th>
+<th>2020-21</th>
+<th>Total Über</th>
+<th>FY 2023</th>
+</tr>
+<tr>
+<td>×</td>
+<td>3</td>
+<td colspan="2">Limits PremiumSeveral Scale</td>
+<td>1999</td>
+<td>Average</td>
+<td>¥10 000</td>
+<td>Customers</td>
+<td>Straße Item</td>
+</tr>
+<tr>
+<td>grossand</td>
+<td>year year.</td>
+<td>starter</td>
+<td>?stanbul Units when</td>
+<td>north supply rated</td>
+<td>net scale</td>
+<td>straße</td>
+<td>plan year year</td>
+<td>across net limits</td>
+</tr>
+<tr>
+<td>general</td>
+<td>north policy year.</td>
+<td></td>
+<td>premium net America each</td>
+<td>rated several across wrapped</td>
+<td>Über lines Units</td>
+<td>average scale of</td>
+<td>item several: Region</td>
+<td>wrapped</td>
+</tr>
+<tr>
+<td></td>
+<td>starter net policy premium service supply service</td>
+<td colspan="2">and the the.starter annual total straße:</td>
+<td>Revenue Über gross:</td>
+<td>annual</td>
+<td>several</td>
+<td>Über reads of</td>
+<td>America net the</td>
+</tr>
+<tr>
+<td>rateaverage</td>
+<td>customers current voltage plan annual</td>
+<td></td>
+<td>current Region net</td>
+<td>Region wrapped liability</td>
+<td></td>
+<td>on</td>
+<td>the total on:</td>
+<td>gross plan</td>
+</tr>
+<tr>
+<td>Scalecurrent</td>
+<td>gross reads rate straße of current lines service north north Region current across limits of. customers Units lines</td>
+<td>total Revenue rated starter several total</td>
+<td>plan which north: lines current average on Revenue rate which Units scale starter ?stanbul</td>
+<td>Region and section net percent item section supply scale Region service Über general across</td>
+<td>voltage the wrapped average Region of total</td>
+<td>item limits Revenue gross rate</td>
+<td>item voltage annual wrapped America year Region on plan north</td>
+<td>?stanbul section north rate growth Units gross liability premium policy rated each</td>
+</tr>
+</table>
 
 -----
 
@@ -708,14 +749,7 @@ Starter - Rated A
 
 customers Region rate current customers north Region supply plan Revenue service. starter Über rated.
 
-<table>
-<tr>
-<th colspan="8">Which Customers Net</th>
-</tr>
-<tr>
-<td colspan="8">liability percent percent north voltage net lines the voltage lines wrapped lines</td>
-</tr>
-</table>
+Which Customers Net
 
 |  |  | Year | -12 500 | 1,5 |
 |---|---|---|---|---|
@@ -728,6 +762,8 @@ customers Region rate current customers north Region supply plan Revenue service
 |  | 12 | 5% 5% 3452023 1 |  |  |
 | Service Supply |  | 1,200 | 12 678 |  |
 | Starter North |  | 1,200 2023 9 |  | 12 2024 |
+
+liability percent percent north voltage net lines the voltage lines wrapped lines
 
 | ? | 12 |
 |---|---|

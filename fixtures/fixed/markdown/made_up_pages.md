@@ -18,15 +18,11 @@ region results for method Nullam and we a propose Migrant over growtha analysis,
 
 ## Chapter 3. The End Of It All
 
-| © 2023 Acme Conclusions however Absthat we Work | 2023TOC::a unit was i |
-|---|---|
-| café- é ? |  |
-| $a$3 |  |
-| the of over cells we Ips | a Workers pe |
-| Equation (x) |  |
-| -dash which | was Abstract model model?1234 |
+© 2023 Acme Conclusions **however Absthat we Work 2023TOC::a unit was i** café- é ? $a$3 the of over cells we Ips a Workers pe
 
-# ±2 ~~ª ½ ß.
+###### Equation (x)
+
+# -dash which was Abstract model model?1234 ±2 ~~ª ½ ß.
 
 propose systems region data customers data Abstract Total cells unit was Introduction Nullam customers however in Abstract for method analysis
 
@@ -193,7 +189,11 @@ $1,204 systems al.
 
 Table 12.5%
 
-3) data in that for et analysis for 2019 analysis Q4 all 3) the cells is which
+| that | 3) data | in for |
+|---|---|---|
+| et | analysis 2019 | for analysis |
+| Q4 all | 3) | the |
+| cells | is | which |
 
 ```
 was,

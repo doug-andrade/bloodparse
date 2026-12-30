@@ -64,3 +64,17 @@ test "a title and a line around rows that another table has become text above an
     let out = without_emptied_rows([emptied, table.block.clone()].to_vec(), [table].to_vec())
     assert out.len() == 3 && out[0].block is .Paragraph { text: "Who pays", .. } && out[1].block is .Table { .. } && out[2].block is .Paragraph { text: "All in dollars", .. }
 }
+
+test "a line right below the last row that goes on with a sentence is part of its cell" {
+    for (below, end) in [("in which it is sold", "for the month in which it is sold"), ("Licensed under", "for the month"), ("in which it is sold and that is more than one cell holds", "for the month")] {
+        let page = number_pages([
+            pieces_line(76.0, [("Fee", 72.0), ("Paid once and never again", 200.0)])
+            pieces_line(100.0, [("Costs", 72.0), ("Paid by the one who has them", 200.0)])
+            pieces_line(124.0, [("Share", 72.0), ("Paid for each copy sold, for the month", 200.0)])
+            pieces_line(136.0, [(below.clone(), 200.0)])
+        ].to_vec(), 612.0)[0]
+        let found = [table_of_lines(page, 3, [0, 1])].to_vec()
+        add_last_lines(mut found, page)
+        assert cells_of_table([found[0].block.clone()])[2][1].ends_with(end)
+    }
+}

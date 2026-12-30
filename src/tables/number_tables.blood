@@ -234,15 +234,15 @@ pub fn is_dots(text: str) -> bool {
     !text.is_empty()
 }
 
-/// Gives a table the dots between its cells, so that they aren't left over as text.
-pub fn take_leaders(mut table: NumberTable, words: Vec<PageWord>) {
+/// Gives a table the dots between its cells, so that they aren't left over as text: those with low boxes, or with `all_dots` any.
+pub fn take_leaders(mut table: NumberTable, words: Vec<PageWord>, all_dots: bool = false) {
     let .Some(b) = table.block.bbox else { return }
     let known: Set<u64> = Set.new()
     for w in table.words { known.insert(w) }
     for i in 0..words.len() {
         let w: view PageWord = words[i]
         let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
-        if is_flat_leader(w) && !known.contains(i) && x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height { table.words.push(i) }
+        if (is_flat_leader(w) || all_dots && is_dots(w.text)) && !known.contains(i) && x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height { table.words.push(i) }
     }
 }
 

@@ -509,7 +509,9 @@ priv fn runs_in_columns(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: Lin
     } }
     if 5 * entries > 2 * pieces { return true }
     let running = columns.filter { c => c.pairs > 8 && c.widest > WIDE_COLUMN * high && (if c.pairs > 25 { 5 * c.flows >= 2 * c.pairs } else { 2 * c.flows >= c.pairs }) }
-    running.len() > 1 && 10 * running.fold(0u64) { n, c => n + c.words } >= 4 * all
+    // lines set further in, as below a bullet, are no second column
+    let middle = running.fold(std.f32.INFINITY) { m, c => m.min(c.x + 0.5 * c.widest) }
+    (running.any { c => c.x > middle }) && 10 * running.fold(0u64) { n, c => n + c.words } >= 4 * all
 }
 
 /// Whether a page may have a table of so many columns among what isn't `gone`, by its rows alone: two rows with several parts and one

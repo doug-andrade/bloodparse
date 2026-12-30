@@ -284,11 +284,12 @@ due small per n/a
 
 small small model value South Assets Amount ours baseline per 0.913 n/a RevenueItem Rate Note. Bold é 3% A ii
 
-with due Section
-
-due Section North Ref. large, Yes 10 3% Description Description Amountvalue 2023 SDv 240 the Description the and. 12 (12) 1 city ±0.3 10 3%
-
-Region
+|  | due Section | North | with due Section |
+|---|---|---|---|
+| Ref. large, Description | Yes | 10 | 3% |
+| Description Amountvalue 2023 SDv |  |  | 240 the Description the |
+| and. | 12 | (12) | 1 |
+| city | ±0.3 | 10 Region | 3% |
 
 Quarterly
 

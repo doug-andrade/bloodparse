@@ -218,3 +218,16 @@ test "a list beside other text and one with marks on two levels are no tables" {
         (172.0, [("(b)", 72.0), ("The seller may end it at once", 160.0)])
     ]) == []
 }
+
+test "lines set further in below others are no second column of running text" {
+    let words = page_words([pieces_line(100.0, [("the text goes on", 72.0)])].to_vec(), 612.0)
+    for (second, is_text) in [(210.0f32, false), (420.0, true)] {
+        let lines: Vec<Vec<TextPiece>> = []
+        for k in 0..40u64 {
+            let p = if k % 2 == 0 { piece(190.0, 400.0, 6.0 * k.to_f32()) } else { piece(second, second + 180.0, 6.0 * k.to_f32()) }
+            p.words = [0, 1, 2, 3]
+            lines.push([p])
+        }
+        assert runs_in_columns(words, lines, LineStretch { from: 0, to: 40, cuts: 0 }, 10.0) == is_text
+    }
+}
