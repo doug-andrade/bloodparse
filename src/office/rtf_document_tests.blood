@@ -46,6 +46,8 @@ test "tables of an RTF file" {
     // Word says what a row is like again at its end
     assert rtf_text(r"\pard\intbl a\cell b\cell{\trowd\cellx1000\cellx2000\row}\pard x") == "| a | b |\n|---|---|\n\nx\n"
     assert rtf_text(r"\trowd\cellx1000\cellx2000\pard\intbl a\cell\pard\intbl\itap2 i\nestcell j\nestcell{\*\nesttableprops\trowd\cellx300\cellx600\nestrow}{\nonesttables\par}\pard\intbl b\cell\row") == "| a | i \\| j<br>b |\n|---|---|\n"
+    // the row within says where it starts too
+    assert rtf_text(r"\trowd\trleft-108\cellx1000\cellx2000\pard\intbl a\cell b\cell\row\trowd\trleft-108\cellx1000\cellx2000\pard\intbl\itap2 in\nestcell{\*\nesttableprops\trowd\trleft0\cellx300\nestrow}\pard\intbl c\cell d\cell\row") == "| a | b |\n|---|---|\n| in<br>c | d |\n"
     // a cell and a row without an end
     assert rtf_text(r"\trowd\cellx1000\cellx2000\intbl a\cell b") == "| a | b |\n|---|---|\n"
 }
@@ -55,6 +57,9 @@ test "lists of an RTF file" {
     assert rtf_text(r"LISTS\pard\ls1 a\par\ls1\ilvl1 b\par\pard\ls1 c\par\pard\ls2 d\par\pard e\par".replace("LISTS", lists)) == "3. a\n   - b\n4. c\n9. d\n\ne\n"
     // older files only have the number or bullet as text
     assert rtf_text(r"{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec{\pntxta .}}a\par{\pntext\f0 2.\tab}b\par\pard{\pntext\f2\'b7\tab}c\par d\par") == "1. a\n2. b\n- c\n\nd\n"
+    // others type it, and say the level only by how far from the edge the text is
+    let typed = r"{\pard\li360\fi-360 \bullet \tx360\tab one\par}{\pard\li720\fi-360 \endash \tx360\tab two\par}{\pard\li360\fi-360 \bullet \tx360\tab three\par}{\pard\li0\fi0 text\par}{\pard\li360\fi-360 a)\tx360\tab four\par}{\pard e.g.\tab no\par}{\pard\li360\fi-360 Word\tab no\par}"
+    assert rtf_text(typed) == "- one\n  - two\n- three\n\ntext\n\n- a) four\n\ne.g.\tno\n\nWord\tno\n"
 }
 
 test "links, notes, comments and what lies beside the text of an RTF file" {
@@ -67,6 +72,9 @@ test "links, notes, comments and what lies beside the text of an RTF file" {
     assert rtf_text(r"\facingp{\header odd}{\headerl even}{\footer foot}{\footerl other foot}text\par") == "odd\n\neven\n\ntext\n\nfoot\n\nother foot\n"
     assert rtf_text(r"a{\pict{\*\picprop{\sp{\sn wzDescription}{\sv A cat}}}\pngblip 89504e47}{\*\shppict{\pict\pngblip 00}}{\nonshppict{\pict\wmetafile8 00}}b") == "ab\n\n*Picture: A cat*\n\n*Picture*\n"
     assert rtf_text(r"a{\shp{\*\shpinst\shpleft1{\sp{\sn shapeType}{\sv 202}}{\shptxt boxed\par}}{\shprslt boxed}}b\par") == "ab\n\nboxed\n"
+    // for programs that don't know shapes, the text is there once more in a drawing of the old kind
+    let old = r"{\*\do\dobxcolumn\dptxbx{\dptxbxtext boxed\par}\dpx1}"
+    assert rtf_text("${r"a{\shp{\*\shpinst{\shptxt boxed\par}}{\shprslt"}$old}}b\\par") == "ab\n\nboxed\n" && rtf_text("a${old}b\\par") == "ab\n\nboxed\n"
     assert rtf_text(r"{\field{\*\fldinst{FORMCHECKBOX{\*\formfield{\fftype1\ffres25\ffdefres1}}}}{\fldrslt}} yes") == "☒ yes\n"
     assert rtf_text(r"{\field{\*\fldinst EQ \\* jc2 \\o\\ad(\\s\\up 9(up),down)}{\fldrslt}}") == "(up)down\n"
     assert rtf_text(r"{\object\objemb{\*\objdata 0102{}}{\result{shown}}}{\*\unknown gone}{\info{\title gone}}{\xe gone}") == "shown\n"

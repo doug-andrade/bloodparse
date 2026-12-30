@@ -82,6 +82,11 @@ priv struct RtfState {
     large_letter: bool = false
     in_table: bool = false
     depth: u64 = 0
+    /// Where its first line starts, and how much further left or right than the others.
+    indent: i64 = 0
+    first_indent: i64 = 0
+    /// Within what is there once more for programs that don't know shapes.
+    repeated: bool = false
     /// Within `\nesttableprops`.
     inner_row: bool = false
     /// Within a run of an equation.
@@ -125,6 +130,8 @@ priv struct RtfStory {
     /// Which header it is, if it is one.
     header: str = ""
     comment: Option<u64> = .None
+    /// How far from the edge the levels are of a list without a table of lists, as far as its last paragraph.
+    indents: Vec<i64> = []
 }
 
 /// A level of a list: the kind of its numbers, where they start, whether all are digits, and whether they go on
@@ -180,6 +187,8 @@ priv struct RtfReader {
     level_text: str = ""
     starts_anew: bool = false
     row: RtfRowShape = RtfRowShape {}
+    /// The same of a table within a table. The row around it says its own first.
+    nested_row: RtfRowShape = RtfRowShape {}
     edges: Vec<RtfEdge> = []
     inner_edges: Vec<RtfEdge> = []
     relations: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -692,7 +701,11 @@ priv fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fa
         "listoverridetable" => r.enter(.Overrides, .Nothing)
         // what the file says about itself, and what only older or newer programs show
         "info" | "colortbl" | "nonshppict" | "xe" | "tc" | "tcn" | "rxe" | "txe" | "ftnsep" | "ftnsepc" | "ftncn" | "aftnsep" | "aftnsepc" | "aftncn"
-            | "shprslt" | "pntxta" | "pntxtb" | "private" | "filetbl" | "revtbl" | "template" | "objdata" | "objclass" | "objname" | "list" | "listoverride" | "background" | "blipuid" | "mmathPict" => r.enter(.Skip, .Nothing)
+            | "pntxta" | "pntxtb" | "private" | "filetbl" | "revtbl" | "template" | "objdata" | "objclass" | "objname" | "list" | "listoverride" | "background" | "blipuid" | "mmathPict" => r.enter(.Skip, .Nothing)
+        "shprslt" => {
+            r.enter(.Skip, .Nothing)
+            r.now.repeated = true
+        }
         "listtext" | "pntext" => if shown { r.enter(.Mark, .Mark) }
         "field" => {
             if !shown && r.now.place != .Instruction { return true }
@@ -752,7 +765,7 @@ priv fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fa
         }
         "picprop" => r.now.place = .Skip
         "shp" | "do" => {
-            if !shown && r.shapes.is_empty() { return true }
+            if !shown && r.shapes.is_empty() || r.now.repeated { return true }
             r.end_text()?
             r.shapes.push(RtfShape {})
             r.enter(.Skip, .Shape)
@@ -762,7 +775,7 @@ priv fn RtfReader.take_group(mut r: RtfReader, name: str, star: bool) -> bool fa
         "sn" => if !r.shapes.is_empty() { r.enter(.Name, .Name) }
         "sv" => if !r.shapes.is_empty() { r.enter(.Value, .Value) }
         "shptxt" | "dptxbxtext" => {
-            if r.shapes.is_empty() { return true }
+            if r.shapes.is_empty() || r.now.repeated { return true }
             if r.stories.len() > 2 * MOST_NESTED {
                 r.enter(.Skip, .Nothing)
                 return true
@@ -835,11 +848,15 @@ priv fn RtfReader.take_text_word(mut r: RtfReader, name: str, n: i64, on: bool, 
             r.now.in_table = false
             r.now.depth = 0
             r.now.large_letter = false
+            r.now.indent = 0
+            r.now.first_indent = 0
         }
         "s" => r.now.style = n
         "ls" => r.now.list = n
         "ilvl" => r.now.level = std.num.clamp(n, 0, 8).to_u64()
         "outlinelevel" => r.now.outline = if n >= 0 && n < 9 { .Some(n.to_u64()) } else { .Some(9) }
+        "li" | "lin" => r.now.indent = n
+        "fi" => r.now.first_indent = n
         "dropcapli" => r.now.large_letter = n > 1
         "intbl" => r.now.in_table = true
         "itap" => r.now.depth = std.num.clamp(n, 0, MOST_RTF_TABLES.to_i64()).to_u64()
@@ -875,25 +892,84 @@ priv fn RtfReader.end_paragraph(mut r: RtfReader, depth: u64) fails { OfficeErro
     head.push_str("<p><pPr>")
     if r.now.style != 0 { head.push_str("<pStyle val=\"${r.now.style}\"/>") }
     if r.now.outline is .Some(o) { head.push_str("<outlineLvl val=\"$o\"/>") }
+    let line = std.mem.replace(mut r.story.line, std.bytes.Bytes.new())
     let mark = std.mem.replace(mut r.story.mark, "")
+    let from: u64 = 0
+    if mark.is_empty() && r.now.list == 0 && r.now.first_indent < 0 {
+        if typed_mark(line) is .Some(m) {
+            mark = m.0.clone()
+            from = m.1
+        }
+    }
     if r.now.list != 0 && r.known_lists.contains(r.now.list) { head.push_str("<ilvl val=\"${r.now.level}\"/><numId val=\"${r.now.list}\"/>") }
-    else if !mark.is_empty() && !r.story.line.is_empty() { if r.list_for(mark) is .Some(id) { head.push_str("<ilvl val=\"${r.now.level}\"/><numId val=\"$id\"/>") } }
+    else if !mark.is_empty() && !line.is_empty() {
+        let level = if r.now.level > 0 { r.now.level } else { r.story.level_of(r.now.indent) }
+        if r.list_for(mark) is .Some(id) { head.push_str("<ilvl val=\"$level\"/><numId val=\"$id\"/>") }
+    } else if !line.is_empty() && !r.story.indents.is_empty() && r.now.indent < r.story.indents[0] { r.story.indents = [] }
     if r.now.large_letter { head.push_str("<framePr dropCap=\"drop\"/>") }
     if r.now.deleted { head.push_str("<rPr><del/></rPr>") }
     head.push_str("</pPr>")
     r.grow(head.len() + 4)?
-    let line = std.mem.replace(mut r.story.line, std.bytes.Bytes.new())
     if depth > 0 {
         r.story.tables[depth - 1].text.push_bytes(head)
-        r.story.tables[depth - 1].text.push_bytes(line)
+        r.story.tables[depth - 1].text.push_bytes(line.view_of()[from..])
         r.story.tables[depth - 1].text.push_str("</p>")
     } else {
         r.story.out.push_bytes(head)
-        r.story.out.push_bytes(line)
+        r.story.out.push_bytes(line.view_of()[from..])
         r.story.out.push_str("</p>")
     }
     line.clear()
     r.story.line = line
+}
+
+/// Which level of a list a paragraph is that starts this far from the edge.
+fn RtfStory.level_of(mut s: RtfStory, indent: i64) -> u64 {
+    while !s.indents.is_empty() && s.indents[s.indents.len() - 1] > indent { let _ = try s.indents.pop() }
+    if s.indents.is_empty() || s.indents[s.indents.len() - 1] < indent && s.indents.len() < 9 { s.indents.push(indent) }
+    s.indents.len() - 1
+}
+
+/// The number or bullet that a paragraph starts with, if a tab follows it, and where what comes after the tab starts.
+priv fn typed_mark(line: [u8]) -> Option<(str, u64)> {
+    let i = after_look(line, 0)?
+    if !line[i..].starts_with(b"<t>") { return .None }
+    let to = i + 3
+    while to < line.len() && line[to] != '<' && to < i + 40 { to += 1 }
+    if !line[to..].starts_with(b"</t></r>") { return .None }
+    let end = after_look(line, to + 8)?
+    if !line[end..].starts_with(b"<tab/></r>") { return .None }
+    let mark = std.text.from_utf8_lossy(line[i + 3..to]).trim().clone()
+    if !is_typed_mark(mark) { return .None }
+    .Some((mark, end + 10))
+}
+
+/// Where the text of the run starts that is at `i`.
+priv fn after_look(line: [u8], i: u64) -> Option<u64> {
+    if !line[i..].starts_with(b"<r>") { return .None }
+    let at = i + 3
+    if !line[at..].starts_with(b"<rPr>") { return .Some(at) }
+    // no look is longer
+    while at < std.num.min(line.len(), i + 300) {
+        if line[at..].starts_with(b"</rPr>") { return .Some(at + 6) }
+        at += 1
+    }
+    .None
+}
+
+/// Whether this is a bullet, or a number such as "1.", "a)", "(iv)" or "2.1.".
+priv fn is_typed_mark(t: str) -> bool {
+    match t {
+        "•" | "·" | "▪" | "◦" | "–" | "-" | "\u{F0B7}" | "\u{F0A7}" => return true
+        _ => {}
+    }
+    if t.len() < 2 || t.len() > 10 || !t.ends_with(".") && !t.ends_with(")") { return false }
+    let inner = t[(if t.starts_with("(") { 1u64 } else { 0 })..t.len() - 1]
+    if inner.is_empty() { return false }
+    let digits = to_chars(inner).all { c => c >= '0' && c <= '9' || c == '.' }
+    let roman = to_chars(inner.lower()).all { c => c == 'i' || c == 'v' || c == 'x' }
+    let first = inner.byte(0)
+    digits && first != '.' || roman || inner.len() == 1 && (first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z')
 }
 
 /// A list for the number or bullet that the file writes in front of a paragraph.
@@ -1003,32 +1079,34 @@ priv fn RtfReader.end_row(mut r: RtfReader, inner: bool) fails { OfficeError } {
     if cells.is_empty() { return }
     let count = if inner { r.inner_edges.len() } else { r.edges.len() }
     for i in 0..std.num.min(cells.len(), count) { cells[i].edge = .Some(if inner { r.inner_edges[i] } else { r.edges[i] }) }
-    let left = r.row.left
+    let left = if inner { r.nested_row.left } else { r.row.left }
     r.story.tables[t].rows.push(RtfRow { left, cells })
 }
 
 /// Words about the cells of a row.
 priv fn RtfReader.take_row_word(mut r: RtfReader, name: str, n: i64) {
+    let inner = r.now.inner_row
+    let row = if inner { r.nested_row } else { r.row }
     match name {
         "trowd" => {
-            r.row = RtfRowShape {}
-            if r.now.inner_row { r.inner_edges = [] } else {
+            row = RtfRowShape {}
+            if inner { r.inner_edges = [] } else {
                 r.edges = []
                 if r.now.place == .Text { r.story.in_row = true }
             }
         }
-        "trleft" => r.row.left = n
-        "clvmgf" => r.row.next.first_below = true
-        "clvmrg" => r.row.next.below = true
-        "clmrg" => r.row.next.beside = true
+        "trleft" => row.left = n
+        "clvmgf" => row.next.first_below = true
+        "clvmrg" => row.next.below = true
+        "clmrg" => row.next.beside = true
         _ => {
-            r.row.next.right = n
-            let e = r.row.next
-            if r.now.inner_row { if r.inner_edges.len() < MOST_RTF_COLUMNS { r.inner_edges.push(e) } }
-            else if r.edges.len() < MOST_RTF_COLUMNS { r.edges.push(e) }
-            r.row.next = RtfEdge { right: 0 }
+            row.next.right = n
+            if inner { if r.inner_edges.len() < MOST_RTF_COLUMNS { r.inner_edges.push(row.next) } }
+            else if r.edges.len() < MOST_RTF_COLUMNS { r.edges.push(row.next) }
+            row.next = RtfEdge { right: 0 }
         }
     }
+    if inner { r.nested_row = row } else { r.row = row }
 }
 
 /// Ends a section, with its headers and footers.
