@@ -4,6 +4,9 @@
 /// LiteParse has no such step.
 namespace bloodparse;
 
+/// The width of a column of a page with two, in heights of a letter.
+const TEXT_COLUMN: f32 = 24.0
+
 /// How far apart two lines of a table may stand, in heights of the letters, and how wide a space tells that a line has two parts.
 const LEFT_LINE_STEP: f32 = 3.4
 const LEFT_WIDE_SPACE: f32 = 0.9
@@ -104,9 +107,11 @@ priv fn box_of_lines(lines: Vec<Vec<TextPiece>>, from: u64, to: u64) -> RectF {
 priv fn words_in_cell(c: PlacedCell) -> u64 { c.lines.fold(0u64) { n, l => n + l.len() } }
 
 /// Whether a row starts as the title of a table or picture does, such as "Table 2." or "Figure 3:".
-priv fn is_caption_row(page: WholePage, row: Vec<PlacedCell>) -> bool {
-    let first: view Vec<u64> = row[0].lines[0]
-    if row.len() != 1 || first.len() < 3 { return false }
+priv fn is_caption_row(page: WholePage, row: Vec<PlacedCell>) -> bool { row.len() == 1 && is_caption_cell(page, row[0]) }
+
+priv fn is_caption_cell(page: WholePage, c: PlacedCell) -> bool {
+    let first: view Vec<u64> = c.lines[0]
+    if first.len() < 3 { return false }
     let name = lower_text(page.words[first[0]].text)
     (name == "table" || name == "figure" || name == "exhibit") && has_digit(page.words[first[1]].text)
 }
@@ -298,12 +303,16 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
         if widest < WIDE_COLUMN * r.high { continue }
         wide += 1
         let before = flows
+        // the same where the rows beside it stand further apart than its lines
+        let goes_on: u64 = 0
         for n in 1..last.len() {
             ends += 1
+            if last[n - 1].0 > 0.8 * widest && !ends_a_part(last[n - 1].1) { goes_on += 1 }
             if last[n - 1].0 > 0.8 * widest && step[n - 1] < CLOSE_LINES * r.high && !ends_a_part(last[n - 1].1) { flows += 1 }
         }
         // a picture's labels beside a column of text
         if last.len() > 3 && widest > 2.0 * WIDE_COLUMN * r.high && 2 * (flows - before) >= last.len() - 1 { return true }
+        if last.len() > 3 && low > 0 && widest > TEXT_COLUMN * r.high && 2 * goes_on >= last.len() - 1 { return true }
         // the same in few rows, where a cell also starts in the middle of a sentence
         if last.len() > 1 && low > 0 && widest > MOST_CELL_WIDTH * r.high && (flows - before + 1 >= last.len() || (low > 1 && low + 1 >= last.len() && widest > 2.0 * MOST_CELL_WIDTH * r.high)) { return true }
     }
@@ -382,6 +391,8 @@ priv fn is_too_dear(r: TextReading) -> bool { r.cost > (LEFT_LINE_COST + LEFT_CO
 /// Whether a reading is a table, by its cost and what it has.
 priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, least_columns: u64) -> bool {
     let full = r.rows.count { x => x.len() > 1 }
+    // tables or charts beside each other, with a caption for each
+    if (r.rows.any { row => row.count({ c => is_caption_cell(page, c) }) > 1 }) { return false }
     if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || is_too_dear(r) { return false }
     if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || joins_amounts(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
