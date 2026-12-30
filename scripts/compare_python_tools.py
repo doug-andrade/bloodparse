@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compares the Python package of bloodparse with PyMuPDF4LLM and MarkItDown: speed, memory, size and accuracy, all on this machine.
 
-    scripts/compare_python_tools.py --work DIR                  everything, about 90 minutes on an otherwise idle machine
+    scripts/compare_python_tools.py --work DIR                  everything, several hours on an otherwise idle machine
     scripts/compare_python_tools.py --work DIR --only speed     one part, keeping the saved rest: size, accuracy, speed or pages
     scripts/compare_python_tools.py --work DIR --tools bloodparse,bloodparse-no-ocr   only some of the tools again, such as after a new version
     scripts/compare_python_tools.py --write                     only writes the tables in docs/python-tools.md again
