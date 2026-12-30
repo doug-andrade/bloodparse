@@ -1,0 +1,168 @@
+# Builds the files of a release, tests them, and publishes them once Doug approves: docs/releasing.md.
+# A pull request that changes how they are made only builds and tests them.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to publish, as main has it, such as 0.2.0
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packages/homebrew/**
+      - scripts/build_packages.sh
+      - scripts/build_portable.sh
+      - scripts/build_release.sh
+      - scripts/collect_release.sh
+      - scripts/install.sh
+      - scripts/make_bottle.py
+      - scripts/portable.Dockerfile
+      - scripts/release_notes.py
+      - scripts/test_install.sh
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs: # without caches, which other runs could have filled
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "only main is published" >&2; exit 1; }
+          scripts/release_notes.py "$VERSION"
+  build-linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/setup.sh
+      - run: scripts/build_portable.sh
+      - run: scripts/build_packages.sh publishable
+      - run: scripts/test_packages.sh
+      - run: python3 scripts/compare.py
+      - run: python3 scripts/compare_tesseract.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux
+          path: packages/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: # what test_install.sh compares with
+          name: program-linux
+          path: |
+            bp
+            vendor/lib/libpdfium.so
+            vendor/tessdata/eng.traineddata
+          if-no-files-found: error
+  build-mac:
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/setup.sh
+      - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: scripts/build_release.sh
+      - run: scripts/build_packages.sh publishable
+      - run: scripts/without_mac_fonts.sh scripts/test_packages.sh
+      - run: scripts/without_mac_fonts.sh python3 scripts/compare.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-mac
+          path: packages/dist
+          if-no-files-found: error
+  collect:
+    needs: [build-linux, build-mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: program-linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dists
+      - run: cmp <(gzip -dc dists/dist-linux/bloodparse-[0-9]*.tgz) <(gzip -dc dists/dist-mac/bloodparse-[0-9]*.tgz) # the same from both, though packed by other versions of zlib
+      - run: scripts/collect_release.sh release dists/dist-linux dists/dist-mac
+      - run: chmod +x bp && docker pull -q homebrew/brew && scripts/test_install.sh release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+  # npm and PyPI trust this file together with this environment, and nothing else. The environment waits for Doug.
+  # Each step leaves out what is published already, so a run that stopped halfway can be started again.
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # says to npm and PyPI who this is
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # its npm can publish without a token
+      - name: GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd release/github && sha256sum -c SHA256SUMS)
+          scripts/release_notes.py "$VERSION" >notes.md
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/v$VERSION" --jq .sha)" = "$GITHUB_SHA" ] ||
+              { echo "v$VERSION is out already, from another commit" >&2; exit 1; }
+          else
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "bloodparse $VERSION" --notes-file notes.md release/github/*
+          fi
+      - name: npm
+        run: |
+          publish() { # package, file
+            if [ "$(npm view "$1@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then echo "$1 is out already"; else npm publish --access public "$2"; fi
+          }
+          publish @bloodparse/linux-x64 "./release/npm/bloodparse-linux-x64-$VERSION.tgz"
+          publish @bloodparse/darwin-arm64 "./release/npm/bloodparse-darwin-arm64-$VERSION.tgz"
+          publish bloodparse "./release/npm/bloodparse-$VERSION.tgz" # last, as it depends on the others
+      - name: PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: release/pypi
+          skip-existing: true
+      - name: Homebrew
+        env:
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_KEY }} # can write to homebrew-tap only
+        run: |
+          umask 077
+          printf '%s\n' "$TAP_KEY" >"$RUNNER_TEMP/key"
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >"$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git clone -q --depth 1 "git@github.com:$GITHUB_REPOSITORY_OWNER/homebrew-tap.git" "$RUNNER_TEMP/tap"
+          (umask 022; cat release/bloodparse.rb >"$RUNNER_TEMP/tap/Formula/bloodparse.rb")
+          cd "$RUNNER_TEMP/tap"
+          git add Formula/bloodparse.rb
+          git diff --cached --quiet && { echo "Homebrew has it already"; exit 0; }
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "bloodparse $VERSION"
+          git push -q
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/key"
