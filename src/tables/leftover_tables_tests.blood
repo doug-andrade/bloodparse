@@ -71,3 +71,19 @@ test "the programmes of two days beside each other make no table" {
         (142.0, [("1:06 Afternoons with Jo", 72.0), ("1:06 Matinee", 300.0)])
     ]) == []
 }
+
+test "lettered clauses make no table, but two parties that sign beside each other do" {
+    assert leftover_rows([
+        (100.0, [("a.", 72.0), ("Breach of the duty to keep secrets", 110.0)])
+        (114.0, [("b.", 72.0), ("Change of the purpose without consent", 110.0)])
+        (128.0, [("c.", 72.0), ("Failure to pay what was agreed", 110.0)])
+        (142.0, [("d.", 72.0), ("Any event outside of all control", 110.0)])
+    ]) == []
+    assert is_list_letter("VII.") && is_list_letter("a)") && !is_list_letter("Co.") && !is_list_letter("ab)")
+    assert leftover_rows([
+        (100.0, [("CORIO, INC.", 72.0), ("NORTHWIND, INC.", 300.0)])
+        (114.0, [("By:", 72.0), ("By:", 300.0)])
+        (128.0, [("Name:", 72.0), ("Name:", 300.0)])
+        (142.0, [("Title:", 72.0), ("Title:", 300.0)])
+    ]) == [["CORIO, INC. | NORTHWIND, INC.", "By: | By:", "Name: | Name:", "Title: | Title:"]]
+}

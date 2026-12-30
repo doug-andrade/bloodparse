@@ -317,7 +317,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         // what is left after that, by the space between columns
         let taken: Set<u64> = Set.new()
         for t in found { for w in t.words { taken.insert(w) } }
-        let more = aligned_tables_of(parts).filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) }
+        let more = aligned_tables_of(parts).filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) && !is_list_table(t) }
         found.append_move(more)
     }
     let tables = std.mem.take(mut learned.found)
