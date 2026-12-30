@@ -207,6 +207,14 @@ priv fn is_drawn_in_white(g: GraphicPrimitive) -> bool {
 /// The horizontal and the vertical lines that show, with the edges of boxes that do.
 fn page_rules(graphics: Vec<GraphicPrimitive>) -> (Vec<Rule>, Vec<Rule>) { rules_over(graphics, boxes_under_white(graphics)) }
 
+/// Whether a line that goes this far one way and the other runs along the first, and is long enough for a rule.
+priv fn runs_along(far: f32, off: f32) -> bool { off <= TABLE_AXIS_TOLERANCE_PT && far > 1.0 }
+
+/// Whether a graphic is a line that slants or is too short, so never a rule in whatever color. A map or a chart can have millions.
+fn is_never_a_rule(g: GraphicPrimitive) -> bool {
+    g is .Stroke { x1, y1, x2, y2, .. } && !runs_along((x1 - x2).abs(), (y1 - y2).abs()) && !runs_along((y1 - y2).abs(), (x1 - x2).abs())
+}
+
 /// `is_invisible_ink`, faster for the color `known` to be so, which becomes this one if it is.
 priv fn is_white(color: str, mut known: str) -> bool {
     if color == known { return true }
@@ -224,12 +232,15 @@ priv fn rules_over(graphics: Vec<GraphicPrimitive>, tinted: TintedBoxes) -> (Vec
         match g {
             .Stroke { x1, y1, x2, y2, color, .. } => {
                 let (x, y) = ((x1 + x2) * 0.5, (y1 + y2) * 0.5)
-                if color is .Some(c) && is_white(c, mut white) && !is_over_tint(tinted, x, y) { continue }
                 let dx = (x1 - x2).abs()
                 let dy = (y1 - y2).abs()
-                if dy <= TABLE_AXIS_TOLERANCE_PT && dx > 1.0 {
+                let is_across = runs_along(dx, dy)
+                // before anything is looked up: the borders on a map can be millions of tiny white lines, none of them a rule
+                if !is_across && !runs_along(dy, dx) { continue }
+                if color is .Some(c) && is_white(c, mut white) && !is_over_tint(tinted, x, y) { continue }
+                if is_across {
                     across.push(Rule { at: y, from: x1.min(x2), to: x1.max(x2) })
-                } else if dx <= TABLE_AXIS_TOLERANCE_PT && dy > 1.0 {
+                } else {
                     down.push(Rule { at: x, from: y1.min(y2), to: y1.max(y2) })
                 }
             }

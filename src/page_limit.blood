@@ -1,0 +1,32 @@
+/// Says when a document is longer than what `max_pages` lets a parse read. LiteParse says nothing then.
+namespace bloodparse;
+
+/// How many pages, sheets or slides are read where nobody says how many.
+pub const DEFAULT_MAX_PAGES: u64 = 1000
+
+/// Whether a document that goes past `max_pages` gets a warning. Who sets a limit below the default wants just the first pages. One
+/// above it is meant to be enough.
+fn tells_of_limit(max_pages: u64) -> bool { max_pages >= DEFAULT_MAX_PAGES }
+
+/// The warning for a document with `total` pages to read, or `.None` if all are read or nobody wants to know. `what` is what the pages are, such as "sheets".
+fn page_limit_warning(max_pages: u64, total: u64, what: str) -> Option<ParseWarning> {
+    if !tells_of_limit(max_pages) || total <= max_pages { return .None }
+    .Some(ParseWarning {
+        message: "only the first $max_pages of $total $what were read. --max-pages $total (max_pages in Python, maxPages in JavaScript) reads all"
+    })
+}
+
+/// The same for a PDF with `total_pages`, of which only those in `targets` were asked for, if there are any. Nothing is left of
+/// those in `lost`, so a higher limit wouldn't bring them.
+fn pdf_limit_warning(max_pages: u64, total_pages: u32, targets: Option<Set<u32>>, lost: Set<u32>) -> Option<ParseWarning> {
+    if !tells_of_limit(max_pages) || total_pages.to_u64() <= max_pages { return .None }
+    let asked: u64 = 0
+    let has_more = false
+    for n in 1..total_pages + 1 {
+        if targets is .Some(t) && !t.contains(n) { continue }
+        asked += 1
+        if asked > max_pages && !lost.contains(n) { has_more = true }
+    }
+    if !has_more { return .None }
+    page_limit_warning(max_pages, asked, if targets.is_some() { "chosen pages" } else { "pages" })
+}

@@ -41,8 +41,11 @@ in them too: their kinds and text, and which items belong to them.
 | Reads "2.1Term" | The number of a clause ("2.1", "3." or "(a)") starts a line and is drawn apart from its text, but closer than words are | "2.1 Term". It stays joined where the page shows no gap, but the white edge of a wide letter such as M counts as one, so a line that starts with "1.5MHz" reads "1.5 MHz" |
 
 A damaged PDF gives what is left of it, also where LiteParse refuses the file or leaves pages out, and a warning for each page
-that may lack text, where LiteParse says nothing. Only then has the JSON output a list `warnings`. A sound file gives the same as
+that may lack text, where LiteParse says nothing. The JSON output has a list `warnings` only if there are any. A sound file gives the same as
 before. [docs/usage.md](docs/usage.md#damaged-files) has more.
+
+A document with more pages, sheets or slides than `--max-pages`, 1,000 by default, gives such a warning too, where LiteParse leaves out
+the rest and says nothing. The pages that are read are the same, and a limit below 1,000 gives no warning.
 
 Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) come from bloodparse's
 own reader, not from a PDF that LibreOffice made. A document is one page, with each header and footer once, and its notes and comments at the end.
@@ -273,6 +276,24 @@ Text, JSON and Markdown have these letters now, found on pages of the accuracy t
   codes: those keep theirs.
 - **The line beside a large first letter** is kept. LiteParse gives its text the height of that letter, takes the next line for a
   second copy painted over it, and drops one of the two.
+
+## Requests to an OCR server
+LiteParse sends an OCR server as many pages at once as `--num-workers` says, or one for each core but one. A request mostly
+waits, so on a small computer that leaves a server idle that could read more. Here an explicit number is kept, and without
+one it is only the beginning (`request_pace.blood`):
+
+- **It doubles, up to 32,** after a round of pages (at least three) that took at most 1.5 times as long as with the first
+  number, by the middle one, and none over 15 seconds.
+- **It goes back to half,** never below the first number, when pages take over 1.75 times as long, or one is refused
+  (such as with status 429 or 503), dropped or timed out. It doesn't grow past that again in the run, in later files too.
+- **A page that was refused while there were more than the first number** is sent again after about the time of a page, and
+  still gets its ten attempts then. So a server can see more requests than LiteParse sends, up to eleven for a page.
+- **Pictures and requests together take no more memory** than LiteParse's way with its number, which kept each picture and
+  its copies until the answer. That can hold the number under 32: dense scans get about 5 to 8 at once on 4 cores, pages with
+  little on them all 32.
+
+What a page gives doesn't change, unless the server's answers depend on how many it gets. The table model, duplicate
+requests (`ocr_hedge_delays_ms`), `--jobs`, and the packages for Node, Python and WebAssembly keep to a fixed number.
 
 ## Odd, but kept
 These may look like bugs, but are choices or limits of LiteParse, and are the same here.

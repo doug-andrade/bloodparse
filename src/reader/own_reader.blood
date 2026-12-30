@@ -28,6 +28,10 @@ pub struct OwnWorker {
     priv tags: Option<TagTree> = .None
     /// A page has been read. What was read before, such as bookmarks, was counted in another way.
     priv has_begun: bool = false
+    /// After how many pages it forgets what it kept, to need less memory.
+    most_pages: u64 = std.u64.MAX
+    /// How many pages it has begun since it last did.
+    priv pages_begun: u64 = 0
 }
 
 pub fn OwnDocument.open(move data: Vec<u8>, password: Option<str>) -> OwnDocument fails { Refusal } {
@@ -64,8 +68,9 @@ fn OwnDocument.worker_over(d: OwnDocument, data: [u8]) -> OwnWorker from { d, da
 
 /// Makes sure that the next page has at least half of what a page may use.
 priv fn OwnWorker.begin_page(mut w: OwnWorker) {
-    if !w.has_begun || w.file.is_half_spent() || w.fonts.is_half_spent() { w.start_anew() }
+    if !w.has_begun || w.pages_begun >= w.most_pages || w.file.is_half_spent() || w.fonts.is_half_spent() { w.start_anew() }
     w.has_begun = true
+    w.pages_begun += 1
     w.file.make_room_for_forms()
     if w.tags is .Some(t) && t.is_half_spent() { w.tags = .None }
 }
@@ -74,6 +79,7 @@ priv fn OwnWorker.start_anew(mut w: OwnWorker) {
     w.file.start_anew()
     w.fonts = DocumentFonts {}
     w.tags = .None
+    w.pages_begun = 0
 }
 
 /// Whether the page that was just read has to be read again. `.TooLarge` if it takes too much by itself.

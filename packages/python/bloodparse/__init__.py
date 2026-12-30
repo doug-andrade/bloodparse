@@ -2,12 +2,13 @@
 
 The names, options and results are those of LiteParse's Python package, so
 ``from bloodparse import LiteParse`` can take the place of its import.
+``LiteParse`` is another name of the class ``BloodParse``.
 """
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # what type checkers see
-    from .parser import LiteParse as LiteParse
+    from .parser import BloodParse as BloodParse, LiteParse as LiteParse
     from .search import search_items as search_items
     from .types import (
         AnnotationRect as AnnotationRect,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:  # what type checkers see
 _DISTRIBUTION = "bloodparse"
 
 _LAZY = {
+    "BloodParse": ".parser",
     "LiteParse": ".parser",
     "search_items": ".search",
     "AnnotationRect": ".types",
@@ -106,6 +108,7 @@ def __dir__() -> "list[str]":
 
 
 __all__ = [
+    "BloodParse",
     "LiteParse",
     "AnnotationRect",
     "DocumentAnnotation",

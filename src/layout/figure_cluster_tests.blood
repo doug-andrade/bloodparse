@@ -176,6 +176,45 @@ test "clusters are the same as with every pair compared, for odd boxes too" {
     assert mixed > 2000
 }
 
+/// Not from LiteParse's tests.
+test "boxes joined by their spots are in the clusters of every pair" {
+    let d = Dice { state: 5 }
+    let shared: u64 = 0
+    for _ in 0..4000u64 {
+        let boxes = odd_boxes(mut d, 60)
+        let all = Vec.from_fn(boxes.len()) { i => i }
+        let (parent, slow) = (all.clone(), all.clone())
+        join_spots(mut parent, boxes, all)
+        for i in 0..boxes.len() {
+            for j in i + 1..boxes.len() { if is_near(boxes[i], boxes[j], FIG_CLUSTER_GAP_PT) { uf_union(mut slow, i, j) } }
+        }
+        assert cluster_firsts(move parent) == cluster_firsts(move slow)
+        if boxes_by_spot(boxes, all).len() < boxes.len() { shared += 1 }
+    }
+    // enough of them have boxes that share a spot
+    assert shared > 1500
+}
+
+/// Not from LiteParse's tests: enough boxes in each square that they are taken by their spots.
+test "crowded squares give the clusters of every pair" {
+    let d = Dice { state: 23 }
+    let several: u64 = 0
+    for round in 0..30u64 {
+        // rows of small and long lines, some of them just past the gap from the next row
+        let step = [18.0f32, 20.01, 20.02, 40.0][round % 4]
+        let boxes = Vec.from_fn(1500) { _ =>
+            let row = (d.next() % 8).to_f32()
+            Rect { x: d.range(0.0, 200.0), y: row * step + d.range(0.0, 10.0), width: if d.next() % 9 == 0 { d.range(0.0, 60.0) } else { d.range(0.0, 0.5) }, height: d.range(0.0, 0.01) }
+        }
+        let firsts = cluster_firsts(cluster_boxes(boxes, 612.0, 792.0))
+        assert firsts == cluster_firsts(clusters_by_pairs(boxes, 612.0, 792.0))
+        let groups = Set.new<u64>()
+        for f in firsts { groups.insert(f) }
+        if groups.len() > 1 { several += 1 }
+    }
+    assert several > 5
+}
+
 /// Not from LiteParse's tests. In each order, a box between two others joins them, and 0.01 more leaves them apart.
 test "a chain is one cluster in any order of its boxes" {
     let d = Dice { state: 3 }

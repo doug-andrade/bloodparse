@@ -1,6 +1,8 @@
+<!-- Title: type(part): what changed, such as fix(ocr): keep accents in French scans. CONTRIBUTING.md lists the types and parts. -->
+
 ## What changes
 
-<!-- What a user or a contributor will notice, and why. Link the issue if there is one. -->
+<!-- What a user or a contributor will notice, and why. Link the issue if there is one. If something that worked before stops working, add a line that starts with "Breaking:" and says what to do instead. -->
 
 ## Compared with LiteParse
 

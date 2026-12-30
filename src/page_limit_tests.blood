@@ -1,0 +1,99 @@
+/// What is said of a document with more pages than are read.
+namespace bloodparse;
+
+/// A PDF of `n` pages that all show "word".
+priv fn pdf_with_pages(n: u64) -> Vec<u8> {
+    let kids = ""
+    for i in 0..n { kids.push("${i + 5} 0 R ") }
+    let text = "BT /F1 12 Tf 72 700 Td (word) Tj ET"
+    let objects: Vec<str> = [
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [$kids] /Count $n >>"
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Length ${text.len()} >>\nstream\n$text\nendstream"
+    ]
+    for _ in 0..n { objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>") }
+    pdf_of(objects)
+}
+
+priv const ALL_OF_1003: str = "only the first 1000 of 1003 pages were read. --max-pages 1003 (max_pages in Python, maxPages in JavaScript) reads all"
+
+priv fn quiet_text(max_pages: u64) -> LiteParseConfig { LiteParseConfig { quiet: true, ocr_enabled: false, output_format: .Text, max_pages } }
+
+priv fn messages(r: ParseResult) -> Vec<str> { r.warnings.map { w => w.message.clone() } }
+
+test "a limit below the default is what the user wants" {
+    assert page_limit_warning(1000, 1003, "pages") is .Some(w) && w.message == ALL_OF_1003
+    for (most, total) in [(1000u64, 1000u64), (5, 1003), (0, 1003)] { assert page_limit_warning(most, total, "pages").is_none() }
+    // a higher one that is still too low
+    assert page_limit_warning(2000, 2001, "pages") is .Some(w) && w.message.starts_with("only the first 2000 of 2001 pages were read. --max-pages 2001 ")
+}
+
+test "pages that were chosen and don't fit" {
+    let chosen: Set<u32> = Set.new()
+    for n in 1..=1500u32 { let _ = chosen.insert(n) }
+    assert pdf_limit_warning(1000, 1200, .Some(chosen.clone()), Set.new()) is .Some(w) && w.message.starts_with("only the first 1000 of 1200 chosen pages were read.")
+    // the file doesn't have the others
+    assert pdf_limit_warning(1000, 1000, .Some(chosen), Set.new()).is_none()
+    let two: Set<u32> = Set.new()
+    let _ = two.insert(1)
+    let _ = two.insert(1100)
+    assert pdf_limit_warning(1000, 1200, .Some(two), Set.new()).is_none()
+}
+
+test "a long PDF has a warning, with either reader" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let data = pdf_with_pages(1003)
+        for pdf_reader in [PdfReader.Auto, PdfReader.Pdfium] {
+            let r = parse_bytes(data, LiteParseConfig { pdf_reader, ..quiet_text(1000) })?
+            assert r.pages.len() == 1000 && r.total_pages == 1003 && messages(r) == [ALL_OF_1003]
+            assert r.warnings[0].page_number.is_none() && format_json(r, false).contains("\"message\": \"only the first 1000 of 1003 pages")
+        }
+        let all = parse_bytes(data, quiet_text(1003))?
+        assert all.pages.len() == 1003 && all.warnings.is_empty()
+        assert parse_bytes(data, quiet_text(2))?.warnings.is_empty()
+        assert parse_bytes(data, LiteParseConfig { target_pages: .Some("1-3,1002"), ..quiet_text(1000) })?.warnings.is_empty()
+    }
+}
+
+test "only the last batch of a long PDF has the warning" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let session = open_data_session(pdf_with_pages(1003), quiet_text(1000), 600)?
+        assert session.next_batch(.None)?.get()?.result.warnings.is_empty()
+        let last = session.next_batch(.None)?.get()?
+        assert last.end_page == 1000 && messages(last.result) == [ALL_OF_1003]
+        assert session.next_batch(.None)?.is_none()
+        let whole = open_data_session(pdf_with_pages(1000), quiet_text(1000), 1000)?
+        assert whole.next_batch(.None)?.get()?.result.warnings.is_empty()
+    }
+}
+
+test "pages past the limit of which nothing is left" {
+    let lost: Set<u32> = Set.new()
+    for n in 843..=1500u32 { let _ = lost.insert(n) }
+    assert pdf_limit_warning(1000, 1500, .None, lost).is_none()
+    let _ = lost.remove(1400)
+    assert pdf_limit_warning(1000, 1500, .None, lost) is .Some(w) && w.message.starts_with("only the first 1000 of 1500 pages were read.")
+}
+
+test "a long PDF that is cut off before the limit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let whole = pdf_with_pages(1500)
+        // page 1 is object 5
+        let data = whole[..std.bytes.find(whole, 0, whole.len(), b"\n847 0 obj")].to_vec()
+        let r = parse_bytes(data, quiet_text(1000))?
+        assert r.total_pages == 1500 && r.pages.len() == 842 && !r.warnings.is_empty()
+        assert !(messages(r).any { m => m.contains("--max-pages") })
+        let session = open_data_session(data, quiet_text(1000), 1000)?
+        let batch = session.next_batch(.None)?.get()?
+        assert !batch.result.warnings.is_empty() && !(messages(batch.result).any { m => m.contains("--max-pages") })
+    }
+}
+
+test "long Office files have a warning" {
+    let pages: Vec<OfficePage> = []
+    for _ in 0..1000 { pages.push(OfficePage { label: .Some("A"), content: "a\n" }) }
+    let sheets = office_result(OfficeDocument { total_pages: 1005, pages }, OfficeOptions {}, false)
+    assert messages(sheets).len() == 1 && messages(sheets)[0].starts_with("only the first 1000 of 1005 sheets were read. --max-pages 1005 ")
+    let slides = office_result(OfficeDocument { total_pages: 1005, pages: [OfficePage { content: "a\n" }] }, OfficeOptions {}, false)
+    assert messages(slides).len() == 1 && messages(slides)[0].starts_with("only the first 1000 of 1005 slides were read.")
+    assert office_result(OfficeDocument { total_pages: 3, pages: [OfficePage { content: "a\n" }] }, OfficeOptions { max_pages: 1 }, false).warnings.is_empty()
+}
