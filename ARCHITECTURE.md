@@ -148,7 +148,8 @@ PDF if the file can't be read. These files have no pages and no places in points
    and dates as Excel shows them.
 3. `sheet_layout.blood` drops what doesn't show and finds the tables: cells between empty rows, and the tables that
    Excel itself knows. `sheet_text.blood` writes them. `drawing_text.blood` reads text boxes, pictures and charts.
-   `old_workbook.blood` reads the records of an `.xls` file into the same cells, from a stream that `compound_file.blood` finds.
+   `old_workbook.blood` reads the records of an `.xls` file into the same cells, from a stream that `compound_file.blood` finds,
+   and `open_sheets.blood` those of an OpenDocument spreadsheet, which has the text that each cell shows.
 4. A Word document is written while its text is walked through once, by `word_document.blood`. `word_styles.blood` knows what
    styles say about it and counts its lists. `word_line.blood` holds the paragraph that is read and writes it as Markdown,
    `office_blocks.blood` puts paragraphs, lists and tables one after the other, and `office_math.blood` turns equations into LaTeX.
