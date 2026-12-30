@@ -115,11 +115,12 @@ priv fn PdfFile.add_refs(f: PdfFile, v: PdfValue, mut out: Vec<u32>) {
     }
 }
 
-/// Whether object `number` is where the table of contents says, and as it was written. One that the table doesn't have is no damage.
+/// Whether object `number` is where the table of contents says, and as it was written. One that the table doesn't have, or has as free, is
+/// odd: it may be there all the same, and then a file with more damage is rebuilt with it.
 priv fn PdfFile.is_whole_object(mut f: PdfFile, number: u32, mut seen: Set<u32>, mut check: StreamCheck) -> bool fails { Refusal } {
-    let .Some((at, is_packed)) = f.stated_place(number)? else { return true }
+    let .Some((at, is_packed)) = f.stated_place(number)? else { return false }
     // the stream that holds it, which can't be in another one
-    if is_packed { return !seen.insert(at.to_u32()) || f.is_whole_object(at.to_u32(), mut seen, mut check)? }
+    if is_packed { return !f.object(number)?.is_null() && (!seen.insert(at.to_u32()) || f.is_whole_object(at.to_u32(), mut seen, mut check)?) }
     // this counts what it reads, so that a file can't have the same bytes gone through again and again
     let v = f.object(number)?
     let .Some(to) = whole_value_end(f.data, at, number) else { return false }

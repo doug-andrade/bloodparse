@@ -461,9 +461,7 @@ test "what one page uses is enough to know that it is sound" {
         // what is damaged belongs to another page
         assert is_first_page_sound(with_change(sound, "Page number 2", "Page \u{0}umber 2"), true)
         assert is_first_page_sound(wiped_at(sound, "(Page number 3", 40), true)
-        // an object that the table doesn't have
-        let sparse = four_pages_of("/F1 3 0 R /F2 99 0 R", [stream_of(line_of(1)), NOISE.clone(), stream_of(line_of(3)), stream_of(line_of(4))])
-        assert is_first_page_sound(sparse, true)
+        assert is_first_page_sound(four_pages_of("/F1 3 0 R", [stream_of(line_of(1)), NOISE.clone(), stream_of(line_of(3)), stream_of(line_of(4))]), true)
         // space at the end
         for end in ["", "\n", "\r\n \n"] {
             let data = sound.clone()
@@ -484,6 +482,8 @@ test "damage to anything that a page uses is a reason to go through the whole fi
         // a packed stream that doesn't unpack, and one whose length is wrong
         assert !is_first_page_sound(four_pages_of("/F1 3 0 R", [NOISE.clone(), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]), false)
         assert !is_first_page_sound(with_change(sound, "/Length 6", "/Length 5"), false)
+        // an object that the table doesn't have
+        assert !is_first_page_sound(four_pages_of("/F1 3 0 R /F2 99 0 R", [stream_of(line_of(1)), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]), false)
         // cut off, with something behind the end, and with a change that wasn't saved to its end
         assert !is_first_page_sound(cut_before(sound, "11 0 obj"), false) && !is_first_page_sound(cut_before(sound, "%%EOF"), false)
         let changed = with_saved_change(sound, [(5, stream_of("BT /F1 12 Tf 72 700 Td (Newer words) Tj ET"))])
@@ -522,5 +522,15 @@ test "tags matter only where they are read" {
         let sound = pdf_of(objects)
         let hurt = wiped_at(sound, "6 0 obj", 64)
         assert is_first_page_sound(sound, true) && is_first_page_sound(hurt, false) && !is_first_page_sound(hurt, true)
+    }
+}
+
+test "a page whose text the table has as free is rescued if there is more damage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let sound = four_pages()
+        let place = std.bytes.find(sound, 0, sound.len(), b"\n5 0 obj") + 1
+        let freed = with_change(sound, "${padded(place, 10)} 00000 n", "${padded(place, 10)} 00000 f")
+        let r = parse_bytes(wiped_at(freed, "9 0 obj", 64), LiteParseConfig { quiet: true, ocr_enabled: false, target_pages: .Some("1") })?
+        assert r.pages.len() == 1 && r.pages[0].text.contains("Page number 1")
     }
 }

@@ -65,8 +65,9 @@ few parts of the file at a time, never all of it, and a sound file costs nothing
 Where fewer than 100 pages are asked for, `sound_pages.blood` first tries to do without that, as it takes most of the time for one page of a
 large file. By the file's own table of contents it goes through all that those pages use: their fonts, contents, pictures, links and, where they
 are read, tags. The file is sound for them if each object is where the table says and ends as it should, each stream unpacks to what it was, the
-pages are as many as the list of pages says, and nothing follows the end of the file. If anything is odd, the whole file is read as above. Damage
-that only other pages have isn't noticed then, and it can't change the pages that are asked for.
+pages are as many as the list of pages says, and nothing follows the end of the file. If anything is odd, the whole file is read as above. An
+object that the table lacks is odd too, as a rebuilt file may have it. Damage to anything else isn't noticed then, and it can't change the pages
+that are asked for.
 
 If something is wrong, or PDFium can't open the file, `damage.blood` takes over:
 
