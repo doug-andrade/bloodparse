@@ -142,6 +142,9 @@ test "formulas of an old workbook" {
     push_record(mut m.sheet, 0x06, formula_record(3, 0, rest, 1, []))
     push_record(mut m.sheet, 0x06, formula_record(3, 1, rest, 3, []))
     assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(d) && d.unsaved == 1
+    // LibreOffice doesn't ask for it
+    push_record(mut m.book, 0x5C, b"\x04\x00\x00Calc    ")
+    assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(calc) && calc.unsaved == 2
 }
 
 test "hidden places, links, shapes and comments of an old workbook" {
@@ -219,4 +222,20 @@ test "what isn't read of old files" {
     ring[512 + 7] = 0
     assert read_old(ring, OfficeOptions {}) == "error: the file is damaged"
     assert reads_directly("a.xls", LiteParseConfig { output_format: .Text }) catch { _ => false }
+}
+
+test "an old file can't ask for much more than it holds" {
+    // a small stream that claims to be long, and that small ones may be
+    let whole = made_compound("Workbook", made_styles().stream(), false)
+    for i in 0..4u64 {
+        whole[56 + i] = 0xFF
+        whole[512 * 2 + 128 + 120 + i] = 0xF0
+    }
+    assert read_old(whole, OfficeOptions {}).starts_with("error: ")
+    // two sheets in one place
+    let m = made_styles()
+    for i in 0..100u16 { push_record(mut m.sheet, 0x204, letter_record(i, 0, 'a')) }
+    let at = 20 + m.book.len() + 13 + 19
+    push_record(mut m.book, 0x85, [(at % 256).to_u8(), (at / 256).to_u8(), 0, 0, 0, 0, 1, 0, 'x'])
+    assert m.read() == "error: the sheets of the workbook lie over each other"
 }
