@@ -164,6 +164,11 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       PDFs of a page or a few, and 1.2 in place of 3.2 for 12 scans of one page, with two to three times the memory. It
       needs free cores, many files of a like size, and little OCR within a file: 6 scans of 6 pages took 19 s in place of
       21, as OCR already uses all cores
+- [x] `batch-parse` without `--jobs` reads small files that need neither PDFium nor OCR nor another program at once, in one
+      process, from 300 files on. To Markdown on 4 cores, 500 PDFs of a few pages took 0.83 s in place of 2.26 (peak memory 32 MB
+      in place of 29), and 1,473 took 2.94 in place of 7.17 (41 and 37), with 8 to 14% more processor time. 899 longer ones (20 to 400 KB) gained nothing. Without the limits that keep memory down it was 2.5 times as fast, but took up to twice the memory.
+      Folders of 100 or 200 files would take 1 to 5 MiB more than before, so they are read as before. So are those on a
+      Mac, where the memory in use can't be told in the same way
 - [x] Markdown with `--extract-images` no longer slows down with the square of the pictures shown again. A made-up PDF of
       1,000 pages took 22.2 s of processor time with the same 20 small pictures on each page, and now takes 3.3 s; with 40
       pictures it was 46.3 s and is 3.3 s. With one logo on each page it is 3.0 s instead of 3.8 s
@@ -176,6 +181,8 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       for each line (`scripts/tesseract_lines.patch`). Where there are fewer pages than workers, those left over help with
       the lines. On 4 cores with AVX-512 and pages of 150 dpi, one scanned page went from 7.3 to 2.8 s, 6 pages from 6.2 to
       3.5 s and 25 from 34 to 18 s. Not for several languages at once, nor for language data other than "best"
+- [x] Pages with the same picture for OCR, byte for byte, are read once by the built-in OCR or ocria-nano, and the others get what was found
+      (`same_pictures.blood`), such as pages with the same logo beside text that is painted over
 - [x] The built-in OCR, and ocria-nano, leave out pages that show nothing but text the PDF already gives, lines and boxes. In
       43 PDFs, mostly slides, reports and papers, that is 259 of the 816 pages that went to OCR. Their Markdown stays the same
       but for 5 pages of one set of slides, which lose what OCR made up from formulas, such as "Il" for "i = 1". In 1,788
@@ -243,6 +250,11 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       figure aren't compared with each other again. A made-up page with 4,000 curves (196,000 lines) took 0.25 s of
       processor time instead of 9.2 s. Real papers gain where they have such charts: one with large network diagrams took
       0.8 s instead of 1.3 s, the Llama 2 paper about 15% less, most others the same
+- [x] Table models and ocria-nano with less work around the models, with the output unchanged. Of a page's picture only what the
+      model gets is kept, where 2 MB a page waited for it; the pictures are made with fewer steps, the picture layers of a model
+      in LiteParse's format go row by row, and a script's model is opened for its first line. With LlamaIndex's models one scanned page took 1.2 s
+      of processor time in place of 1.7 and 244 MB in place of 310, six took 7.6 in place of 10.0 and 635 MB in place of 695, and Apple's
+      10-K without OCR took as long as before with 350 MB in place of 470
 - [x] A smaller module for the browser: HarfBuzz, which PDFium uses only to leave letters out of fonts it saves, isn't linked in, as nothing asks
       for that. 13.5 MB went to 11.9, and with Brotli 4.31 to 3.91
 - [x] Four slow spots on pages with thousands of lines and boxes, found by timing 4,218 real PDFs, with the output unchanged: white borders are
@@ -425,16 +437,24 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       damage within encrypted files, repairing pictures, a page whose own commands are lost while the text they place is
       still there, and wrong bytes in a font's list of what its codes mean
 - [x] Our own reader for Office files, faster and with less lost than LibreOffice's PDF of them gives, for Markdown and text.
-      JSON, pictures of pages and options that need pages still go through LibreOffice.
+      Pictures of pages and options that need pages still go through LibreOffice.
   - [x] Excel (`.xlsx`, `.xlsm`): sheet names, tables, numbers as Excel shows them, merged cells, links, comments, text
         boxes and titles of charts. Hidden sheets, rows and columns are left out unless asked for. Tried on 373 files from
         Apache POI's tests: 350 are read, and the 23 others are damaged, protected or made to do harm
+  - [x] Excel formulas without a saved result, as scripts write them: the common ones are worked out here, all in a file or none
+        ([docs/usage.md](docs/usage.md#excel)). In 1,112 real workbooks that
+        Excel saved, 835,318 results were compared with Excel's own: 42 differ, in the last of 15 digits only, and 14 texts have
+        a decimal point where a European Excel wrote a comma. A sheet of 400,000 rows takes 1 second, not 60. Left out, so for LibreOffice: dates from functions, SUMIFS, COUNTIFS and other functions, names, and formulas for several cells at once
   - [x] Word (`.docx`, `.docm`): headings, lists with their numbers, tables, links, equations as LaTeX, text boxes, notes,
         comments, and headers and footers once. Tried on 131 files from Apache POI's tests: 116 are read, and the 15 others
         are damaged or protected
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm
+  - [x] JSON, which the packages ask for unless told otherwise: the text of each page, without places. Who needs places asks for
+        `--office-reader libreoffice`, or for word boxes or blocks. Three made-up files of each kind, `--no-ocr`, with all programs that `bp` starts:
+        a Word file of 205 pages takes 0.007 s of processor time and 12 MB in place of 4.1 s and 258 MB, a sheet of 12,500 rows 0.032 s and
+        16 MB in place of 3.1 s and 189 MB, and 500 slides 0.010 s and 10 MB in place of 4.2 s and 512 MB
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,
       PDFium crashes on `jpx_numcomps.pdf` while it draws it for OCR, and takes longer than two minutes for
       `tiling-pattern-tiny-steps.pdf` and `tiling-pattern-tiny-steps-large.pdf`, in LiteParse too. The program then starts itself again

@@ -214,15 +214,18 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
     let most = std.tasks.Tasks.carrier_limit() / (2 + config.ocr_hedge_delays_ms.len())
     let workers = std.num.max(std.num.min(config.ocr_workers(std.tasks.Tasks.width()), most), 1u64)
     let at: u64 = 0
+    let same = SamePictures {}
     // The next picture is ready when an answer comes. Not with a table model, whose pictures are drawn between these: what
     // PDFium drew before changes a picture a little. And not with one worker, as that would take more memory.
     let grows = OcrEngine.grows() && inputs.is_empty()
     let ahead: u64 = if OcrEngine.waits_elsewhere() && inputs.is_empty() && (workers > 1 || grows) { 1 } else { 0 }
-    run_ocr(workers, ahead, grows) { can_send =>
+    let outcomes = run_ocr(workers, ahead, grows) { can_send =>
         if can_send {
-            try next_ocr_page(input, pages, mut at, flattened, known, config, options)
+            try next_new_page(input, pages, mut at, flattened, known, config, options, mut same)
         } else { try add_passed_pictures(input, pages, at, config, mut inputs) }
     }?
+    same.add_copies(mut outcomes)
+    outcomes
 }
 
 /// Adds the pictures of the pages before `pages[at]`. Always `.None`.
@@ -240,6 +243,24 @@ priv fn add_passed_pictures(input: PdfInput, pages: [Page], at: u64, config: Lit
 /// The next page from `pages[at]` on that needs OCR. Opens the document anew each time, so that no page's streams
 /// stay in memory while the engine works.
 fn next_ocr_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
+    let same = SamePictures {}
+    next_new_page(input, pages, mut at, flattened, known, config, options, mut same)?
+}
+
+/// The same without pages whose pictures are in `same`, unless a server reads them.
+priv fn next_new_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions, mut same: SamePictures) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
+    while true {
+        let found = next_page_nearby(input, pages, mut at, flattened, known, config, options, mut same)?
+        if found.is_some() || at >= pages.len() { return found }
+    }
+    .None
+}
+
+/// After so many pages that were looked at and not sent, the document is opened anew, as PDFium keeps some of each.
+priv const MOST_NOT_SENT: u64 = 16
+
+/// The same, but `.None` too after `MOST_NOT_SENT` pages.
+priv fn next_page_nearby(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions, mut same: SamePictures) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
     while at < pages.len() && is_known_as_plain(known, pages[at]) { at += 1 }
     if at >= pages.len() { return .None }
     // PDFium keeps pointing at the bytes until the document is closed
@@ -251,10 +272,12 @@ fn next_ocr_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32
     // closed before the document
     defer { if form is .Some(f) { f.close() } }
     if form is .Some(f) { f.run_document_actions() }
-    while at < pages.len() {
+    let looked_at: u64 = 0
+    while at < pages.len() && looked_at < MOST_NOT_SENT {
         let page = pages[at]
         at += 1
         if is_known_as_plain(known, page) { continue }
+        looked_at += 1
         let flatten = !options.render_form_fields && flattened.contains(page.page_number.to_u32())
         // its text stays as it is, and `parse_pages` warns
         if PageDrawing.trouble(page.page_number).is_some() { continue }
@@ -262,7 +285,7 @@ fn next_ocr_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32
         let drawn = try page_for_ocr(doc, page, flatten, known, form, options)
         PageDrawing.ends()
         match move drawn {
-            .Ok(p) => if p.is_some() { return p }
+            .Ok(p) => if p is .Some(found) && (!options.only_unread || same.is_new(found)) { return p }
             .Err(e) => {
                 if !options.continue_on_page_error { fail e }
                 std.sys.Stdio.eprintln("[ocr] render failed for page ${page.page_number}: ${e.message()} — keeping native text without OCR (continue_on_page_error)")

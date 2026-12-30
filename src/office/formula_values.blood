@@ -1,0 +1,368 @@
+/// Works out one formula whose cells all have values: operators, conversions between numbers and texts, and conditions.
+/// Where Excel and LibreOffice give different results, or we don't know that they are the same, it gives up.
+namespace bloodparse;
+
+/// The value came from a percent sign, or from TRUE or FALSE: LibreOffice may show it so. Multiplying ends that.
+const FROM_PERCENT: u8 = 1
+/// It came from a cell with a currency, a date or the like, which LibreOffice may take over.
+const FROM_FORMAT: u8 = 2
+/// It is that of a cell with another format of its own, as it stands there. Anything done with it ends that.
+const FROM_CELL: u8 = 4
+/// It is the 0 of a cell whose formula names an empty cell. For LibreOffice that one is still empty, and so equals "".
+const FROM_EMPTY: u8 = 8
+/// What a result has of the values it was worked out from.
+const OF_RESULTS: u8 = 3
+
+@derive(Copy)
+struct CellValue {
+    kind: HeldKind = .Nothing
+    /// Also 1 or 0 for TRUE or FALSE.
+    number: f64 = 0.0
+    /// A text's place among all texts.
+    from: u64 = 0
+    len: u64 = 0
+    error: u64 = 0
+    inherits: u8 = 0
+}
+
+fn a_number(number: f64, inherits: u8) -> CellValue fails { NotWorkedOut } {
+    if !number.is_finite() || number != 0.0 && number.abs() < 1e-290 { fail NotWorkedOut { why: "the size of a number" } }
+    // no minus zero
+    CellValue { kind: .Number, number: if number == 0.0 { 0.0 } else { number }, inherits }
+}
+/// A product or the like. If only its size makes it 0, LibreOffice may give an error.
+priv fn not_lost(number: f64, may_be_nothing: bool, inherits: u8) -> CellValue fails { NotWorkedOut } {
+    if number == 0.0 && !may_be_nothing { fail unlike() }
+    a_number(number, inherits)?
+}
+fn a_bool(b: bool) -> CellValue { CellValue { kind: .Bool, number: if b { 1.0 } else { 0.0 } } }
+fn an_error(error: u64) -> CellValue { CellValue { kind: .Error, error } }
+
+fn unlike() -> NotWorkedOut { NotWorkedOut { why: "where Excel and LibreOffice differ" } }
+
+/// What two numbers may differ by, for their size, and still be the same number that was worked out in two ways. Excel
+/// and LibreOffice then take them for equal, but not in the same cases.
+priv const NEARLY: f64 = 5.7e-14
+/// Whole numbers up to this have no rounding errors.
+priv const EXACT: f64 = 1e14
+
+@inline
+fn is_whole(a: f64) -> bool { a.abs() < EXACT && a.floor() == a }
+
+/// Whether two numbers are equal. Gives up if they nearly are.
+@inline
+fn same_number(a: f64, b: f64) -> bool fails { NotWorkedOut } {
+    if a == b { return true }
+    if !(is_whole(a) && is_whole(b)) && (a - b).abs() < NEARLY * std.num.max(a.abs(), b.abs()) { fail unlike() }
+    false
+}
+
+/// A sum of numbers whose sizes add up to `size`, and that are all `whole` or not. One that is nearly nothing may be only what
+/// rounding left over: Excel makes some of them 0 and keeps others.
+fn checked_sum(sum: f64, size: f64, whole: bool, inherits: u8) -> CellValue fails { NotWorkedOut } {
+    if sum != 0.0 && !(whole && is_whole(size)) && sum.abs() < NEARLY * size { fail unlike() }
+    a_number(sum, inherits)?
+}
+
+/// What stands in a cell. A text counts for more, also by its length, as one long text may be looked at any number of times.
+fn FormulaWork.held_value(mut w: FormulaWork, c: HeldCell) -> CellValue fails { NotWorkedOut } {
+    let inherits = if c.look == .General { 0u8 } else if c.look == .Plain { FROM_CELL } else { FROM_FORMAT }
+    match c.kind {
+        .Number => CellValue { kind: .Number, number: std.f64.from_bits(c.value), inherits }
+        .Text => {
+            let len = c.value & 0xFFFF_FFFF
+            w.spend(4 + len / 4)?
+            CellValue { kind: .Text, from: c.value >> 32, len }
+        }
+        .Bool => a_bool(c.value != 0)
+        .Error => an_error(c.value)
+        .Nothing => CellValue { inherits }
+        .Zero => CellValue { kind: .Number, inherits: inherits | FROM_EMPTY }
+        .Formula | .Odd => fail NotWorkedOut { why: "a cell" }
+    }
+}
+
+@inline
+fn FormulaWork.text_of(w: FormulaWork, v: CellValue) -> [u8] { w.book.text.view_of()[v.from..v.from + v.len] }
+
+fn FormulaWork.cell_value(mut w: FormulaWork, sheet: u32, row: u32, column: u32) -> CellValue fails { NotWorkedOut } {
+    w.spend(1)?
+    let at = sheet.to_u64()
+    let .Some(k) = w.book.sheets[at].find(row, column) else { return CellValue {} }
+    w.held_value(w.book.sheets[at].cells[k])?
+}
+
+/// The value of a node.
+fn FormulaWork.value(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
+    let n = w.reader.nodes[node.to_u64()]
+    match n.part {
+        .Number => a_number(n.number, 0)?
+        .Bool => a_bool(n.number != 0.0)
+        .Text => {
+            let from = w.book.text.len()
+            let i = n.from
+            while i < n.to {
+                let c = w.book.code.view_of()[i]
+                w.book.text.push_byte(c)
+                i += if c == '"' { 2 } else { 1 }
+            }
+            let len = w.book.text.len() - from
+            w.spend_text(len)?
+            CellValue { kind: .Text, from, len }
+        }
+        .Cell => w.cell_value(n.sheet, n.place.top, n.place.left)?
+        // which cell of them is meant depends on the program
+        .Range => fail unlike()
+        .Minus | .Percent => {
+            let v = w.number_of(n.first)?
+            if v.kind == .Error { return v }
+            if n.part == .Minus { a_number(-v.number, v.inherits)? } else { a_number(v.number / 100.0, v.inherits | FROM_PERCENT)? }
+        }
+        .Plus => w.value(n.first)?
+        .Add | .Subtract | .Multiply | .Divide | .Power => w.calculated(n)?
+        .Join => {
+            let a = w.value(n.first)?
+            let b = w.value(w.reader.nodes[n.first.to_u64()].next)?
+            if either_error(a, b)? is .Some(e) { return e }
+            let (x, y) = (w.as_text(a)?, w.as_text(b)?)
+            w.joined(x, y)?
+        }
+        .Equal | .NotEqual | .Less | .LessOrEqual | .More | .MoreOrEqual => {
+            let a = w.value(n.first)?
+            let b = w.value(w.reader.nodes[n.first.to_u64()].next)?
+            if either_error(a, b)? is .Some(e) { return e }
+            a_bool(w.compared(n.part, a, b)?)
+        }
+        .Call(f) => w.call(f, n.first)?
+    }
+}
+
+/// The error among two values, if there is one. Of two different ones Excel gives the first, LibreOffice the second.
+fn either_error(a: CellValue, b: CellValue) -> Option<CellValue> fails { NotWorkedOut } {
+    if a.kind == .Error && b.kind == .Error && a.error != b.error { fail unlike() }
+    if a.kind == .Error { return .Some(a) }
+    if b.kind == .Error { return .Some(b) }
+    .None
+}
+
+/// The value of a node as a number, or an error.
+fn FormulaWork.number_of(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
+    let v = w.value(node)?
+    w.as_number(v)?
+}
+
+fn FormulaWork.as_number(w: FormulaWork, v: CellValue) -> CellValue fails { NotWorkedOut } {
+    match v.kind {
+        .Number => CellValue { inherits: v.inherits & OF_RESULTS, ..v }
+        .Error => v
+        .Nothing => a_number(0.0, 0)?
+        .Bool => a_number(v.number, FROM_PERCENT)?
+        .Text => {
+            let t = w.text_of(v)
+            if plain_numeral(t) is .Some(n) { return a_number(n, 0)? }
+            // it may be a date, a time, or a number with signs
+            if may_be_value(t) { fail NotWorkedOut { why: "a text as a number" } }
+            an_error(VALUE_ERROR)
+        }
+        .Formula | .Odd | .Zero => fail NotWorkedOut { why: "a cell" }
+    }
+}
+
+/// Reads a number written with digits only, such as "-12.5".
+fn plain_numeral(t: [u8]) -> Option<f64> {
+    let from: u64 = if t.len() > 0 && t[0] == '-' { 1 } else { 0 }
+    if t.len() == from || t.len() > from + 16 || !std.text.is_ascii_digit(t[from]) || !std.text.is_ascii_digit(t[t.len() - 1]) { return .None }
+    let points: u64 = 0
+    for c in t[from..] { if c == '.' { points += 1 } else if !std.text.is_ascii_digit(c) { return .None } }
+    // Excel keeps 15 digits
+    if points > 1 || t.len() - from - points > 15 { return .None }
+    .Some(std.num.parse_f64_bytes(t) catch { std.Malformed { .. } => return .None })
+}
+
+/// Whether some program could read a number, a date or a truth value from this text.
+fn may_be_value(t: [u8]) -> bool {
+    if t.any({ c => std.text.is_ascii_digit(c) || c >= 0x80 }) { return true }
+    same_letters(t, b"true") || same_letters(t, b"false")
+}
+
+fn same_letters(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    if a == b { return true }
+    for i in 0..a.len() { if a[i] != b[i] && std.text.ascii_lower(a[i]) != std.text.ascii_lower(b[i]) { return false } }
+    true
+}
+
+/// Whether two texts are equal, whatever the size of their letters. Those that start alike take time by their length.
+fn FormulaWork.equal_texts(mut w: FormulaWork, a: CellValue, b: CellValue) -> bool fails { NotWorkedOut } {
+    if a.len > 0 && b.len > 0 {
+        let t = w.book.text.view_of()
+        if std.text.ascii_lower(t[a.from]) == std.text.ascii_lower(t[b.from]) { w.spend((a.len + b.len) / 4)? }
+    }
+    same_text(w.text_of(a), w.text_of(b))?
+}
+
+priv fn same_text(a: [u8], b: [u8]) -> bool fails { NotWorkedOut } {
+    if same_letters(a, b) { return true }
+    if a.is_empty() || b.is_empty() { return false }
+    let (x, y) = (std.text.ascii_lower(a[0]), std.text.ascii_lower(b[0]))
+    if x < 0x80 && y < 0x80 && x != y { return false }
+    // é and É, or ss and ß, may be the same
+    if a.any({ c => c >= 0x80 }) || b.any({ c => c >= 0x80 }) { fail unlike() }
+    false
+}
+
+priv fn FormulaWork.calculated(mut w: FormulaWork, n: FormulaNode) -> CellValue fails { NotWorkedOut } {
+    let a = w.number_of(n.first)?
+    let b = w.number_of(w.reader.nodes[n.first.to_u64()].next)?
+    if either_error(a, b)? is .Some(e) { return e }
+    let (x, y) = (a.number, b.number)
+    let both = a.inherits | b.inherits
+    match n.part {
+        .Add | .Subtract => {
+            let r = if n.part == .Add { x + y } else { x - y }
+            checked_sum(r, std.num.max(x.abs(), y.abs()), is_whole(x) && is_whole(y), both)?
+        }
+        .Multiply => not_lost(x * y, x == 0.0 || y == 0.0, both & FROM_FORMAT)?
+        .Divide => if y == 0.0 { an_error(DIVISION_ERROR) } else { not_lost(x / y, x == 0.0, both & FROM_FORMAT)? }
+        _ => {
+            // 0^0, and roots of negative numbers
+            if x == 0.0 && y <= 0.0 || x < 0.0 && !is_whole(y) { fail unlike() }
+            not_lost(powered(x, y), x == 0.0, both)?
+        }
+    }
+}
+
+/// Whole powers are made by squaring, as in Excel: (1-0.0000012)^80001 has the same last digits only that way.
+priv fn powered(x: f64, y: f64) -> f64 {
+    if y.floor() != y || y.abs() > 2147483647.0 { return x.pow(y) }
+    let (v, square, left) = (1.0f64, x, y.abs().to_u64())
+    while left > 0 {
+        if left % 2 == 1 { v *= square }
+        square *= square
+        left /= 2
+    }
+    if y < 0.0 { 1.0 / v } else { v }
+}
+
+priv fn FormulaWork.compared(mut w: FormulaWork, part: FormulaPart, a: CellValue, b: CellValue) -> bool fails { NotWorkedOut } {
+    if (a.inherits | b.inherits) & FROM_EMPTY != 0 { fail unlike() }
+    let (x, y) = (a, b)
+    // an empty cell is like what it is compared with
+    if x.kind == .Nothing && y.kind == .Text { x = CellValue { kind: .Text } }
+    if y.kind == .Nothing && x.kind == .Text { y = CellValue { kind: .Text } }
+    if x.kind == .Nothing { x = CellValue { kind: .Number } }
+    if y.kind == .Nothing { y = CellValue { kind: .Number } }
+    let by_size = part != .Equal && part != .NotEqual
+    // for LibreOffice TRUE is 1
+    if (x.kind == .Bool) != (y.kind == .Bool) || x.kind == .Bool && by_size { fail unlike() }
+    if x.kind == .Text && y.kind == .Text {
+        // the order of texts depends on the language
+        if by_size { fail unlike() }
+        return w.equal_texts(x, y)? == (part == .Equal)
+    }
+    if x.kind != y.kind {
+        // any text comes after all numbers
+        return match part { .Equal => false, .NotEqual => true, .Less | .LessOrEqual => y.kind == .Text, _ => x.kind == .Text }
+    }
+    fits_number(part, x.number, y.number)?
+}
+
+fn fits_number(part: FormulaPart, x: f64, y: f64) -> bool fails { NotWorkedOut } {
+    let equal = same_number(x, y)?
+    match part {
+        .Equal => equal
+        .NotEqual => !equal
+        .Less => x < y
+        .LessOrEqual => x <= y
+        .More => x > y
+        _ => x >= y
+    }
+}
+
+/// The value as a text, whose place is given.
+fn FormulaWork.as_text(mut w: FormulaWork, v: CellValue) -> CellValue fails { NotWorkedOut } {
+    match v.kind {
+        .Text | .Nothing => CellValue { kind: .Text, from: v.from, len: v.len }
+        .Number => {
+            let size = v.number.abs()
+            // LibreOffice writes TRUE as 1, and large numbers in another way
+            if v.inherits & ~FROM_CELL != 0 || size >= 1e15 || size != 0.0 && size < 1e-4 { fail unlike() }
+            let .Some(d) = Decimal.parse(number_text(v.number)) else { fail NotWorkedOut { why: "a number" } }
+            let from = w.book.text.len()
+            d.push_general(mut w.book.text)
+            CellValue { kind: .Text, from, len: w.book.text.len() - from }
+        }
+        _ => fail unlike()
+    }
+}
+
+/// Two texts as one.
+fn FormulaWork.joined(mut w: FormulaWork, a: CellValue, b: CellValue) -> CellValue fails { NotWorkedOut } {
+    if b.len == 0 { return a }
+    if a.len == 0 { return b }
+    w.spend_text(a.len + b.len)?
+    let both = w.text_of(a).to_vec()
+    both.append_copy(w.text_of(b).to_vec())
+    w.made_text(both)?
+}
+
+/// Adds a new text to all texts.
+fn FormulaWork.made_text(mut w: FormulaWork, t: [u8]) -> CellValue fails { NotWorkedOut } {
+    w.spend_text(t.len())?
+    let from = w.book.text.len()
+    w.book.text.push_bytes(t)
+    CellValue { kind: .Text, from, len: t.len() }
+}
+
+/// A number as text for `Decimal.parse`, which keeps 15 digits. The shortest text of 0.99999537037037045 is 0.9999953703703705,
+/// whose last 5 would then be rounded up, though Excel shows 0.99999537037037. So such a 5 is a 4 here if the number is less.
+fn number_text(v: f64) -> Vec<u8> {
+    let t: Vec<u8> = []
+    t.append_copy(std.bytes.of_str("$v"))
+    let (digits, count, after, last) = (0u64, 0u64, 0u64, 0u64)
+    let in_decimals = false
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t[i]
+        // longer numbers have more than 16 digits or are too large to be shown here
+        if c == '.' { in_decimals = true }
+        else if std.text.is_ascii_digit(c) {
+            if count == 17 { return t }
+            digits = digits * 10 + (c - '0').to_u64()
+            if digits > 0 { count += 1 }
+            if in_decimals { after += 1 }
+            last = i
+        } else if c != '-' { break }
+        i += 1
+    }
+    if i < t.len() {
+        // such as 1.5e-7
+        let e = std.num.parse_i64_bytes(t[i + 1..]) catch { _ => return t }
+        if e > 0 || e < -32 { return t }
+        after += (-e).to_u64()
+    }
+    if count != 16 || t[last] != '5' || after > 32 { return t }
+    // v is m * 2^-shift, to be compared with digits / 10^after
+    let bits = v.abs().to_bits()
+    let power = (bits >> 52).to_i64()
+    if power == 0 { return t }
+    let shift = 1075 - power - after.to_i64()
+    if shift < 0 { return t }
+    let exact: [u64; 3] = [(bits & 0xF_FFFF_FFFF_FFFF) | 0x10_0000_0000_0000, 0, 0]
+    for _ in 0..after { times(mut exact, 5) }
+    let half: [u64; 3] = [digits, 0, 0]
+    for _ in 0..shift { times(mut half, 2) }
+    let less = if exact[2] != half[2] { exact[2] < half[2] } else if exact[1] != half[1] { exact[1] < half[1] } else { exact[0] < half[0] }
+    if less { t[last] = '4' }
+    t
+}
+
+/// Multiplies a whole number of up to 180 bits, 60 in each part, by a small one.
+priv fn times(mut n: [u64; 3], by: u64) {
+    let over: u64 = 0
+    for i in 0..3 {
+        let v = n[i] * by + over
+        n[i] = v & 0xFFF_FFFF_FFFF_FFFF
+        over = v >> 60
+    }
+}

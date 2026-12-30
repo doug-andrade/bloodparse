@@ -22,6 +22,8 @@ pub struct ParseSession {
     file: Option<std.sys.Stat>
     /// What `is_sound` in outline.blood says of `input`, once it was asked.
     is_sound: Option<bool>
+    /// An Office file that `office_reader` says to read directly. It is read as a whole when it is opened, and has no `data`.
+    priv office: Option<ParseResult> = .None
     /// What our own reader opened, or why it can't, for the batches to come.
     priv own: Option<Result<OwnFile, Refusal>> = .None
 }
@@ -38,22 +40,40 @@ pub fn ParseSession.input(s: ParseSession) -> PdfInput {
 }
 
 /// Opens the file at `path` for batches of `batch_size` pages.
-pub fn open_session(path: str, config: LiteParseConfig, batch_size: u64) -> ParseSession needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ParseError } {
+pub fn open_session(path: str, config: LiteParseConfig, batch_size: u64) -> ParseSession needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_session(config, batch_size)?
     if is_pdf(path) { return start_session(path, .None, config, batch_size)? }
     check_input(path)?
     check_ported(config)?
+    if reads_directly(path, config)? && parse_office(read_office_file(path)?, config)? is .Some(r) { return office_session(move r, config, batch_size) }
     start_session("", .Some(convert_file(path, config.password, config.svg_linked_pictures)?), without_metadata(config), batch_size)?
 }
 
 /// The same for a file held in memory, whose type shows in its bytes.
-pub fn open_data_session(data: [u8], config: LiteParseConfig, batch_size: u64) -> ParseSession needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ParseError } {
+pub fn open_data_session(data: [u8], config: LiteParseConfig, batch_size: u64) -> ParseSession needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_session(config, batch_size)?
     let name = name_of_data(data)
     if is_pdf(name) { return start_session("", .Some(data.to_vec()), config, batch_size)? }
     check_input(name)?
     check_ported(config)?
+    if reads_directly(name, config)? && parse_office(data, config)? is .Some(r) { return office_session(move r, config, batch_size) }
     start_session("", .Some(convert_data(data, name, config.password, config.svg_linked_pictures)?), without_metadata(config), batch_size)?
+}
+
+priv fn office_session(move whole: ParseResult, config: LiteParseConfig, batch_size: u64) -> ParseSession {
+    ParseSession {
+        path: "", data: .None, config: config.clone(), total_pages: whole.total_pages, page_limit: whole.pages.len().to_u32()
+        next_page: 1, batch_size, bookmarks: [], damage: DamageReport {}, file: .None, is_sound: .None, office: .Some(whole)
+    }
+}
+
+/// The next batch of an Office file that was read directly.
+priv fn ParseSession.next_of_office(mut s: ParseSession, whole: ParseResult) -> Option<ParseBatch> {
+    if s.next_page > s.page_limit { return .None }
+    let first = s.next_page
+    let last = first + std.num.min(s.batch_size - 1, (s.page_limit - first).to_u64()).to_u32()
+    s.next_page = last + 1
+    .Some(ParseBatch { start_page: first, end_page: last, result: office_pages(whole, first, last) })
 }
 
 fn check_session(config: LiteParseConfig, batch_size: u64) fails { ParseError } {
@@ -154,12 +174,14 @@ fn KeptDocument.close(mut k: KeptDocument) needs { Pdfium } {
 
 /// The next batch, or `.None` after the last one. `net` is the table model.
 pub fn ParseSession.next_batch(mut s: ParseSession, net: Option<TableNet>) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    if s.office is .Some(whole) { return s.next_of_office(whole) }
     let open = OpenDocument {}
     s.read_batch(net, mut open)?
 }
 
 /// The same with the document that `kept` has open.
 fn ParseSession.next_batch_kept(mut s: ParseSession, net: Option<TableNet>, mut kept: KeptDocument) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    if s.office is .Some(whole) { return s.next_of_office(whole) }
     s.prepare(net, mut kept)
     let batch = try s.read_batch(net, mut kept.open)
     if batch.is_err() { kept.close() }
