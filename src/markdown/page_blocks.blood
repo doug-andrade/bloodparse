@@ -129,11 +129,11 @@ priv struct GlobalTables { found: Vec<Interruption> = [], used: Set<u64> = Set.n
 /// most of it, is left to the region.
 priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules) -> GlobalTables {
     let out = GlobalTables {}
+    if rules.new_tables && !(rules.segs.groups.any { g => g.hs.len() > 4 && g.vs.len() > 5 }) { return out }
     let segs = rules.segs.clone()
     if rules.new_tables {
         // our finders have read the others, or found that they are none
         segs.groups.retain { g => g.hs.len() > 4 && g.vs.len() > 5 }
-        if segs.groups.is_empty() { return out }
     }
     for t in detect_ruled_tables_global(lines, segs, page.page_width, page.page_height) {
         // a box around text, without a line inside, is a table of one column
@@ -161,14 +161,13 @@ priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, rules
 /// around a small table within a cell, take the place of those they reach into. Gives the notes between their rows.
 priv fn take_better_grids(mut found: Vec<NumberTable>, lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, words: Vec<PageWord>, gutter: Option<PageGutter>) -> Vec<Interruption> {
     let out: Vec<Interruption> = []
-    let segs = rules.segs.clone()
-    segs.groups.retain { g => g.hs.len() > LEAST_GRID_LINES && g.hs.len() * g.vs.len() < MOST_CROSSINGS_TWICE && has_long_columns(g) }
-    if segs.groups.is_empty() { return out }
+    if !(rules.segs.groups.any { g => may_be_better(g) }) { return out }
     // most have been read
     let known: Set<u64> = Set.new()
     for t in found { for w in t.words { known.insert(w) } }
-    segs.groups.retain { g => lacks_words(g, words, known) }
-    if segs.groups.is_empty() { return out }
+    if !(rules.segs.groups.any { g => may_be_better(g) && lacks_words(g, words, known) }) { return out }
+    let segs = rules.segs.clone()
+    segs.groups.retain { g => may_be_better(g) && lacks_words(g, words, known) }
     for t in detect_ruled_tables_global(lines, segs, page.page_width, page.page_height) {
         if t.xs.len() < 4 || t.ys.len() < LEAST_GRID_LINES || (gutter is .Some(g) && t.xs[0] < g.x && t.xs[t.xs.len() - 1] > g.x) { continue }
         let all: u64 = 0
@@ -217,6 +216,8 @@ priv fn filled_of(block: Block) -> u64 {
         _ => 0
     }
 }
+
+priv fn may_be_better(g: RuleGroup) -> bool { g.hs.len() > LEAST_GRID_LINES && g.hs.len() * g.vs.len() < MOST_CROSSINGS_TWICE && has_long_columns(g) }
 
 /// Whether two lines or more within a group go down over most of its height, which is quick to tell.
 priv fn has_long_columns(g: RuleGroup) -> bool {
@@ -459,7 +460,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
     if rules.new_tables {
         let known: Set<u64> = Set.new()
-        for t in found { for w in t.words { known.insert(w) } }
+        if rules.segs.hs.len() > 2 { for t in found { for w in t.words { known.insert(w) } } }
         found.retain { t => !is_cut_by_rules(t, rules.segs, parts[0].words, known) }
         let open = add_leftover_tables(mut found, page, parts)
         // what is left after that, by the space between columns, on parts of the page that may have any
