@@ -79,6 +79,7 @@ export class BloodParse {
 
   async parse(input: LiteParseInput): Promise<ParseResult> {
     const [request, data] = forInput("parse", input);
+    request.text_items_apart = true;
     const source = typeof input === "string" ? input : `<${input.byteLength} bytes>`;
     const { result, files } = await (this.pool?.request(request, data, source) ??
       this.request(request, data));
@@ -136,7 +137,7 @@ export class BloodParse {
       const opened = await engine.request({ ...request, batch_size: options.batchSize }, data);
       const totalPages: number = opened.result.total_pages;
       for (;;) {
-        const { result: batch, files } = await engine.request({ op: "next" });
+        const { result: batch, files } = await engine.request({ op: "next", text_items_apart: true });
         if (batch === null) return;
         yield {
           startPage: batch.start_page,
@@ -158,6 +159,7 @@ export class BloodParse {
   parsePages(pages: PageInput[]): ParseResult {
     const { result, files } = requestSync(this.engineConfig, {
       op: "parse_pages",
+      text_items_apart: true,
       pages: fromPages(pages),
     });
     return toParseResult(result, files);

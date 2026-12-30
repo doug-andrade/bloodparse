@@ -13,7 +13,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Dict, NamedTuple, Optional, Tuple
 
-from ._f32 import f32
+from ._f32 import f32_of
 from .types import ParseError
 
 #: The program, with the libraries it loads beside it.
@@ -36,11 +36,6 @@ class EngineStopped(ParseError):
 
 class DeadlinePassed(Exception):
     """The program was killed because the answer took too long."""
-
-
-def _to_f32(text: str) -> float:
-    # the program writes the shortest text that stands for each number
-    return f32(float(text))
 
 
 #: Those that a child process made by ``fork`` has to let go of.
@@ -147,7 +142,7 @@ class Engine:
 
     def _receive(self) -> Tuple[Any, memoryview]:
         text_size, data_size = _HEAD.unpack(self._read(_HEAD.size))
-        answer = json.loads(self._read(text_size), parse_float=_to_f32)
+        answer = json.loads(self._read(text_size), parse_float=f32_of)
         files = memoryview(self._read(data_size))
         if "error" in answer:
             raise ParseError(answer["error"])

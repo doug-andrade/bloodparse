@@ -4,6 +4,9 @@
 ///
 /// Numbers are the shortest text that gives the same f32. LiteParse's packages give an f32 widened to f64, so a caller
 /// has to round what it reads to an f32.
+///
+/// Most callers read only the text, and with word boxes the items of the pages are over four fifths of a Markdown answer.
+/// So a caller can have them beside the JSON too, each page's by itself, and read them when somebody asks for them.
 namespace bloodparse;
 
 @derive(std.Json)
@@ -40,7 +43,10 @@ struct LibraryPage {
     @std.Json(omit_empty) content_bounds: Option<Rect>
     text: str
     markdown: str
-    text_items: Vec<LibraryTextItem>
+    /// Either these or `text_items_size` is there.
+    @std.Json(omit_empty) text_items: Option<Vec<LibraryTextItem>>
+    /// Of their JSON, which is beside this one.
+    @std.Json(omit_empty) text_items_size: Option<u64> = .None
     @std.Json(omit_empty) complexity: Option<PageComplexity>
     @std.Json(omit_empty) vector_graphics: Option<VectorGraphics>
     @std.Json(omit_empty) annotations: Option<Vec<DocumentAnnotation>>
@@ -128,7 +134,7 @@ fn library_page(page: ParsedPage, c: LiteParseConfig) -> LibraryPage {
         content_bounds: page.content_bounds
         text: page.text.clone()
         markdown: page.markdown.clone()
-        text_items: page.text_items.map { it => library_item(it, c) }
+        text_items: .Some(page.text_items.map { it => library_item(it, c) })
         complexity: page.complexity.clone()
         vector_graphics: page.vector_graphics.clone()
         annotations: page.annotations.clone()
@@ -141,6 +147,16 @@ fn library_page(page: ParsedPage, c: LiteParseConfig) -> LibraryPage {
 fn library_screenshot(s: Screenshot, mut files: Vec<u8>) -> LibraryScreenshot {
     files.push_bytes(s.image_bytes)
     LibraryScreenshot { page_num: s.page_num, width: s.width, height: s.height, is_solid_fill: s.is_solid_fill, rects: s.rects.clone(), size: s.image_bytes.len() }
+}
+
+/// Puts the JSON of each page's text items into `files`, after what is there, and leaves its size.
+fn put_text_items_apart(mut result: LibraryResult, mut files: Vec<u8>) {
+    for i in 0..result.pages.len() {
+        let .Some(items) = result.pages[i].text_items.take() else { continue }
+        let json = std.json.encode(items)
+        files.push_bytes(std.bytes.of_str(json))
+        result.pages[i].text_items_size = .Some(json.len())
+    }
 }
 
 /// The result as a caller gets it. The bytes of its pictures go to `files`.

@@ -277,6 +277,24 @@ Text, JSON and Markdown have these letters now, found on pages of the accuracy t
 - **The line beside a large first letter** is kept. LiteParse gives its text the height of that letter, takes the next line for a
   second copy painted over it, and drops one of the two.
 
+## Requests to an OCR server
+LiteParse sends an OCR server as many pages at once as `--num-workers` says, or one for each core but one. A request mostly
+waits, so on a small computer that leaves a server idle that could read more. Here an explicit number is kept, and without
+one it is only the beginning (`request_pace.blood`):
+
+- **It doubles, up to 32,** after a round of pages (at least three) that took at most 1.5 times as long as with the first
+  number, by the middle one, and none over 15 seconds.
+- **It goes back to half,** never below the first number, when pages take over 1.75 times as long, or one is refused
+  (such as with status 429 or 503), dropped or timed out. It doesn't grow past that again in the run, in later files too.
+- **A page that was refused while there were more than the first number** is sent again after about the time of a page, and
+  still gets its ten attempts then. So a server can see more requests than LiteParse sends, up to eleven for a page.
+- **Pictures and requests together take no more memory** than LiteParse's way with its number, which kept each picture and
+  its copies until the answer. That can hold the number under 32: dense scans get about 5 to 8 at once on 4 cores, pages with
+  little on them all 32.
+
+What a page gives doesn't change, unless the server's answers depend on how many it gets. The table model, duplicate
+requests (`ocr_hedge_delays_ms`), `--jobs`, and the packages for Node, Python and WebAssembly keep to a fixed number.
+
 ## Odd, but kept
 These may look like bugs, but are choices or limits of LiteParse, and are the same here.
 
