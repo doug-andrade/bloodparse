@@ -399,7 +399,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       damage within encrypted files, repairing pictures, a page whose own commands are lost while the text they place is
       still there, and wrong bytes in a font's list of what its codes mean
 - [x] Our own reader for Office files, faster and with less lost than LibreOffice's PDF of them gives, for Markdown and text.
-      JSON, pictures of pages and options that need pages still go through LibreOffice.
+      Pictures of pages and options that need pages still go through LibreOffice.
   - [x] Excel (`.xlsx`, `.xlsm`): sheet names, tables, numbers as Excel shows them, merged cells, links, comments, text
         boxes and titles of charts. Hidden sheets, rows and columns are left out unless asked for. Tried on 373 files from
         Apache POI's tests: 350 are read, and the 23 others are damaged, protected or made to do harm
@@ -409,8 +409,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm
-  - [x] JSON with `--office-reader direct`: the text of each page, without places. By default JSON, which the packages ask for unless told
-        otherwise, still goes through LibreOffice. Three made-up files of each kind, `--no-ocr`, with all programs that `bp` starts:
+  - [x] JSON, which the packages ask for unless told otherwise: the text of each page, without places. Who needs places asks for
+        `--office-reader libreoffice`, or for word boxes or blocks. Three made-up files of each kind, `--no-ocr`, with all programs that `bp` starts:
         a Word file of 205 pages takes 0.007 s of processor time and 12 MB in place of 4.1 s and 258 MB, a sheet of 12,500 rows 0.032 s and
         16 MB in place of 3.1 s and 189 MB, and 500 slides 0.010 s and 10 MB in place of 4.2 s and 512 MB
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,

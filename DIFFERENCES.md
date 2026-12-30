@@ -44,10 +44,10 @@ A damaged PDF gives what is left of it, also where LiteParse refuses the file or
 that may lack text, where LiteParse says nothing. Only then has the JSON output a list `warnings`. A sound file gives the same as
 before. [docs/usage.md](docs/usage.md#damaged-files) has more.
 
-Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) come from bloodparse's
+The output for Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) come from bloodparse's
 own reader, not from a PDF that LibreOffice made. A document is one page, with each header and footer once, and its notes and comments at the end.
 Each sheet is a page with its name as the label, and each slide is one with its notes and comments. Hidden slides are left out. No table is cut at the edge of the paper, and no OCR or PDF is involved.
-JSON goes through LibreOffice as in LiteParse, unless `--office-reader direct` asks for pages with text and no text items.
+JSON has the text of each page, but `width` and `height` are 0 and there are no text items, as an Office file doesn't say where its words stand. Doug chose that as the default, since LibreOffice takes seconds.
 `--office-reader libreoffice` gives what LiteParse gives. [docs/usage.md](docs/usage.md) has more.
 
 LiteParse stops with a crash, which also ends a whole `batch-parse`, where bloodparse goes on:

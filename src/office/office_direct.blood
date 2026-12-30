@@ -1,6 +1,6 @@
 /// Decides which reader an Office file goes to, and makes a parse of what our own reader gives: Markdown and plain text
 /// come straight from the file. LibreOffice still makes a PDF for whatever needs pages with places on them, and for
-/// files that the reader can't open. JSON without places comes from the file too, for who asks for this reader.
+/// files that the reader can't open. JSON comes from the file too, so it has no places: Doug chose that as the default.
 namespace bloodparse;
 
 /// The option that needs pages, or "" if none does. What only helps to read a PDF, such as OCR, isn't needed here.
@@ -18,8 +18,7 @@ fn LiteParseConfig.needs_pages(c: LiteParseConfig) -> str {
 fn reads_directly(name: str, c: LiteParseConfig) -> bool fails { ParseError } {
     if !is_direct_format(name) || c.office_reader == .Libreoffice { return false }
     let need = c.needs_pages()
-    // the words in JSON have places, which only who asks for this reader does without
-    if need.is_empty() { return c.output_format != .Json || c.office_reader == .Direct }
+    if need.is_empty() { return true }
     if c.office_reader == .Direct { fail .Config("$need needs LibreOffice, so office_reader can't be direct") }
     false
 }

@@ -93,7 +93,7 @@ struct ParseCommand {
     extract_vector_graphics: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (for text and markdown directly, in milliseconds; for json and options about pages through LibreOffice, in seconds), direct (never LibreOffice; json then has each page's text, but no text items), or libreoffice
+    /// What reads Word, Excel and PowerPoint files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
@@ -165,7 +165,7 @@ struct BatchParseCommand {
     extract_content_bounds: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (for text and markdown directly, in milliseconds; for json and options about pages through LibreOffice, in seconds), direct (never LibreOffice; json then has each page's text, but no text items), or libreoffice
+    /// What reads Word, Excel and PowerPoint files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"

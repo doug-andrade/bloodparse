@@ -37,9 +37,9 @@ const result = await parser.parse("document.pdf"); // ParseTimeoutError after 30
 parser.close();
 ```
 
-**Word, Excel and PowerPoint files** are read in milliseconds and without LibreOffice with `outputFormat: "markdown"` or `"text"`.
-The default is `"json"`, for which LibreOffice makes a PDF first, in seconds, as each word needs its place. If you don't need places,
-`officeReader: "direct"` reads them without it for JSON too: each page has its `text`, but no `textItems`. Other Office files always need LibreOffice.
+**Word, Excel and PowerPoint files** are read in milliseconds and without LibreOffice. Each page has its text, but no `textItems`, as
+such a file doesn't say where its words stand. If you need the places, `officeReader: "libreoffice"` has LibreOffice make a PDF first, which takes
+seconds. Other Office files always need LibreOffice.
 
 The type `LiteParseConfig` describes all options. The first parse with OCR downloads Tesseract's data for the language.
 The command `bloodparse` comes with the package too.

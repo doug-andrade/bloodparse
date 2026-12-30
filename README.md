@@ -94,7 +94,7 @@ teaches Claude Code, Codex, Cursor and others to read documents with it. [The sk
 | **PDF** | [bloodparse itself](docs/usage.md#more-options), and PDFium for the pages that it doesn't understand in full and for large files |
 | **Scans**, and pages without usable text | OCR: Tesseract, built in, or [a server of yours](docs/usage.md#with-a-server) |
 | **PNG, JPEG, GIF, BMP, TIFF, WebP, SVG** | OCR, as a PDF of one page |
-| **Word** (.docx), **Excel** (.xlsx), **PowerPoint** (.pptx) | bloodparse itself, for [Markdown and text](docs/usage.md#office-files). JSON needs LibreOffice |
+| **Word** (.docx), **Excel** (.xlsx), **PowerPoint** (.pptx) | bloodparse itself. The place of each word needs [LibreOffice](docs/usage.md#office-files) |
 | **OpenDocument, RTF, CSV**, older Office files | LibreOffice, if it is [installed](docs/usage.md#all-others) |
 
 | out | what you get |

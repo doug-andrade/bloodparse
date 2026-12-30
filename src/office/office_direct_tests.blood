@@ -7,9 +7,10 @@ priv fn choice(name: str, c: LiteParseConfig) -> str {
 test "which reader takes a file" {
     let text = LiteParseConfig { output_format: .Text }
     assert choice("a.xlsx", text) == "direct" && choice("b.XLSM", LiteParseConfig { output_format: .Markdown, table_model: .Some("m") }) == "direct"
-    assert choice("a.xls", text) == "LibreOffice" && choice("a.xlsx", LiteParseConfig {}) == "LibreOffice"
+    assert choice("a.xls", text) == "LibreOffice" && choice("a.xlsx", LiteParseConfig {}) == "direct"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Text, target_pages: .Some("1") }) == "LibreOffice"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Markdown, image_mode: .Embed }) == "LibreOffice"
+    assert choice("a.docx", LiteParseConfig { emit_word_boxes: true }) == "LibreOffice" && choice("a.docx", LiteParseConfig { extract_blocks: true }) == "LibreOffice"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Text, office_reader: .Libreoffice }) == "LibreOffice"
     assert choice("a.docx", LiteParseConfig { office_reader: .Direct }) == "direct" && choice("a.docx", LiteParseConfig { office_reader: .Libreoffice }) == "LibreOffice"
 }
@@ -37,7 +38,7 @@ priv fn two_sheets() -> Vec<u8> {
 }
 
 test "JSON read directly has plain text and no items" {
-    let c = LiteParseConfig { office_reader: .Direct, quiet: true }
+    let c = LiteParseConfig { quiet: true }
     provide { std.sys.Host } {
         let .Some(r) = parse_office(two_sheets(), c)? else { fail ParseError.Other("not read") }
         assert r.total_pages == 2 && r.pages.len() == 2 && r.markdown.is_empty()
@@ -55,7 +56,7 @@ test "JSON read directly has plain text and no items" {
 test "batches of an Office file read directly" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
         for format in [OutputFormat.Json, OutputFormat.Text, OutputFormat.Markdown] {
-            let c = LiteParseConfig { office_reader: .Direct, quiet: true, output_format: format }
+            let c = LiteParseConfig { quiet: true, output_format: format }
             let .Some(whole) = parse_office(two_sheets(), c)? else { fail ParseError.Other("not read") }
             for size in [1u64, 2, 100] {
                 let session = open_data_session(two_sheets(), c, size)?
@@ -74,10 +75,10 @@ test "batches of an Office file read directly" {
                 assert session.next_batch(.None)?.is_none()
             }
         }
-        let c = LiteParseConfig { office_reader: .Direct, quiet: true }
+        let c = LiteParseConfig { quiet: true }
         let limited = open_data_session(two_sheets(), LiteParseConfig { max_pages: 1, ..c.clone() }, 5)?
         assert limited.total_pages == 2 && limited.next_batch(.None)? is .Some(b) && b.end_page == 1 && limited.next_batch(.None)?.is_none()
-        let refused = try open_data_session(two_sheets(), LiteParseConfig { extract_blocks: true, ..c.clone() }, 5)
+        let refused = try open_data_session(two_sheets(), LiteParseConfig { office_reader: .Direct, extract_blocks: true, ..c.clone() }, 5)
         assert refused is .Err(e) && e.message().contains("office_reader can't be direct")
     }
 }

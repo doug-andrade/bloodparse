@@ -129,10 +129,9 @@ Otherwise PDFium isn't even loaded.
 After a change here, run `compare_readers.py` and `fuzz_reader.py` ([docs/checks.md](docs/checks.md#our-own-pdf-reader-against-pdfium)).
 
 ## Office files without a PDF
-For Markdown and text, a Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
+A Word, Excel or PowerPoint file takes none of these steps. `office_direct.blood` decides that, and has LibreOffice make a
 PDF if the file can't be read. These files have no pages and no places in points, so everything that needs those goes the long way.
-JSON does too, unless `office_reader` is `direct`: then it has the text of each page without text items. Only with `direct`
-does `parse_session.blood` keep such a parse and hand out its pages in batches.
+Their JSON has the text of each page without text items. `parse_session.blood` keeps such a parse and hands out its pages in batches.
 
 1. `zip_package.blood` finds the parts in the ZIP file, checks them and limits what they may unpack to. `xml_scan.blood` walks
    through their XML without a tree. `office_document.blood` has what Office formats share: relations between parts, and escaping.

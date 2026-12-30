@@ -221,13 +221,11 @@ class LiteParse:
                 on this computer. Only for SVG files you trust. LiteParse
                 always shows them. Default False.
             office_reader: What reads Word, Excel and PowerPoint files. ``"auto"`` reads them
-                directly for Markdown and text, with one page for a document,
-                a page for each sheet or slide and no places on it, which takes milliseconds. For JSON, the default
-                ``output_format``, and whatever needs pages it has LibreOffice make a PDF, which takes seconds.
-                ``"direct"`` reads them directly for JSON too: each page has its text,
-                a size of 0 and no ``text_items``. What needs pages is then an error, but
-                :meth:`screenshot` and :meth:`is_complex` still use LibreOffice.
-                ``"libreoffice"`` always does, as LiteParse. Default ``"auto"``.
+                directly, which takes milliseconds: one page for a document, a page for each sheet
+                or slide, each with its text, a size of 0 and no ``text_items``. For whatever needs pages it has
+                LibreOffice make a PDF, which takes seconds. ``"libreoffice"`` always does, as LiteParse, and
+                gives the place of each word. With ``"direct"`` what needs pages is an error, but
+                :meth:`screenshot` and :meth:`is_complex` still use LibreOffice. Default ``"auto"``.
             include_hidden_cells: Also read hidden sheets, rows and columns of
                 Excel files, hidden text of Word files, and hidden slides. Default False.
             pdf_reader: What reads the text of PDFs. ``"auto"``

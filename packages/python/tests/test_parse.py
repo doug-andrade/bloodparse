@@ -261,7 +261,7 @@ def test_excel_files_without_libreoffice(tmp_path, monkeypatch):
         LiteParse(office_reader="excel")
 
     # JSON, the default, has the text of a page without places
-    parser = LiteParse(quiet=True, office_reader="direct")
+    parser = LiteParse(quiet=True)
     for source in (file, file.read_bytes()):
         result = parser.parse(source)
         page = result.pages[0]
@@ -269,7 +269,7 @@ def test_excel_files_without_libreoffice(tmp_path, monkeypatch):
         assert (page.page_num, page.page_label, page.width, page.height, page.text_items, page.markdown) == (1, "Costs", 0, 0, [], "")
         batches = list(parser.parse_batches(source, batch_size=1))
         assert [(b.start_page, b.end_page, b.result) for b in batches] == [(1, 1, result)]
-    with LiteParse(quiet=True, office_reader="direct", pool_size=1) as pool:
+    with LiteParse(quiet=True, pool_size=1) as pool:
         assert pool.parse(file) == result
     with pytest.raises(ParseError, match="an option about pages needs LibreOffice, so office_reader can't be direct"):
         LiteParse(quiet=True, office_reader="direct", extract_blocks=True).parse(file)

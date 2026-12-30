@@ -161,12 +161,10 @@ export interface LiteParseConfig {
    */
   svgLinkedPictures: boolean;
   /**
-   * What reads Word, Excel and PowerPoint files. `auto` reads them directly for Markdown and text,
-   * with one page for a document, a page for each sheet or slide and no places on it, which takes
-   * milliseconds. For JSON, the default `outputFormat`, and whatever needs pages it has LibreOffice make a PDF, which
-   * takes seconds. `direct` reads them directly for JSON too: each page has its text, a size of 0 and no `textItems`.
-   * What needs pages is then an error, but `screenshot` and `isComplex` still use LibreOffice.
-   * `libreoffice` always does, as LiteParse. Default `auto`.
+   * What reads Word, Excel and PowerPoint files. `auto` reads them directly, which takes milliseconds: one page for a
+   * document, a page for each sheet or slide, each with its text, a size of 0 and no `textItems`. For whatever needs pages
+   * it has LibreOffice make a PDF, which takes seconds. `libreoffice` always does, as LiteParse, and gives the place of each
+   * word. With `direct` what needs pages is an error, but `screenshot` and `isComplex` still use LibreOffice. Default `auto`.
    */
   officeReader: "auto" | "direct" | "libreoffice";
   /** Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides. Default false. */

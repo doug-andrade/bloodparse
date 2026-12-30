@@ -233,7 +233,7 @@ test("Office files read directly", async (t) => {
   t.after(() => void (process.env.PATH = path));
   process.env.PATH = dirname(file);
   // JSON, the default, has the text of a page without places
-  const parser = new LiteParse(options);
+  const parser = new LiteParse(QUIET);
   for (const document of [file, readFileSync(file)]) {
     const result = await parser.parse(document);
     assert.equal(result.text, texts.join("\n\n"));

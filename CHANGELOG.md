@@ -9,11 +9,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
-### Added
-- JSON of a Word, Excel or PowerPoint file without LibreOffice, for who asks with `--office-reader direct` (`office_reader="direct"`,
-  `officeReader: "direct"`): each page has its text, but no size and no text items. Nine files took 0.002 to
-  0.032 s of processor time and 9 to 17 MB, where LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads
-  such a file directly too. What JSON does by default stays as it is
+### Changed
+- JSON of Word, Excel and PowerPoint files comes straight from the file, as Markdown and text do, in milliseconds and without LibreOffice.
+  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer a size and text items**, as
+  such a file doesn't say where its words stand: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
+  "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
+  LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
 
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
