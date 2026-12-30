@@ -944,6 +944,8 @@ priv fn typed_mark(line: [u8]) -> Option<(str, u64)> {
     if !line[to..].starts_with(b"</t></r>") { return .None }
     let end = after_look(line, to + 8)?
     if !line[end..].starts_with(b"<tab/></r>") { return .None }
+    // a number alone, as in a form to fill in, stays as it is
+    if end + 10 >= line.len() { return .None }
     let mark = std.text.from_utf8_lossy(line[i + 3..to]).trim().clone()
     if !is_typed_mark(mark) { return .None }
     .Some((mark, end + 10))
