@@ -101,3 +101,11 @@ test "pictures are resized as pixel after pixel would be" {
 test "adding a little less than a half and cutting off rounds" {
     for v in [0f32, 0.49999997, 0.5, 0.50000006, 1.4999999, 1.5, 2.5, 126.49999, 126.5, 254.49998, 254.5, 255.0] { assert (v + BELOW_HALF).to_u8() == v.round().to_u8() }
 }
+
+test "a page's picture is made only for a model that looks at it" {
+    let g = specked_page(130, 97, 7)
+    assert page_picture(g, true).image.is_some()
+    let lines_only = page_picture(g, false)
+    assert lines_only.image.is_none()
+    assert lines_only.rules.across == drawn_rules(g).across
+}

@@ -215,7 +215,7 @@ fn LiteParseConfig.ocr_workers(c: LiteParseConfig, cpus: u64) -> u64 {
     if c.num_workers == AS_MANY_WORKERS_AS_FIT { default_num_workers(cpus) } else { std.num.max(c.num_workers, 1) }
 }
 
-/// How many pages the table model reads at once: on all cores, as nothing else runs meanwhile.
+/// How many pages have their pictures made for the table model at once: on all cores, as nothing else runs meanwhile.
 fn LiteParseConfig.model_workers(c: LiteParseConfig, cpus: u64) -> u64 {
     if c.num_workers == AS_MANY_WORKERS_AS_FIT { std.num.max(cpus, 1) } else { std.num.max(c.num_workers, 1) }
 }

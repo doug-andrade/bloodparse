@@ -29,6 +29,8 @@ pub struct TableInput {
     is_ocr: bool
     /// No picture was tried yet.
     wants_picture: bool = true
+    /// The model looks at the page itself, not only at its lines.
+    wants_image: bool = true
     picture: Option<PagePicture> = .None
 }
 
@@ -70,7 +72,8 @@ pub fn draw_for_model(page: PageH) -> Option<GreyPage> needs { Pdfium } {
     .Some(grey_page(drawn?, RULES_DPI))
 }
 
-pub fn page_picture(g: GreyPage) -> PagePicture { PagePicture { rules: drawn_rules(g), image: model_image(g) } }
+/// What the model reads of a drawn page. The `image` costs as much as finding the lines, so it is made only for a model that looks at it.
+pub fn page_picture(g: GreyPage, image: bool) -> PagePicture { PagePicture { rules: drawn_rules(g), image: if image { model_image(g) } else { .None } } }
 
 priv fn char_total(units: Vec<Unit>) -> u64 {
     let n: u64 = 0
@@ -104,7 +107,7 @@ pub fn TableNet.read_page(net: TableNet, input: TableInput, signals: Option<Proj
     let image: Option<ModelImage> = .None
     if input.picture is .Some(p) {
         rules = .Some(p.rules.clone())
-        if net.wants_image() { image = p.image.clone() }
+        image = p.image.clone()
     }
     let (w, h) = (input.width, input.height)
     let page = ModelPage { units: input.units.clone(), width: w, height: h, is_ocr: input.is_ocr, rules: move rules, image: move image }
