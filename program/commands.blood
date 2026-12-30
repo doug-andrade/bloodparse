@@ -568,12 +568,16 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Pdfium,
     let readers = std.num.min(std.num.min(config.num_workers, width), files.len() - first)
     let settled = config.with_installed_engine()
     // only where the memory in use can be told, as that is what limits it: on Linux with the GNU C library
-    if readers > 1 && files.len() >= FEWEST_FILES_TO_READ_AHEAD && BatchMemory.in_use() > 0 && can_parse_alone(settled, net) {
+    if readers > 1 && files.len() >= FEWEST_FILES_TO_READ_AHEAD && DrawGuard.may_read_ahead() == 1 && BatchMemory.in_use() > 0 && can_parse_alone(settled, net) {
+        begin_batch_file(files, first, failures)
+        DrawGuard.ahead_begins()
+        defer { DrawGuard.ahead_ends() }
         read_ahead(readers, files, first, settled, system_angle_way(), { i, read =>
             try {
                 if read is .Some(r) {
                     write_read_file(files[i], outputs[i], r, config.quiet)?
                 } else if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
+                begin_batch_file(files, i + 1, failures)
             }
         })?
     } else {
@@ -584,14 +588,16 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Pdfium,
     batch_complete(files.len() + found.unlisted.len(), failures)
 }
 
+/// Has the program go on with file `i` if it starts again. Past the last file there is only the end to tell.
+priv fn begin_batch_file(files: [str], i: u64, failures: u64) needs { DrawGuard } {
+    DrawGuard.at(std.bytes.of_str("$failures $i ${if i < files.len() { files[i] } else { "" }}"))
+}
+
 /// Parses file `i` of a batch and writes its result to `output`. Gives false if it couldn't be parsed. `failures` is how many
 /// couldn't be before it.
 priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> bool needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let start = std.sys.Clock.now()
-    let place = std.bytes.of_str("$failures $i ${files[i]}")
-    defer keep(place)
-    DrawGuard.forget_input()
-    let _ = DrawGuard.add_input(place)
+    begin_batch_file(files, i, failures)
     make_parent(output)?
     let is_read = true
     match (try parse_file_with(files[i], config, net, health)) {

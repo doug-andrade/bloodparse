@@ -2,7 +2,8 @@
 /// thread-safe, nor OCR nor another program. Tasks read those ahead of their turn (`parse_file_alone`). The main thread reads
 /// all others, one at a time and in order, as if there were no tasks, and it alone writes the results and says what there is
 /// to say, in the order of the files. So what is there after an error or Ctrl-C is what reading one file after another would
-/// leave. Only if the program itself crashes on a file may the few before it that were just read be missing.
+/// leave. If the program itself crashes meanwhile, it starts again at the first file that isn't written and reads one after another
+/// (draw_guard.blood), so that a crash loses no file that it wouldn't have lost without tasks.
 ///
 /// This must not take more memory than reading one file after another does. So how many files are open at once goes by their
 /// size and by the memory in use, and the C library keeps little (`BatchMemory`). A folder of few files would still take 1 to 3 MB

@@ -117,8 +117,9 @@ little is listed in [ROADMAP.md](../ROADMAP.md#small-differences-from-liteparse-
 ## Several files at once
 On Linux, in a folder of 300 files or more, `batch-parse` reads small files at once where cores are free, if they need neither PDFium nor OCR nor
 LibreOffice, as most PDFs and Office files don't. The results and messages are those of one file after another, and come in the same
-order. It takes no more memory than that, and is up to twice as fast on 4 cores if the files are short. If the program itself crashes on a file, a few
-files before it may be missing too. `--num-workers 1` turns it off. `--jobs`, below, is faster still.
+order. It takes no more memory than that, and is up to twice as fast on 4 cores if the files are short. If the program itself crashes meanwhile, it goes on
+one file after another from the first that isn't written, so all files before the one it crashes on are there, as without this. Only when the system ends it by
+force (`kill -9`, or no memory left) may a few files that were read, but not written yet, be missing. `--num-workers 1` turns it off. `--jobs`, below, is faster still.
 
 `batch-parse --jobs 4` reads 4 files at once, each in a process of its own, and `--jobs 0` one for each core. LiteParse has no
 such option. The messages, their order and the exit code are those of one job, and the results are written in the same
