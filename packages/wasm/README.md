@@ -1,17 +1,17 @@
 # bloodparse for the browser
 
 bloodparse as one WebAssembly module of 12.1 MB (4.7 MB compressed), PDFium included, with JavaScript around it. It has the
-names and results of LiteParse's `@llamaindex/liteparse-wasm` 2.26.0, and runs in browsers, Node 20 and later, and other
+names and results of LiteParse's `@llamaindex/liteparse-wasm` 2.26.0 (`LiteParse` is the same class as `BloodParse`), and runs in browsers, Node 20 and later, and other
 hosts with the same functions. It asks for nothing from the network but its own `bloodparse.wasm`, and documents stay on the
 machine unless your OCR engine sends them away.
 
 It isn't published. `scripts/build_wasm.sh` makes `bloodparse.wasm` here; the other files need no build.
 
 ```js
-import init, { LiteParse, searchItems } from "bloodparse-wasm";
+import init, { BloodParse, searchItems } from "bloodparse-wasm";
 
 await init(); // or init("/where/it/is/bloodparse.wasm")
-const parser = new LiteParse({ outputFormat: "markdown" });
+const parser = new BloodParse({ outputFormat: "markdown" });
 const { text, pages } = await parser.parse(new Uint8Array(await file.arrayBuffer()));
 
 const found = searchItems(pages[0].textItems, { phrase: "total due" }); // boxes, also over several items
@@ -34,7 +34,7 @@ responsive.
 There is no engine inside. Give one of yours, such as Tesseract.js or a service:
 
 ```js
-const parser = new LiteParse({
+const parser = new BloodParse({
   ocrEnabled: true,
   numWorkers: 2, // calls at once
   ocrEngine: {

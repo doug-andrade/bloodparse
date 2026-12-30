@@ -73,6 +73,7 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
 -C strip=none`.
 
 ## What differs from LiteParse's packages
+- The class is called `BloodParse`. `LiteParse` is another name for it, so code written for LiteParse needs only a new import.
 - `models`, which downloads LlamaIndex's models for the OCR engine `ocria-nano`, is left out. The engine is there, and used
   by default, where LiteParse's own command has installed them.
 - `svgLinkedPictures` / `svg_linked_pictures` is new. Without it, an SVG file shows no pictures out of other files, which

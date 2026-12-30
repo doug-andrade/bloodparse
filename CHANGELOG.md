@@ -6,6 +6,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- `BloodParse` is the main name of the class in the Python, Node and browser packages. `LiteParse` keeps working: it is the same
+  class
 - A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
   JSON output and in the packages. Before, the rest was left out without a word
 
