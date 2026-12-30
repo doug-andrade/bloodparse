@@ -14,8 +14,8 @@ pub struct BlockOptions {
     /// The bookmarks that point at the page.
     outline: Vec<OutlineTarget> = []
     image_mode: ImageMode = .Placeholder
-    /// Whether tables are found by `leftover_tables` in place of LiteParse's ways.
-    new_tables: bool = false
+    /// Whether tables are found by LiteParse's ways in place of `leftover_tables`.
+    old_tables: bool = false
 }
 
 /// How many cut tables are put together again on one page.
@@ -303,7 +303,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         is_turned
         drawn
         // our finders read no turned text
-        new_tables: options.new_tables && !is_turned
+        new_tables: !options.old_tables && !is_turned
     }
     let learned = place_model_tables(page, lines)
     lines = without_lines(lines, learned.used)

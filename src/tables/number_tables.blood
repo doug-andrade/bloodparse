@@ -1226,6 +1226,7 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
         // a caption, or a title that starts over the labels and runs on over the numbers
         let here = page.rows[r].filter { p => p.right > x && p.x < right }
         if !here.is_empty() && is_title_over(here, grid, x, right) { stop = true }
+        if r > 0 && goes_on_from(page.rows[r - 1], page.rows[r], high) { stop = true }
         if count > 5 && wide > 0.6 * (right - x) && is_sentence(here, x, high) { stop = true }
         if count > 5 && wide > 0.6 * (right - x) && !here.is_empty() && starts_lowercase(here[0].text) { stop = true }
         if stop { break }
@@ -1237,6 +1238,13 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
     lines.truncate(sure)
     lines.reverse()
     lines
+}
+
+/// Whether a line is the end of a text: it goes on below a long line that starts at the same place.
+priv fn goes_on_from(above: Vec<PagePiece>, row: Vec<PagePiece>, high: f32) -> bool {
+    if above.len() != 1 || row.len() != 1 { return false }
+    let (a, b): (view PagePiece, view PagePiece) = (above[0], row[0])
+    a.words.len() > 8 && (a.x - b.x).abs() < 2.0 && b.top - a.bottom < 0.8 * high && b.right <= a.right + 2.0 * high && !ends_a_part(a.text) && (starts_lowercase(b.text) || b.words.len() > 3)
 }
 
 /// Whether pieces are one line of a sentence, whose words are mostly in lowercase and stand no further apart than justified text.

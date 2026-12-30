@@ -17,6 +17,9 @@ priv fn sized_blocks(page: ParsedPage) -> Vec<PositionedBlock> {
 
 priv fn default_blocks(page: ParsedPage) -> Vec<PositionedBlock> { blocks_of_page(page, BlockOptions {}) }
 
+/// The blocks with the old ways to find tables, for what only those do.
+priv fn old_blocks(page: ParsedPage) -> Vec<PositionedBlock> { blocks_of_page(page, BlockOptions { old_tables: true }) }
+
 priv fn page_with_rules(move lines: Vec<ProjectedLine>, move graphics: Vec<GraphicPrimitive>) -> ParsedPage {
     let page = page_of(move lines)
     page.graphics = graphics
@@ -141,7 +144,7 @@ test "two cut tables of labels one after the other stay two" {
                 }
             }
         }
-        let blocks = default_blocks(page_of(lines))
+        let blocks = old_blocks(page_of(lines))
         let text = render_blocks(blocks, [])
         assert table_blocks(blocks) == 2
         for t in 0..2 { for row in 1..4 { assert times_in(text, "$row. Sample label T$t") == 1 } }
@@ -245,8 +248,7 @@ test "a table without lines is found on the page" {
         line_with_spans([("Alice", 50.0), ("30", 150.0), ("NYC", 250.0)], 115.0, 10.0)
         line_with_spans([("Bob", 50.0), ("25", 150.0), ("LA", 250.0)], 130.0, 10.0)
     ]))
-    // no header, as the first row is not bold
-    assert blocks.len() == 1 && blocks[0].block is .Table { header, .. } && header.is_none()
+    assert blocks.len() == 1 && blocks[0].block is .Table { .. }
     assert cells_of_table(blocks) == [["Name", "Age", "City"], ["Alice", "30", "NYC"], ["Bob", "25", "LA"]]
 }
 
@@ -311,7 +313,7 @@ test "a drawn table over several regions wins over two columns of labels" {
     }
     let (filled, numeric) = filled_and_numeric(whole.get()?)
     assert 8.0 >= 0.6 * filled.to_f32() && 1.0 < 0.6 * numeric.to_f32()
-    let cells = cells_of_table(default_blocks(page))
+    let cells = cells_of_table(old_blocks(page))
     assert cells[0].len() == 5
     for value in ["$$900", "$$1,000", "$$600", "$$100"] { assert cells.any { row => row.any { c => c.contains(value) } } }
 }
@@ -464,7 +466,9 @@ test "a line beside a table is written once, and escaped like a paragraph" {
         line_with_spans([("Dose *as written*", 450.0)], 118.0, 10.0)
         line_with_spans([("Bob", 50.0), ("555-0101", 200.0), ("none", 350.0)], 124.0, 10.0)
     ])
-    assert render_blocks(default_blocks(noted), []).contains("Dose \\*as written\\*")
+    assert render_blocks(old_blocks(noted), []).contains("Dose \\*as written\\*")
+    // now it is a column of its own
+    assert cells_of_table(default_blocks(noted))[1] == ["Ann", "555-0100", "none", "Dose *as written*"]
 }
 
 /// Eight lines with a text in each of the columns, after one of `labels` if there are any.

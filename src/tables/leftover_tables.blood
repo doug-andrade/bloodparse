@@ -247,6 +247,7 @@ pub fn is_list_table(t: NumberTable) -> bool {
 /// Whether the columns are running text beside each other. There many cells end with a line as long as any and without a full stop,
 /// as the text goes on in the next row. In a table a cell ends where its text does.
 priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
+    if has_terms(page, r) { return false }
     // in how many places text goes on over the end of a row, and in how many it could
     let (flows, ends, wide) = (0u64, 0u64, 0u64)
     let (cells, chars, small, more) = (0u64, 0u64, 0u64, 0u64)
@@ -289,6 +290,33 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
 }
 
+/// Whether each row is a term of a few words, on one line with what it means.
+priv fn has_terms(page: WholePage, r: TextReading) -> bool {
+    r.columns == 2 && r.rows.len() > 2 && r.rows.all { row =>
+        row.len() == 2 && row[0].lines.len() == 1 && row[1].lines.len() == 1 && row[0].lines[0].len() <= TERM_MAX_WORDS && row[1].lines[0].len() > row[0].lines[0].len() && starts_uppercase(page.words[row[0].lines[0][0]].text)
+    }
+}
+
+/// Whether one row in six or more of those with numbers has two amounts at one height far apart in a cell. They are in two columns.
+priv fn joins_amounts(page: WholePage, r: TextReading) -> bool {
+    let rows: u64 = 0
+    for row in r.rows {
+        if (row.any { c => has_two_amounts(page, c, r.high) }) { rows += 1 }
+    }
+    rows > 0 && 6 * rows >= r.rows.count { row => row.len() > 1 && (row.any { c => c.lines.any { l => l.any { w => page.words[w].is_value } } }) }
+}
+
+priv fn has_two_amounts(page: WholePage, c: PlacedCell, high: f32) -> bool {
+    // OCR may give what stands at one height as two lines
+    let line: Vec<u64> = []
+    for l in c.lines { line.append_copy(l) }
+    for k in 1..line.len() {
+        let (a, b): (view PageWord, view PageWord) = (page.words[line[k - 1]], page.words[line[k]])
+        if a.is_value && b.is_value && b.x - a.right > high && (mid_of(a) - mid_of(b)).abs() < 0.4 * high && is_amount(a.text) && is_amount(b.text) { return true }
+    }
+    false
+}
+
 /// Whether a line ends a sentence or a part of one.
 priv fn ends_a_part(text: str) -> bool {
     let cs = to_chars(text)
@@ -325,7 +353,7 @@ priv fn has_axis(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
 priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, least_columns: u64) -> bool {
     let full = r.rows.count { x => x.len() > 1 }
     if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || r.cost > (LEFT_LINE_COST + LEFT_COLUMN_COST * (r.columns - 2).to_f32()).min(LEFT_MOST_COST) * r.lines.to_f32() { return false }
-    if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
+    if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || joins_amounts(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
     if table_block_is_prose(block) && is_columns_of_prose(block) { return false }
     true
@@ -481,6 +509,20 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             if a < s.to && b > a && (a > s.from || b < s.to) {
                 left.push(LineStretch { from: b, to: s.to, cuts: s.cuts + 1 })
                 left.push(LineStretch { from: s.from, to: a, cuts: s.cuts + 1 })
+                continue
+            }
+        }
+        // the sums of an invoice below its lines have other columns
+        if s.cuts < LEFT_MOST_CUTS && r.columns > 2 && joins_amounts(state, r) {
+            let most: u64 = 0
+            for k in s.from..s.to { most = std.num.max(most, lines[k].len()) }
+            let end = s.to
+            while end > s.from && lines[end - 1].len() + 1 < most { end -= 1 }
+            let next = end
+            while next < s.to && !is_parted(lines[next], high) { next += 1 }
+            if most > 3 && end > s.from + 1 && next + 1 < s.to {
+                left.push(LineStretch { from: next, to: s.to, cuts: s.cuts + 1 })
+                left.push(LineStretch { from: s.from, to: end, cuts: s.cuts + 1 })
                 continue
             }
         }
