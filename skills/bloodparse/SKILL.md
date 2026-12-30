@@ -82,7 +82,7 @@ bloodparse is-complex report.pdf -q | jq -c '.[] | select(.needs_ocr) | [.page_n
 
 ## Word, Excel and PowerPoint
 
-`.docx`, `.xlsx` and `.pptx` files are read directly for Markdown and text. Leave out `-q` here:
+`.docx`, `.xlsx` and `.pptx` files, and their older forms `.doc`, `.xls` and `.ppt`, are read directly for Markdown and text. Leave out `-q` here:
 
 ```sh
 bloodparse parse budget.xlsx --format markdown -o /tmp/budget.md
@@ -97,7 +97,7 @@ bloodparse parse budget.xlsx --format markdown -o /tmp/budget.md
   Tell the user, or read them with `--include-hidden`.
 - A spreadsheet written by a script may have formulas without results. LibreOffice then works them out, if it is
   installed, but the table can come out badly. `--office-reader direct` keeps the table and shows the formulas.
-- `.ppt`, `.doc` and `.xls` of Office 95 and before, `.odt` and `.csv`, JSON output and `--target-pages` need LibreOffice.
+- `.doc`, `.xls` and `.ppt` of Office 95 and before, `.odt` and `.csv`, JSON output and `--target-pages` need LibreOffice.
 
 ## Many files
 

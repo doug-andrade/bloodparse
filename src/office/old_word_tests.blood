@@ -131,7 +131,7 @@ priv fn doc_file(m: MadeDoc) -> Vec<u8> {
     made_streams([("WordDocument", d), ("1Table", table), ("Data", data)])
 }
 
-/// A compound file with streams that aren't small.
+/// A compound file with up to three streams that aren't small.
 priv fn made_streams(all: Vec<(str, Vec<u8>)>) -> Vec<u8> {
     let next: Vec<u64> = [0xFFFF_FFFD, 0xFFFF_FFFE]
     let entries: Vec<u8> = []
@@ -154,6 +154,7 @@ priv fn made_streams(all: Vec<(str, Vec<u8>)>) -> Vec<u8> {
         fill_up(mut body, (body.len() + 511) / 512 * 512)
     }
     while next.len() < 128 { next.push(0xFFFF_FFFF) }
+    fill_up(mut entries, 512)
     let head: Vec<u8> = Vec.filled(512, 0)
     let magic = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
     for i in 0..8u64 { head[i] = magic[i] }
