@@ -61,7 +61,7 @@ priv struct LineStretch { from: u64, to: u64, cuts: u64 }
 priv fn is_parted(l: Vec<TextPiece>, high: f32) -> bool { (Vec.from_fn(l.len()) { k => k }).any { k => k > 0 && l[k].x - l[k - 1].right >= LEFT_WIDE_SPACE * high } }
 
 /// The stretches of lines with several parts, with those between them.
-priv fn line_stretches(lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>) -> Vec<LineStretch> {
+priv fn line_stretches(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>) -> Vec<LineStretch> {
     let out: Vec<LineStretch> = []
     let i: u64 = 0
     while i < lines.len() {
@@ -72,7 +72,7 @@ priv fn line_stretches(lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>)
         let (last, k) = (i, i + 1)
         while k < lines.len() {
             let (a, b) = (lines[k - 1][0].mid, lines[k][0].mid)
-            if (b - a > LEFT_LINE_STEP * high && !(b - a < FAR_ROW_STEP * high && goes_on_below(lines, i, k, high))) || k - last > LEFT_MOST_SINGLE + 1 || (taken.any { t => t.top > a - high && t.top < b }) { break }
+            if (b - a > LEFT_LINE_STEP * high && !(b - a < FAR_ROW_STEP * high && goes_on_below(words, lines, i, k, high))) || k - last > LEFT_MOST_SINGLE + 1 || (taken.any { t => t.top > a - high && t.top < b }) { break }
             if is_parted(lines[k], high) { last = k }
             k += 1
         }
@@ -85,17 +85,30 @@ priv fn line_stretches(lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>)
     out
 }
 
-/// Whether all pieces of a line, three at least, start where two others above it do, from line `from` on, or one if there are many pieces.
-/// The same if each of them stands below one of as many: names set in the middle of their columns.
-priv fn goes_on_below(lines: Vec<Vec<TextPiece>>, from: u64, k: u64, high: f32) -> bool {
+/// Whether all pieces of a line, three at least, start where two others above it do, from line `from` on, or one if there are many pieces
+/// and it is no set text. The same if each of them stands below one of as many: names set in the middle of their columns.
+priv fn goes_on_below(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, from: u64, k: u64, high: f32) -> bool {
     if lines[k].len() < 3 { return false }
-    if lines[k].len() > 4 && k > from && lines[k - 1].len() == lines[k].len() && (Vec.from_fn(lines[k].len()) { c => c }).all({ c => lines[k][c].x < lines[k - 1][c].right && lines[k - 1][c].x < lines[k][c].right }) { return true }
+    let is_many = lines[k].len() > 4 && !is_spread_text(words, lines[k], high)
+    if is_many && k > from && lines[k - 1].len() == lines[k].len() && (Vec.from_fn(lines[k].len()) { c => c }).all({ c => lines[k][c].x < lines[k - 1][c].right && lines[k - 1][c].x < lines[k][c].right }) { return true }
     for p in lines[k] {
         let same: u64 = 0
         for l in lines.view_of()[std.num.max(from, k - std.num.min(k, 12))..k] { if (l.any { o => (o.x - p.x).abs() < 0.2 * high }) { same += 1 } }
-        if same < (if lines[k].len() < 5 { 2 } else { 1 }) { return false }
+        if same < (if is_many { 1 } else { 2 }) { return false }
     }
     true
+}
+
+/// Whether a line is a text whose words are spread over its width: single words in small letters, most with the same space between them.
+priv fn is_spread_text(words: Vec<PageWord>, line: Vec<TextPiece>, high: f32) -> bool {
+    for p in line[1..] { if p.words.len() != 1 || !starts_lowercase(words[p.words[0]].text) { return false } }
+    let spaces = Vec.from_fn(line.len() - 1) { c => line[c + 1].x - line[c].right }
+    for a in spaces {
+        let same: u64 = 0
+        for b in spaces { if (a - b).abs() < 0.1 * high { same += 1 } }
+        if 2 * same > spaces.len() { return true }
+    }
+    false
 }
 
 /// Whether the line above line `i` is one short text over one of its many pieces: the first line of a column's name.
@@ -607,7 +620,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         // lines under and through words are marked later, with those of all tables
         if table_of_reading(state, r, [], true) is .Some(t) && !(forms.any { f => f.words.contains(r.words[0]) }) { forms.push(found_table(t, r)) }
     }
-    let left = line_stretches(lines, high, taken)
+    let left = line_stretches(page.words, lines, high, taken)
     // rows far apart, with parts of a known table in each
     if !known.is_empty() {
         let joined: Vec<LineStretch> = []

@@ -157,11 +157,11 @@ test "two lists with marks beside each other are no table" {
 test "a row far below belongs to the table if it starts where the others do" {
     let line: Vec<Vec<TextPiece>> = []
     for y in [100.0f32, 114.0, 128.0, 180.0] { line.push([piece(72.0, 140.0, y), piece(200.0, 270.0, y), piece(330.0, 400.0, y)]) }
-    assert goes_on_below(line, 0, 3, 10.0)
+    assert goes_on_below([], line, 0, 3, 10.0)
     let other = line.clone()
     other[3] = [piece(72.0, 140.0, 180.0), piece(215.0, 270.0, 180.0), piece(330.0, 400.0, 180.0)]
-    assert !goes_on_below(other, 0, 3, 10.0)
-    assert line_stretches(line, 10.0, []).len() == 1
+    assert !goes_on_below([], other, 0, 3, 10.0)
+    assert line_stretches([], line, 10.0, []).len() == 1
 }
 
 test "a few high rows of a text are no table" {
@@ -259,4 +259,19 @@ test "lines of two columns of set text stand apart, those of a table don't" {
     let cells: Vec<Vec<TextPiece>> = []
     for k in 0..20u64 { cells.push([piece(50.0, 90.0 + 3.0 * k.to_f32(), 12.0 * k.to_f32()), piece(320.0, 360.0, 12.0 * k.to_f32())]) }
     assert !stand_apart(cells, all, 310.0, 10.0)
+}
+
+test "lines whose words are spread over the width of a text are no table" {
+    let line: Vec<(str, f32)> = [("Part one: The sea", 60.0), ("cable", 165.0), ("made", 210.0), ("of", 250.0), ("four", 280.0), ("pairs", 320.0)]
+    assert leftover_rows([(100.0, line.clone()), (110.0, [("between here and there;", 90.0)]), (148.0, line.clone()), (158.0, [("between there and here;", 90.0)])]) == []
+    // columns may have the same spaces
+    let words = [small_word(60.0, 145.0, 0.0, 10.0), small_word(165.0, 190.0, 0.0, 10.0), small_word(210.0, 235.0, 0.0, 10.0), small_word(255.0, 260.0, 0.0, 10.0)].to_vec()
+    let pieces: Vec<TextPiece> = []
+    for k in 0..4u64 { pieces.push(TextPiece { x: words[k].x, right: words[k].right, mid: 5.0, high: 10.0, words: [k] }) }
+    assert is_spread_text(words, pieces, 10.0)
+    words[2].text = "MADE"
+    assert !is_spread_text(words, pieces, 10.0)
+    words[2].text = "made"
+    for k in 1..4u64 { pieces[k].x += 15.0 * k.to_f32() * k.to_f32() }
+    assert !is_spread_text(words, pieces, 10.0)
 }
