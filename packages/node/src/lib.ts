@@ -1,4 +1,4 @@
-// The class `LiteParse`. Ported from LiteParse packages/node/src/lib.ts, with the program `bloodparse` in place of its
+// The class `BloodParse`. Ported from LiteParse packages/node/src/lib.ts, with the program `bloodparse` in place of its
 // native addon.
 
 import { existsSync } from "node:fs";
@@ -50,7 +50,7 @@ function defaultBackend(): "tesseract" | "ocria-nano" {
  * Each call starts the program `bloodparse` that comes with this package, and
  * ends it again. `poolSize` keeps some running for `parse()` instead.
  */
-export class LiteParse {
+export class BloodParse {
   private readonly config: LiteParseConfig;
   private readonly engineConfig: EngineConfig;
   private readonly pool: WorkerPool | undefined;
@@ -185,4 +185,6 @@ export class LiteParse {
   }
 }
 
-export default LiteParse;
+/** `LiteParse` is the name in LiteParse's package, for code that comes from there. */
+export { BloodParse as LiteParse };
+export default BloodParse;

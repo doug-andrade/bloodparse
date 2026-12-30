@@ -27,9 +27,9 @@ account and no cloud. It started as a port of LlamaIndex's [LiteParse](https://g
   <a href="CHANGELOG.md">changelog</a>
 </p>
 
-<!-- The launch film. GitHub plays it where a github.com/user-attachments link stands alone on its line, so the file isn't in the repository. -->
+<!-- The launch film, which GitHub plays. Keep the link bare and alone on its line: in a video tag it gets an address that didn't load for everyone. -->
 
-https://github.com/user-attachments/assets/10ade54d-a52b-4061-9f88-801b06aa2b59
+https://github.com/user-attachments/assets/2a827e82-66f6-482a-aee4-a9bb2b014f3f
 
 ## quick start
 
@@ -69,14 +69,14 @@ first time. `--no-ocr` turns it off.
 In Python, or in [Node](packages/node/README.md) with the same names:
 
 ```python
-from bloodparse import LiteParse
+from bloodparse import BloodParse
 
-result = LiteParse(output_format="markdown").parse("report.pdf")
+result = BloodParse(output_format="markdown").parse("report.pdf")
 print(result.text)
 ```
 
-The interface is LiteParse's own, so `bloodparse` can take its place in an import. There is a
-[Python guide](packages/python/README.md), a [Blood library](packages/blood/README.md), and a
+The interface is LiteParse's own, so `bloodparse` can take its place in an import, where the class is also
+called `LiteParse`. There is a [Python guide](packages/python/README.md), a [Blood library](packages/blood/README.md), and a
 [browser package](packages/wasm/README.md) that you build yourself for now.
 
 ### for coding agents
@@ -142,6 +142,8 @@ It started as a port, so its output was checked against LiteParse's, byte for by
   [Use a tunnel instead](docs/usage.md#with-a-server).
 - **Limit time and memory for strangers' files.** A made-up PDF of 2 KB, or an SVG file, can fill the memory or never finish.
   [How to run it safely](SECURITY.md#if-you-read-files-from-strangers).
+- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV, or a
+  large Excel file as JSON, reaches it too, as LibreOffice makes pages of it first.
 - **There is no Windows version,** and the Mac one was tested on [one Mac](docs/usage.md#on-a-mac).
 
 ## give blood

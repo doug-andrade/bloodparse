@@ -22,11 +22,11 @@ pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs
         let kept = OcrKept {}
         defer close_tesseract(mut kept)
         let languages = check_languages(data, data_dir, options.language)?
-        read_words(data_dir, languages, image, options.dpi, workers, mut kept)?
+        read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
     }
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
         let languages = check_languages(data, data_dir, options.language)?
-        read_words(data_dir, languages, image, options.dpi, workers, mut kept)?
+        read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
     }
     fn close_kept(mut kept: OcrKept) { close_tesseract(mut kept) }
 }
@@ -155,14 +155,14 @@ priv fn git_hash(data: [u8]) -> str {
 
 /// The words in the picture, read with the Tesseract in `kept` if there is one. It stays there for the next page, but not
 /// after a failure, nor if it learns from the pages.
-priv fn read_words(data_dir: str, languages: str, image: OcrPixels, dpi: f32, workers: u64, mut kept: OcrKept) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
+priv fn read_words(data_dir: str, languages: str, image: OcrPixels, dpi: f32, workers: u64, staying: StayingText, mut kept: OcrKept) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
     if image.width == 0 || image.height == 0 { fail OcrFailure { message: "Invalid dimensions" } }
     if image.data.len() < image.width.to_u64() * image.height.to_u64() * channels_of(image) { fail OcrFailure { message: "Invalid image data" } }
     if kept.tesseract is .Some(k) && k.languages != languages { close_tesseract(mut kept) }
     let t = if kept.tesseract is .Some(k) { k.handle } else { load_tesseract(data_dir, languages)? }
     kept.tesseract = .Some(LoadedTesseract { handle: t, languages: languages.clone() })
     errdefer close_tesseract(mut kept)
-    let out = words_in(t, image, dpi, workers)?
+    let out = words_in(t, image, dpi, workers, staying)?
     if Tesseract.uses_old_engine(t) != 0 { close_tesseract(mut kept) } else { Tesseract.clear(t) }
     out
 }
@@ -189,13 +189,31 @@ priv fn close_tesseract(mut kept: OcrKept) needs { Tesseract } {
     kept.tesseract = .None
 }
 
-priv fn words_in(t: TessH, image: OcrPixels, dpi: f32, workers: u64) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
+/// The words of the picture, but for those of lines that `staying` covers.
+priv fn words_in(t: TessH, image: OcrPixels, dpi: f32, workers: u64, staying: StayingText) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
+    let threads = std.num.min(workers, 1000u64).to_i32()
+    if !staying.boxes.is_empty() {
+        give_picture(t, image, dpi)
+        let left_out = Tesseract.recognize_beside(t, 0, threads, staying.boxes, staying.boxes.len().to_i32(), staying.reach ?? -1.0, staying.most_letters())
+        if left_out < 0 { fail OcrFailure { message: "OCR operation failed" } }
+        let words = words_read(t)?
+        // rare, as Tesseract keeps a line that is covered and leaves out none where much more is read than stays
+        if left_out == 0 || staying.outweighs(words, left_out.to_u64()) { return words }
+    }
+    give_picture(t, image, dpi)
+    if Tesseract.recognize(t, 0, threads) != 0 { fail OcrFailure { message: "OCR operation failed" } }
+    words_read(t)?
+}
+
+priv fn give_picture(t: TessH, image: OcrPixels, dpi: f32) needs { Tesseract } {
     Tesseract.set_page_mode(t, PSM_AUTO)
     let (width, height, channels) = (image.width.to_i32(), image.height.to_i32(), channels_of(image).to_i32())
     Tesseract.set_image(t, image.data, width, height, channels, width * channels)
     // Tesseract can't tell the resolution from pixels, and would guess
     Tesseract.set_resolution(t, dpi.round().to_i32())
-    if Tesseract.recognize(t, 0, std.num.min(workers, 1000u64).to_i32()) != 0 { fail OcrFailure { message: "OCR operation failed" } }
+}
+
+priv fn words_read(t: TessH) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
     let .Some(words) = Tesseract.words(t) else { fail OcrFailure { message: "Null pointer error" } }
     defer Tesseract.close_words(words)
     let out: Vec<InkWord> = []

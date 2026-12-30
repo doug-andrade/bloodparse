@@ -154,8 +154,9 @@ def stopped(how, sent, ignored=False, mode="slow"):
         (d / "a.docx").write_text("made up")
         more = {"PATH": f"{d / 'bin'}:{env['PATH']}", "TMPDIR": str(d / "tmp"), "STAND_IN": "quick" if ignored else mode, "STAND_IN_PDF": str(PDF), "STAND_IN_LOG": str(d / "log")}
         stdin = open(d / "a.docx", "rb") if how != "stdin" else subprocess.PIPE
+        # a shell has programs in the background ignore SIGINT
         p = subprocess.Popen([str(ROOT / "bp"), "parse", "a.docx" if how != "stdin" else "-", "--no-ocr", "-q", "--password", "open sesame"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             env=env | more, cwd=d, start_new_session=True, preexec_fn=(lambda: signal.signal(sent, signal.SIG_IGN)) if ignored else None)
+                             env=env | more, cwd=d, start_new_session=True, preexec_fn=None if sent == signal.SIGKILL else lambda: signal.signal(sent, signal.SIG_IGN if ignored else signal.SIG_DFL))
         if how == "stdin":
             p.stdin.write(b"{\\rtf1 made up}")
             p.stdin.close()

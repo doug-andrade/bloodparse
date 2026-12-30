@@ -1,0 +1,23 @@
+name: Title
+on: # not part of ci.yml, as a new title needs no new run of all the checks
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+permissions: {}
+jobs:
+  title:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Anyone can write a title, so it comes in as a variable, never as part of the script.
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|perf|refactor|test|docs|ci|chore'
+          parts='pdf|office|ocr|tables|layout|markdown|cli|python|node|wasm|packages'
+          style="^($types)(\(($parts)\))?: [^ ](.*[^ .])?$"
+          if [[ $TITLE =~ $style || $TITLE == 'Revert "'* || $TITLE == 'Reapply "'* ]]; then exit; fi
+          echo "::error::Write the title as 'type(part): what changed', such as 'fix(ocr): keep accents in French scans'"
+          echo "Types: ${types//|/, }"
+          echo "Parts, which may be left out: ${parts//|/, }"
+          echo "https://github.com/doug-andrade/bloodparse/blob/main/CONTRIBUTING.md#give-it-a-title says more. Edit the title, and this runs again."
+          exit 1

@@ -781,7 +781,7 @@ priv fn is_empty_block(block: Block) -> bool {
 /// The lines that show on a page, across and down. Those drawn in pieces are whole.
 priv fn heading_rules(graphics: Vec<GraphicPrimitive>) -> (Vec<Rule>, Vec<Rule>) {
     // the edges of shaded boxes are no lines
-    whole_rules(graphics.filter { g => if g is .Rect { bbox, stroke, .. } { stroke.is_some() || bbox.width <= 2.5 || bbox.height <= 2.5 } else { true } })
+    whole_rules(graphics.filter { g => if g is .Rect { bbox, stroke, .. } { stroke.is_some() || bbox.width <= 2.5 || bbox.height <= 2.5 } else { !is_never_a_rule(g) } })
 }
 
 /// The lines and the edges of boxes that show, across and down. Those drawn in pieces are whole.

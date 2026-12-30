@@ -30,7 +30,7 @@ priv fn parted(move b: PositionedBlock, page: ParsedPage, mut lines: Option<Vec<
     let reach = column_ink(all, n, page.text_items)
     let cuts = repeat_cuts(all, reach)
     if cuts.is_empty() && has_side_gap(reach) {
-        if lines.is_none() { lines = .Some(whole_lines(page_rules(page.graphics.filter { g => !is_shade(g) }).0)) }
+        if lines.is_none() { lines = .Some(whole_lines(page_rules(page.graphics.filter { g => !is_shade(g) && !is_never_a_rule(g) }).0)) }
         if lines is .Some(l) { cuts = line_cuts(all, reach, l, page.text_items) }
     }
     if cuts.is_empty() { return [b] }

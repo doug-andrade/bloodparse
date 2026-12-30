@@ -41,8 +41,11 @@ in them too: their kinds and text, and which items belong to them.
 | Reads "2.1Term" | The number of a clause ("2.1", "3." or "(a)") starts a line and is drawn apart from its text, but closer than words are | "2.1 Term". It stays joined where the page shows no gap, but the white edge of a wide letter such as M counts as one, so a line that starts with "1.5MHz" reads "1.5 MHz" |
 
 A damaged PDF gives what is left of it, also where LiteParse refuses the file or leaves pages out, and a warning for each page
-that may lack text, where LiteParse says nothing. Only then has the JSON output a list `warnings`. A sound file gives the same as
+that may lack text, where LiteParse says nothing. The JSON output has a list `warnings` only if there are any. A sound file gives the same as
 before. [docs/usage.md](docs/usage.md#damaged-files) has more.
+
+A document with more pages, sheets or slides than `--max-pages`, 1,000 by default, gives such a warning too, where LiteParse leaves out
+the rest and says nothing. The pages that are read are the same, and a limit below 1,000 gives no warning.
 
 Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) come from bloodparse's
 own reader, not from a PDF that LibreOffice made. A document is one page, with each header and footer once, and its notes and comments at the end.

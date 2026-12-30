@@ -8,6 +8,10 @@ for the first time, see the [README](../README.md#quick-start).
 The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password`, `--continue-on-page-error`,
 `-o FILE` and more (`./bp parse --help`).
 
+Only the first 1,000 pages, sheets or slides are read, unless `--max-pages` says otherwise. If a document has more, a warning says how
+many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output, and in the results of the packages. The exit code
+stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
+
 ## Office files
 Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file for
 Markdown and text, without LibreOffice and in milliseconds.
@@ -16,6 +20,8 @@ JSON has a place for each word, so there LibreOffice makes a PDF first, as for [
 about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
 `--office-reader libreoffice` always goes that way, as LiteParse does, and `--office-reader direct` never does.
 A file whose text would take more than 256 MB is not read.
+The Python and Node packages give JSON unless you ask for another format, so there an Office file needs LibreOffice by default:
+`output_format="markdown"` in Python, or `outputFormat: "markdown"` in Node, reads it directly.
 
 ### Word
 The whole document is one page, as the file doesn't say where its pages end. Headings come from the styles, lists have the
@@ -153,8 +159,9 @@ give something else, that is a bug, so please report it. `--pdf-reader blood` re
 
 Some things still need PDFium: the pictures for OCR, screenshots and table models, and the options for form fields,
 annotations, image files and most other extras. With `auto`, PDFium does all that. `blood` refuses it, but for the pictures for OCR, which
-PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium, or of more than 256 MB if
-their bytes are in memory anyway, as when they come from stdin. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
+PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium,
+but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
+counts for the pages that are asked for: one page of a manual is PDFium's. Bytes that are in memory anyway, as when they come from stdin, go to our reader up to 256 MB. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
 with very many characters or lines take more, up to 18 MB in our tests. The packages also ask PDFium for the number of pages and the bookmarks before they read in batches, and it
 looks for what a damaged file has lost, with each setting. An installed table model and `LITEPARSE_FONT_DB_DIR` need PDFium for every page. Among the pages that go to PDFium are those with filled-in form fields and with vertical text.
 
@@ -172,7 +179,7 @@ looks for that in every PDF, and reads what is left:
   output has it, and a warning says so.
 
 A warning on stderr says which pages may lack text or have wrong letters. `--quiet` doesn't turn it off, and the exit code stays
-0. With `--format json` the warnings are in the output too, and only then has it this list:
+0. With `--format json` the warnings are in the output too, in a list that a sound file has only if it is [too long](#using-bloodparse):
 
 ```json
 "warnings": [

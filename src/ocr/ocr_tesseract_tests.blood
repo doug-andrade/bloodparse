@@ -129,7 +129,7 @@ priv fn picture_of(name: str) -> OcrPixels needs { Pdfium, std.sys.Fs } fails { 
 priv fn read_words_once(data_dir: str, languages: str, image: OcrPixels, dpi: f32, workers: u64) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
     let kept = OcrKept {}
     defer close_tesseract(mut kept)
-    read_words(data_dir, languages, image, dpi, workers, mut kept)?
+    read_words(data_dir, languages, image, dpi, workers, StayingText {}, mut kept)?
 }
 
 test "Tesseract reads a scan" {
@@ -193,16 +193,88 @@ test "the pages before change nothing" {
         let kept = OcrKept {}
         defer close_tesseract(mut kept)
         for _ in 0..2u64 {
-            assert_same_words(read_words("vendor/tessdata", "eng", scan, 150.0, 1, mut kept)?, alone)
-            assert read_words("vendor/tessdata", "eng", blank, 70.0, 1, mut kept)?.is_empty()
-            assert_same_words(read_words("vendor/tessdata", "eng", scan, 300.0, 3, mut kept)?, other)
+            assert_same_words(read_words("vendor/tessdata", "eng", scan, 150.0, 1, StayingText {}, mut kept)?, alone)
+            assert read_words("vendor/tessdata", "eng", blank, 70.0, 1, StayingText {}, mut kept)?.is_empty()
+            assert_same_words(read_words("vendor/tessdata", "eng", scan, 300.0, 3, StayingText {}, mut kept)?, other)
         }
         // a picture that can't be right leaves it alone, and other languages replace it
         let wrong = OcrPixels { data: [], width: 0, height: 0, grayscale: true, dpi: 150.0 }
-        assert (try read_words("vendor/tessdata", "eng", wrong, 150.0, 1, mut kept)).is_err() && kept.tesseract.is_some()
-        assert (try read_words("vendor/tessdata", "none", scan, 150.0, 1, mut kept)).is_err() && kept.tesseract.is_none()
-        assert_same_words(read_words("vendor/tessdata", "eng", scan, 150.0, 1, mut kept)?, alone)
-        assert_same_words(read_words("vendor/tessdata", "eng+eng", scan, 150.0, 1, mut kept)?, alone)
+        assert (try read_words("vendor/tessdata", "eng", wrong, 150.0, 1, StayingText {}, mut kept)).is_err() && kept.tesseract.is_some()
+        assert (try read_words("vendor/tessdata", "none", scan, 150.0, 1, StayingText {}, mut kept)).is_err() && kept.tesseract.is_none()
+        assert_same_words(read_words("vendor/tessdata", "eng", scan, 150.0, 1, StayingText {}, mut kept)?, alone)
+        assert_same_words(read_words("vendor/tessdata", "eng+eng", scan, 150.0, 1, StayingText {}, mut kept)?, alone)
         assert kept.tesseract is .Some(k) && k.languages == "eng+eng"
+    }
+}
+
+/// The box around the words of each line, a little wider.
+priv fn line_boxes(words: [OcrResult]) -> Vec<(u64, [f32; 4])> {
+    let out: Vec<(u64, [f32; 4])> = []
+    for w in words {
+        let line = w.line ?? 0
+        let b = [w.bbox[0] - 8.0, w.bbox[1] - 4.0, w.bbox[2] + 8.0, w.bbox[3] + 4.0]
+        if !out.is_empty() && out[out.len() - 1].0 == line {
+            let a = out[out.len() - 1].1
+            out[out.len() - 1].1 = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+        } else { out.push((line, b)) }
+    }
+    out
+}
+
+/// Checks that `rest` is `all` without words that the merge drops where `boxes` have text that stays.
+priv fn assert_only_covered_left_out(all: [OcrResult], rest: [OcrResult], boxes: Vec<[f32; 4]>, reach: Option<f32>) {
+    let own = boxes.map { b => TextItem { text: "own", x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1] } }
+    let at: u64 = 0
+    for w in all {
+        if at < rest.len() && rest[at].text == w.text && rest[at].bbox == w.bbox {
+            assert rest[at].confidence == w.confidence && rest[at].polygon == w.polygon
+            at += 1
+            continue
+        }
+        let box = Rect { x: w.bbox[0], y: w.bbox[1], width: w.bbox[2] - w.bbox[0], height: w.bbox[3] - w.bbox[1] }
+        assert if reach is .Some(r) { overlaps_existing_text(own, box, r) } else { native_width_coverage(own, box) >= PARTIAL_NATIVE_COVERAGE }
+    }
+    assert at == rest.len()
+}
+
+test "lines that the page's own text covers are left out, and nothing else changes" {
+    provide { std.sys.Host, Pdfium, Resvg, Tesseract } {
+        let picture = picture_of("sample.pdf")?
+        // the upper part is enough
+        picture.height = picture.height / 3
+        picture.data.truncate(picture.width.to_u64() * picture.height.to_u64())
+        let kept = OcrKept {}
+        defer close_tesseract(mut kept)
+        let all = read_words("vendor/tessdata", "eng", picture, 150.0, 1, StayingText {}, mut kept)?
+        let lines = line_boxes(all)
+        assert lines.len() > 5
+        // every other line has text of its own
+        let boxes: Vec<[f32; 4]> = []
+        for i in 0..lines.len() { if i % 2 == 0 { boxes.push(lines[i].1) } }
+        let rest = read_words("vendor/tessdata", "eng", picture, 150.0, 1, StayingText { boxes: boxes.clone(), letters: 100000 }, mut kept)?
+        assert !rest.is_empty() && line_boxes(rest).len() < lines.len()
+        assert_only_covered_left_out(all, rest, boxes, .None)
+        // text a little above the lines, or under half of them
+        for (down, wide) in [(-0.3f32, 1.0f32), (-0.6, 1.0), (0.0, 0.5)] {
+            let near = boxes.map { b =>
+                let y = (b[3] - b[1]) * down
+                [b[0], b[1] + y, b[0] + (b[2] - b[0]) * wide, b[3] + y]
+            }
+            let read = read_words("vendor/tessdata", "eng", picture, 150.0, 3, StayingText { boxes: near.clone(), letters: 100000 }, mut kept)?
+            assert_only_covered_left_out(all, read, near, .None)
+        }
+        // on a page that loses no font, text near a reading is enough
+        for near in [boxes.map { b => [b[0] + 9.0, b[1] + 6.0, b[2] - 9.0, b[1] + 8.0] }, boxes.map { b => [b[0], b[1], (b[0] + b[2]) / 2.0, b[3]] }] {
+            let read = read_words("vendor/tessdata", "eng", picture, 150.0, 1, StayingText { boxes: near.clone(), letters: 100000, reach: .Some(4.0) }, mut kept)?
+            assert_only_covered_left_out(all, read, near, .Some(4.0))
+        }
+        // with so little text of its own, what is read decides what the page is
+        assert_same_words(read_words("vendor/tessdata", "eng", picture, 150.0, 1, StayingText { boxes, letters: 3 }, mut kept)?, all)
+        // where nothing else is on the page, a line is read all the same, as the merge asks whether there was anything
+        let everywhere: Vec<[f32; 4]> = []
+        for l in lines { everywhere.push(l.1) }
+        let whole = read_words("vendor/tessdata", "eng", picture, 150.0, 1, StayingText { boxes: everywhere.clone(), letters: 100000 }, mut kept)?
+        assert !whole.is_empty() && line_boxes(whole).len() < line_boxes(rest).len()
+        assert_only_covered_left_out(all, whole, everywhere, .None)
     }
 }

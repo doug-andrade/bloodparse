@@ -14,7 +14,7 @@ Doug (@doug-andrade) maintains it, and decides where this file says so.
 
 ## Workflow
 Run `scripts/setup.sh` once, then `export PATH="$HOME/.blood/bin:$PATH"`. `blood test` loads PDFium, so on Linux also run
-`sudo ldconfig "$PWD/vendor/lib"` once, or it stops with "libpdfium.so" not found.
+`sudo ldconfig "$PWD/vendor/lib"` once, or it isn't found.
 
 ```sh
 blood check && blood test              # while you work
@@ -25,12 +25,13 @@ scripts/check_docs.py                  # after a change to the docs, or to which
 ```
 
 - On a Mac, put `scripts/without_mac_fonts.sh` in front of `blood test` and the checks.
-- A change that makes output differ from LiteParse's on purpose needs `scripts/accuracy.py` before and after, an entry in
-  `DIFFERENCES.md` and a test of its own.
-- Don't claim a speedup without a measured comparison, and don't edit the numbers in `BENCHMARKS.md` or the
+- Output that differs from LiteParse's on purpose needs `scripts/accuracy.py` before and after, an entry in
+  `DIFFERENCES.md` and its own test.
+- Title pull requests `type(part): what changed` ([which](CONTRIBUTING.md#give-it-a-title)).
+- Claim no speedup without a measured comparison, and don't edit the numbers in `BENCHMARKS.md` or the
   pictures in `docs/images` by hand: scripts make them.
-- Change the docs in the same commit as what they describe: a new or moved source file has its place in `ARCHITECTURE.md`, a
-  script in `docs/checks.md`, a change that a user notices in `CHANGELOG.md`, and code, data or fonts of others in `NOTICE`.
+- Change the docs in the same commit as what they describe: a new or moved source file goes in `ARCHITECTURE.md`, a
+  script in `docs/checks.md`, what a user notices in `CHANGELOG.md`, and code, data or fonts of others in `NOTICE`.
 
 ## Never
 - Edit anything in `fixtures` to make a check pass. Most of it is LiteParse's own output. `fixtures/fixed` has ours where it
@@ -39,8 +40,8 @@ scripts/check_docs.py                  # after a change to the docs, or to which
   downloads them: they aren't open source. The checks make up models of their own. Files of the accuracy test sets stay out too.
 - Publish a package, tag a version or reserve a name without Doug's word.
 - Put links to private pages in commits or pull requests: no `Claude-Session` line, session or thread link, and no "Generated
-  with Claude Code". Keep the `Co-Authored-By` line in commits. A pull request opened from a cloud thread gets a footer with a
-  session link: send its description again with `gh api -X PATCH`, which makes that link a general one.
+  with Claude Code". Keep `Co-Authored-By` in commits. A pull request from a cloud thread gets a footer with a session
+  link: send its description again with `gh api -X PATCH`, which makes it general.
 
 ## Blood
 - Pinned to 0.0.26 in `workspace.blood` and `scripts/setup.sh`. Don't bump it in other work.
