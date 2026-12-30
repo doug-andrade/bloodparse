@@ -348,6 +348,7 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
     }
     if net is .Some(n) && !inputs.is_empty() {
         let start_model = std.sys.Clock.now()
+        PageDrawing.finds_tables(inputs.len())
         let failure = run_table_model(n, mut parsed, inputs, signals, config.ocr_workers(cpus))
         if failure is .Some(why) && !config.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX warning: the table model failed, first on $why") }
         log_time(config, "table model", std.sys.Clock.now() - start_model, " over ${inputs.len()} pages")

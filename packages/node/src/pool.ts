@@ -49,13 +49,13 @@ export class WorkerPool {
     if (timeoutMs !== undefined && !(timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
       throw new Error(`parseTimeoutMs must be finite, > 0, and <= ${MAX_TIMEOUT_MS}`);
     }
-    for (let i = 0; i < poolSize; i++) this.idle.push(new Engine(config));
+    for (let i = 0; i < poolSize; i++) this.idle.push(this.start());
   }
 
   private acquire(): Promise<Engine> {
     if (this.closed) return Promise.reject(closedError());
     const worker = this.idle.pop();
-    if (worker?.hasStopped()) return Promise.resolve(new Engine(this.config));
+    if (worker?.hasStopped()) return Promise.resolve(this.start());
     if (worker !== undefined) return Promise.resolve(worker);
     return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
@@ -70,9 +70,13 @@ export class WorkerPool {
     else this.idle.push(worker);
   }
 
+  private start(): Engine {
+    return new Engine(this.config, this.timeoutMs !== undefined);
+  }
+
   private replace(worker: Engine): void {
     worker.kill();
-    if (!this.closed) this.release(new Engine(this.config));
+    if (!this.closed) this.release(this.start());
   }
 
   /** Carries out one request on an idle program. `parseTimeoutMs` is for the work itself, not the wait for a program. */
@@ -113,7 +117,7 @@ export class WorkerPool {
   /** Resolves when every program that has no work has started. */
   async warmUp(): Promise<void> {
     this.idle.forEach((worker, i) => {
-      if (worker.hasStopped()) this.idle[i] = new Engine(this.config);
+      if (worker.hasStopped()) this.idle[i] = this.start();
     });
     await Promise.all(this.idle.map((worker) => worker.ready()));
   }

@@ -23,7 +23,9 @@ shareable extern service LargeBlocks {
     fn give_back() = "bloodparse_give_back_large_blocks";
 }
 
-layer PageDrawing.Guarded: PageDrawing needs { DrawGuard, LargeBlocks } {
+/// It also gives the document more time for each page that takes long (limits.blood). `begins` is called for a page once it
+/// can be read right away, so a document gets that time as it gets on.
+layer PageDrawing.Guarded: PageDrawing needs { DrawGuard, LargeBlocks, Limits } {
     fn trouble(page: u64) -> Option<str> {
         match DrawGuard.undrawn(page) {
             0 => .None
@@ -35,9 +37,11 @@ layer PageDrawing.Guarded: PageDrawing needs { DrawGuard, LargeBlocks } {
     fn begins(page: u64) {
         // now OCR begins, with its large pictures. Before, this would take more memory, not less
         LargeBlocks.give_back()
+        Limits.add_pages(1)
         DrawGuard.begins(page)
     }
     fn ends() { DrawGuard.ends() }
+    fn finds_tables(pages: u64) { Limits.add_pages(pages) }
 }
 
 /// What `add_input` was given before the program started again. `.None` if it didn't, or had nothing.

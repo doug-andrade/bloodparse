@@ -65,10 +65,11 @@ fn BatchProgress.next_read(mut p: BatchProgress) -> Option<(u64, FileRead)> {
 
 priv fn size(read: FileRead) -> u64 { read.messages.len() + (if read.result is .Some(r) { r.len() } else { 0 }) }
 
-/// Reads `files` with `jobs` copies of this program and writes `outputs`. Gives how many couldn't be parsed.
-fn read_with_jobs(jobs: u64, files: [str], outputs: [str], config: LiteParseConfig) -> u64 needs { OnnxRuntime, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+/// Reads `files` with `jobs` copies of this program, which get `options`, and writes `outputs`. Gives how many couldn't be parsed.
+fn read_with_jobs(jobs: u64, files: [str], outputs: [str], config: LiteParseConfig, options: Vec<str>) -> u64 needs { OnnxRuntime, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let command = std.sys.command(try { std.sys.Process.self_path()? } catch { e => fail io_failed(e) })
     command.args = ["serve"]
+    command.args.append_move(options.clone())
     command.env = job_environment(jobs, config)
     let progress = std.sync.Mutex.new(BatchProgress { files: files.len() })
     let _ = std.tasks.for_n_bounded(jobs, jobs) { _ => run_job(command, files, outputs, config, progress) }
