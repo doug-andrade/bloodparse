@@ -3,6 +3,7 @@
 
     scripts/compare_python_tools.py --work DIR                  everything, about 90 minutes on an otherwise idle machine
     scripts/compare_python_tools.py --work DIR --only speed     one part, keeping the saved rest: size, accuracy, speed or pages
+    scripts/compare_python_tools.py --work DIR --tools bloodparse,bloodparse-no-ocr   only some of the tools again, such as after a new version
     scripts/compare_python_tools.py --write                     only writes the tables in docs/python-tools.md again
 
 Each tool is installed from PyPI with pip, in the version below, in an environment of its own, and called as its README says
@@ -10,13 +11,13 @@ Each tool is installed from PyPI with pip, in the version below, in an environme
 Everything downloaded stays in --work. Measurements go to benchmarks/python_tools.json, and the tables are made of them.
 
 The files, the test sets and their scoring are those of scripts/benchmark.py and scripts/accuracy.py."""
-import argparse, collections, concurrent.futures, datetime, json, os, pathlib, platform, re, shutil, statistics, subprocess, sys, tempfile, time
+import argparse, collections, concurrent.futures, datetime, json, os, pathlib, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, time
 
 import accuracy
 import benchmark
 from benchmark import ROOT, say, sh
 
-BLOODPARSE = "0.1.0"
+BLOODPARSE = "0.1.1"
 ENVIRONMENTS = {
     "bloodparse": [f"bloodparse=={BLOODPARSE}"],
     "pymupdf4llm": ["pymupdf4llm==2.3"],
@@ -33,6 +34,13 @@ TOOLS = {
     "pymupdf4llm-no-layout": ("pymupdf4llm", "pymupdf4llm-no-layout", "PyMuPDF4LLM, layout model off"),
     "markitdown": ("markitdown", "markitdown", "MarkItDown"),
 }
+# also scored, but not timed: another setting that changes how well PyMuPDF4LLM does on tables
+HTML = "pymupdf4llm-html"
+SCORED = {}
+for name, about in TOOLS.items():
+    SCORED[name] = about
+    if name == "pymupdf4llm":
+        SCORED[HTML] = ("pymupdf4llm", HTML, "PyMuPDF4LLM, tables as HTML")
 PAGE = ROOT / "docs/python-tools.md"
 SAVED = ROOT / "benchmarks/python_tools.json"
 DRIVER = ROOT / "scripts/python_tool.py"
@@ -50,17 +58,20 @@ benchmark.small_env = small_env
 
 
 def python_of(work, tool):
-    name = TOOLS[tool][0]
+    name = SCORED[tool][0]
     return work / "environments" / re.sub(r"[^\w.-]+", "-", "+".join(ENVIRONMENTS[name])) / "bin/python"
 
 
 def command(work, tool, *args):
     """How a tool is started: by its own command if it has one, or else with a line of Python."""
-    python, name = python_of(work, tool), TOOLS[tool][1]
+    python, name = python_of(work, tool), SCORED[tool][1]
     if name.startswith("bloodparse"):
         return [python.with_name("bloodparse"), "parse", "-q", "--format", "markdown", "--image-mode", "off", *(["--no-ocr"] if name != "bloodparse" else []), *args]
     if name == "markitdown":
         return [python.with_name("markitdown"), *args]
+    if name == HTML:
+        return [python, "-P", "-c", f"import sys, functools; sys.path.append('{DRIVER.parent}'); import python_tool, pymupdf4llm; "
+                "pymupdf4llm.to_markdown = functools.partial(pymupdf4llm.to_markdown, table_output='html'); python_tool.main()", "pymupdf4llm", *args]
     return [python, "-P", DRIVER, name, *args]
 
 
@@ -94,27 +105,35 @@ def install(work):
 # Accuracy
 
 def scores(work, jobs):
-    """scripts/accuracy.py for every tool. It always scores ./bp, which stands for the package here."""
+    """scripts/accuracy.py for every tool. It always scores ./bp, which stands for the package here. Pages that took a tool over a minute
+    while others ran beside it get another try with the machine to themselves."""
     program, out = ROOT / "bp", work / "accuracy.json"
     kept = work / "bp-before"
     if program.exists():
         shutil.move(program, kept)
+    tools = [part for tool in SCORED if tool != "bloodparse"
+             for part in ("--tool", f"{tool}=" + shlex.join(map(str, command(work, tool))) + " {pdf}")]
+    slow = lambda found: {tool: [pdf for pdf, why in failed.items() if why.startswith("more than")] for tool, failed in found["failures"].items()}
     try:
         program.write_text(f"#!/bin/sh\n# {BLOODPARSE}\nexec {python_of(work, 'bloodparse').with_name('bloodparse')} \"$@\"\n")
         program.chmod(0o755)
-        tools = [part for tool in TOOLS if tool != "bloodparse"
-                 for part in ("--tool", f"{tool}=" + " ".join(map(str, command(work, tool, "{pdf}"))))]
-        done = subprocess.run([sys.executable, ROOT / "scripts/accuracy.py", "--work", work / "accuracy", "--jobs", str(jobs), "--results", out, *tools],
-                              env={**small_env(), "PATH": os.environ["PATH"]}, stdout=subprocess.PIPE, text=True)
+        for again in (False, True):
+            sh([sys.executable, ROOT / "scripts/accuracy.py", "--work", work / "accuracy", "--jobs", jobs, "--results", out, *tools], env=small_env())
+            found = json.loads(out.read_text())
+            if again or not any(slow(found).values()):
+                break
+            for tool, pdfs in slow(found).items():
+                say(f"{tool}: {len(pdfs)} pages once more, one at a time")
+                asked = found["commands"][tool]
+                for pdf in pdfs:
+                    kept_output = (work / "accuracy/outputs" / f"{tool}-{accuracy.program_mark(asked)}" / pdf).with_suffix(".json")
+                    kept_output.unlink()
+                    accuracy.run_tool(asked, work / "accuracy/sets" / pdf, kept_output)
     finally:
         program.unlink(missing_ok=True)
         if kept.exists():
             shutil.move(kept, program)
-    if done.returncode:
-        sys.exit("accuracy.py failed")
-    found = json.loads(out.read_text())
-    slow = {tool: sum(why.startswith("more than") for why in failed.values()) for tool, failed in found["failures"].items()}
-    return {"rows": found["rows"], "failures": {tool: len(failed) for tool, failed in found["failures"].items()}, "too_slow": slow}
+    return {"rows": found["rows"], "failures": {tool: len(failed) for tool, failed in found["failures"].items()}, "too_slow": slow(found)}
 
 
 # Speed
@@ -140,7 +159,7 @@ def runs_of(work, tool, row, files):
         return "needs PyMuPDF Office, which takes a key"
     if row == "pdf-11":
         if tool.startswith("bloodparse"):
-            program = [python_of(work, tool).with_name("bloodparse"), "batch-parse", work / "pdfs", work / "out", "-q", "--format", "markdown", "--image-mode", "off"]
+            program = [python_of(work, tool).with_name("bloodparse"), "batch-parse", work / "pdfs", work / "out", "-q", "--format", "markdown"]
             return [[*program, *(["--no-ocr"] if tool != "bloodparse" else [])]]
         if tool.startswith("pymupdf"):
             return [[python_of(work, tool), "-P", DRIVER, TOOLS[tool][1], "--batch", work / "pdfs", work / "out"]]
@@ -158,16 +177,15 @@ def share_of_words(command_of, files):
     return got / want
 
 
-def speed(work, rounds):
+def speed(work, rounds, names):
     """Of each row and tool, [seconds, MiB at the most, seconds of processor time] for every round: from start to exit."""
     asked, starter = inputs(work), benchmark.Starter(work)
     found, cannot, failed, kept = collections.defaultdict(lambda: collections.defaultdict(list)), {}, collections.defaultdict(dict), {}
-    names = list(TOOLS)
     for row, files in asked.items():
         commands = {tool: runs_of(work, tool, row, files) for tool in names}
         cannot[row] = {tool: why for tool, why in commands.items() if isinstance(why, str)}
         if row.split("-")[0] in benchmark.OFFICE:
-            kept[row] = {tool: share_of_words(lambda file: command(work, tool, file), files) for tool in ("bloodparse", "markitdown")}
+            kept[row] = {tool: share_of_words(lambda file: command(work, tool, file), files) for tool in ("bloodparse", "markitdown") if tool in names}
         for step in range(rounds + 1):  # the first is a warm-up
             turn = names[step % len(names):] + names[:step % len(names)]
             for tool in turn:
@@ -175,6 +193,8 @@ def speed(work, rounds):
                     continue
                 measured = [run(starter, args, work / "out") for args in commands[tool]]
                 if errors := sum(status != "0" for *_, status in measured):
+                    if tool.startswith("bloodparse"):
+                        sys.exit(f"{tool} failed on {row}: {commands[tool]}")
                     failed[row][tool] = errors
                 found[row][tool].append([sum(m[0] for m in measured), max(m[1] for m in measured), sum(m[2] for m in measured)])
         found[row] = {tool: runs[1:] for tool, runs in found[row].items()}  # without the warm-up
@@ -192,14 +212,15 @@ def run(starter, args, out):
     return float(seconds), int(peak) / 1024, float(busy), status
 
 
-def pages(work, rows):
-    """Milliseconds a page inside a Python that already has the tool loaded, on some pages of the accuracy test."""
+def pages(work, rows, endless, names):
+    """Milliseconds a page inside a Python that already has the tool loaded, on some pages of the accuracy test.
+    Pages that a tool didn't end on within a minute are left out for all."""
     sets = work / "accuracy/sets"
-    files = benchmark.by_chance({sets / f for row in rows if not row["scans"] for f in row["files"]})[:SOME_PAGES]
+    files = benchmark.by_chance({sets / f for row in rows if not row["scans"] for f in row["files"]} - {sets / f for f in endless})[:SOME_PAGES]
     found = {}
     # and a long document, where there is one file and so no start of anything
     for name, asked, rounds in (("pages", files, 3), ("pdf-121", [work / "pdfs/apple-10k-2024.pdf"], 3)):
-        for tool in TOOLS:
+        for tool in names:
             done = subprocess.run([python_of(work, tool), "-P", DRIVER, TOOLS[tool][1], "--loop", str(rounds), *asked], env=small_env(), capture_output=True, text=True)
             if done.returncode:
                 sys.exit(f"{tool}: {done.stderr[-2000:]}")
@@ -252,8 +273,10 @@ def write(saved):
     parts["busy"] = table(["Processor time, all cores together", *heads], [[ROWS[row], *lowest([median(row, t, 2) for t in TOOLS], time_text)] for row in runs])
     parts["memory"] = table(["Peak memory", *heads], [[ROWS[row], *lowest([median(row, t, 1) for t in TOOLS], lambda v: f"{v:.0f} MiB")] for row in runs])
     parts["loaded"] = table(["Tool already loaded", *heads], [
-        [label, *lowest([statistics.mean(saved["pages"][key][t]) / 1000 for t in TOOLS], time_text)]
-        for key, label in (("pages", f"A page of the accuracy test, mean of {len(saved['pages']['pages']['bloodparse'])}"), ("pdf-121", "Apple 10-K, 121 pages"))])
+        [label, *lowest([average(saved["pages"][key][t]) / 1000 for t in TOOLS], time_text)]
+        for key, average, label in (
+            ("pages", statistics.median, f"A page of the accuracy test, median of {len(saved['pages']['pages']['bloodparse'])}"),
+            ("pages", statistics.mean, "The same pages, mean"), ("pdf-121", statistics.mean, "Apple 10-K, 121 pages"))])
     kept = saved["speed"]["words_kept"]
     parts["words"] = table(["Words kept", "bloodparse", "MarkItDown"], [[ROWS[row], *(f"{kept[row][t] * 100:.1f}%" for t in ("bloodparse", "markitdown"))] for row in kept])
 
@@ -265,19 +288,19 @@ def write(saved):
                 continue
             values, group = part["scores"], row["row"].split("/")
             line = [f"{NAMES[group[0]]}, {group[1]}, {part['pages']} {'scans' if row['scans'] else 'pages'}"]
-            for tool in TOOLS:
+            for tool in SCORED:
                 text = f"{values[tool] * 100:.1f}"
                 if tool != "bloodparse":
                     low, high = part["behind_or_ahead"][tool]
                     text += " ▲" if high < 0 else " ▼" if low > 0 else ""
                 line.append(text)
             lines.append(line)
-        return table(["", *heads], lines)
+        return table(["", *(heading for _, _, heading in SCORED.values())], lines)
 
     rows = sorted(saved["accuracy"]["rows"], key=lambda r: (r["scans"], r["row"]))
     parts["accuracy"] = scored(rows, lambda row: row)
     parts["aside"] = scored(rows, lambda row: row.get("set_aside"))
-    lost = [f"{TOOLS[t][2]} on {n}" + (f" ({saved['accuracy']['too_slow'][t]} of them after a minute without an end)" if saved["accuracy"]["too_slow"][t] else "")
+    lost = [f"{SCORED[t][2]} on {n}" + (f" ({len(saved['accuracy']['too_slow'][t])} of them after a minute without an end)" if saved["accuracy"]["too_slow"][t] else "")
             for t, n in saved["accuracy"]["failures"].items() if n]
     parts["failures"] = f"Pages that a tool failed on count as 0: {', '.join(lost)}." if lost else "No tool failed on any page."
     text = PAGE.read_text()
@@ -288,10 +311,16 @@ def write(saved):
     PAGE.write_text(text)
 
 
+def merged(old, new):
+    """The new numbers, with the old ones of tools that weren't measured again."""
+    return {**old, **{k: merged(old.get(k, {}), v) if isinstance(v, dict) else v for k, v in new.items()}}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=pathlib.Path, help="folder for downloads and environments")
     parser.add_argument("--only", choices=("size", "accuracy", "speed", "pages"))
+    parser.add_argument("--tools", default=",".join(TOOLS), help="which to measure, keeping the saved numbers of the others: " + ", ".join(TOOLS))
     parser.add_argument("--rounds", type=int, default=10, help="of what takes under 2 seconds")
     parser.add_argument("--jobs", type=int, default=os.cpu_count(), help="pages at once for the accuracy, which isn't timed")
     parser.add_argument("--write", action="store_true", help="only write the tables again")
@@ -300,12 +329,14 @@ def main():
         return write(json.loads(SAVED.read_text()))
     if not args.work:
         parser.error("--work is missing")
+    names = [tool for tool in TOOLS if tool in args.tools.split(",")]
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     cpu = re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1]
     about = {"versions": ENVIRONMENTS, "machine": {"cpu": cpu, "cores": os.cpu_count(), "arch": platform.machine(), "python": platform.python_version()}}
-    saved = json.loads(SAVED.read_text()) if args.only and SAVED.exists() else {}
-    if any(saved.get(k, v) != v for k, v in about.items()):
+    saved = json.loads(SAVED.read_text()) if SAVED.exists() and (args.only or names != list(TOOLS)) else {}
+    kept = {TOOLS[tool][0] for tool in TOOLS if tool not in names}  # their versions may not have changed
+    if saved and (saved["machine"] != about["machine"] or any(saved["versions"][k] != ENVIRONMENTS[k] for k in kept)):
         sys.exit("the saved results are from another machine or other versions: measure everything again")
     saved.update(about, date=datetime.date.today().isoformat())
     wants = lambda part: args.only in (None, part)
@@ -316,10 +347,11 @@ def main():
         saved["accuracy"] = scores(work, args.jobs)
         benchmark.save(SAVED, saved)
     if wants("speed"):
-        saved["speed"] = speed(work, args.rounds)
+        saved["speed"] = merged(saved.get("speed", {}), speed(work, args.rounds, names))
         benchmark.save(SAVED, saved)
     if wants("pages"):
-        saved["pages"] = pages(work, saved["accuracy"]["rows"])
+        endless = {pdf for pdfs in saved["accuracy"]["too_slow"].values() for pdf in pdfs}
+        saved["pages"] = merged(saved.get("pages", {}), pages(work, saved["accuracy"]["rows"], endless, names))
     benchmark.save(SAVED, saved)
     if all(part in saved for part in ("size", "accuracy", "speed", "pages")):
         write(saved)
