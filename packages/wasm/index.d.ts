@@ -85,9 +85,9 @@ export interface LiteParseConfig {
   /**
    * What reads the text of PDFs. `auto` uses bloodparse's own reader for the pages that it understands in
    * full, and PDFium for the others and for pictures of pages. `blood` fails on what needs PDFium, but for the pictures that
-   * OCR reads. The result is meant to be the same with each. Default `pdfium`.
+   * OCR reads. The result is meant to be the same with each. Default `auto`.
    */
-  pdfReader?: "pdfium" | "auto" | "blood" | undefined;
+  pdfReader?: "auto" | "pdfium" | "blood" | undefined;
 }
 
 /** The share of the page to cut from each side, 0 to 1. */
@@ -328,6 +328,8 @@ export interface LayoutComplexityStats {
 export interface ParseResult {
   /** The pages of the document, also those that were left out. */
   totalPages: number;
+  /** `false` for a Word, Excel or PowerPoint file: its pages have text, but no `textItems`. Left out for all others. */
+  hasPlaces?: false;
   pages: ParsedPage[];
   /** The document as text, or as Markdown if that is the output format. */
   text: string;

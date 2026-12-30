@@ -171,3 +171,66 @@ test "a score that is no number makes no heading" {
     assert level_by_model(line, "Results", HeadingShares { heading: 0.7, title: 0.0 }, false, sizes).is_some()
     assert level_by_model(line, "Results", HeadingShares { heading: std.f32.NAN, title: 0.0 }, false, sizes).is_none()
 }
+
+/// Made-up numbers from about -1 to 1.
+priv fn speckled_numbers(n: u64, seed: u64) -> Vec<f32> { Vec.from_fn(n) { i => ((i * 7919 + seed * 104729 + i * i % 251 * 37) % 2001).to_f32() / 1000.0 - 1.0 } }
+
+/// One place of a convolution of channel `ch` alone, pixel after pixel.
+priv fn plain_place(c: FoldedConv, x: FeatureMap, ch: u64, oy: u64, ox: u64) -> f32 {
+    let sum = c.b[ch]
+    for ky in 0..c.size {
+        for kx in 0..c.size {
+            let (iy, ix) = (oy * c.stride + ky, ox * c.stride + kx)
+            if iy < c.pad || iy - c.pad >= x.h || ix < c.pad || ix - c.pad >= x.w { continue }
+            sum += x.data[(ch * x.h + iy - c.pad) * x.w + ix - c.pad] * c.w[(ch * c.size + ky) * c.size + kx]
+        }
+    }
+    sum.max(0.0)
+}
+
+test "a convolution of each channel alone is the same by rows as place by place" {
+    let ins: u64 = 2
+    for stride in [1u64, 2] {
+        for (h, w) in [(1u64, 1u64), (2, 9), (7, 2), (12, 21), (9, 32)] {
+            let alone = FoldedConv { w: speckled_numbers(ins * 9, 3), b: [0.25, -0.5], ins: 1, outs: ins, size: 3, stride, pad: 1 }
+            // the mix takes each channel as it is
+            let mix = FoldedConv { w: [1.0, 0.0, 0.0, 1.0], b: [0.0, 0.0], ins, outs: ins, size: 1, stride: 1, pad: 0 }
+            let c = SplitConv { alone, mix }
+            let x = FeatureMap { data: speckled_numbers(ins * h * w, 5), channels: ins, h, w }
+            let y = c.apply(x)
+            assert (y.h, y.w) == ((h - 1) / stride + 1, (w - 1) / stride + 1)
+            for ch in 0..ins {
+                for oy in 0..y.h {
+                    for ox in 0..y.w { assert y.data[(ch * y.h + oy) * y.w + ox] == plain_place(c.alone, x, ch, oy, ox) }
+                }
+            }
+        }
+    }
+}
+
+test "the places whose window reaches a column of the map" {
+    for (size, stride, pad) in [(3u64, 1u64, 1u64), (3, 2, 1), (8, 8, 0), (1, 1, 0), (5, 3, 2)] {
+        for w in size..size + 9 {
+            let c = FoldedConv { w: [], b: [], ins: 1, outs: 0, size, stride, pad }
+            let wo = (w + 2 * pad - size) / stride + 1
+            for kx in 0..size {
+                let (first, end) = c.places_inside(kx, w, wo)
+                for ox in 0..wo {
+                    let ix = ox * stride + kx
+                    assert (ox >= first && ox < end) == (ix >= pad && ix - pad < w)
+                }
+            }
+        }
+    }
+}
+
+/// At these shares of the height and width of two rows of three numbers.
+priv fn sampled_at(fy: f32, fx: f32) -> f32 { sample_at([1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], 3, SamplePoint.of(fy, 2, 2), SamplePoint.of(fx, 3, 3)) }
+
+test "a point between places of a map, some of them outside" {
+    assert sampled_at(0.25, 0.5) == 2.0 && sampled_at(0.5, 0.5) == 3.5
+    // at the corner of the map three of the four places are outside
+    assert sampled_at(0.0, 0.0) == 0.25 && sampled_at(1.0, 1.0) == 1.5
+    // the map holds the first two of three columns
+    assert sample_at([1.0f32, 2.0, 4.0, 5.0], 2, SamplePoint.of(0.25, 2, 2), SamplePoint.of(2.0 / 3.0, 2, 3)) == 1.0
+}

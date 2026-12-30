@@ -60,8 +60,12 @@ pub struct FilePage {
 
 /// An open file, with what has been read of it. Several can read the same bytes: `OpenedFile.worker`.
 pub struct PdfFile {
-    /// From the header on.
+    /// From the header on, but for `cuts`.
     data: [u8]
+    /// What isn't in `data`, its places counted from the header too.
+    priv cuts: Vec<FileCut> = []
+    /// Something asked for a part that isn't held. What was made of that may be kept, so no page is read any more.
+    met_cut: bool = false
     store: ValueStore = ValueStore {}
     streams: Vec<FileStream> = []
     /// Where the objects are. `None` while the file is being opened, which fills `new_places`.
@@ -130,6 +134,7 @@ priv struct FileStart { bytes: u64 = 0, values: u64 = 0, streams: u64 = 0, objec
 pub struct OpenedFile {
     /// Where the header is.
     priv from: u64
+    priv cuts: Vec<FileCut>
     priv store: ValueStore
     priv streams: Vec<FileStream>
     priv places: Vec<EntryPlace>
@@ -149,6 +154,7 @@ pub struct OpenedFile {
 fn PdfFile.opened_file(move f: PdfFile, data: [u8], page_count: u64) -> OpenedFile {
     OpenedFile {
         from: data.len() - f.data.len()
+        cuts: std.mem.take(mut f.cuts)
         store: std.mem.take(mut f.store)
         streams: std.mem.take(mut f.streams)
         places: std.mem.take(mut f.new_places)
@@ -170,6 +176,7 @@ fn OpenedFile.worker(o: OpenedFile, data: [u8]) -> PdfFile from { o, data } {
     let own = data[o.from..]
     PdfFile {
         data: own
+        cuts: o.cuts.clone()
         store: o.store.clone()
         streams: o.streams.clone()
         places: .Some(o.places)
@@ -269,16 +276,61 @@ priv fn unread_file(data: [u8], start: u64) -> PdfFile from { data } {
 }
 
 /// Opens the file that `data` is, and reads its table of contents. It may need a password.
-fn PdfFile.open(data: [u8], password: Option<str>) -> PdfFile from { data } fails { Refusal } {
+fn PdfFile.open(data: [u8], password: Option<str>) -> PdfFile from { data } fails { Refusal } { PdfFile.open_held(data, [], password)? }
+
+/// The same for a file that `data` has all of but `cuts`.
+fn PdfFile.open_held(data: [u8], cuts: [FileCut], password: Option<str>) -> PdfFile from { data } fails { Refusal } {
     if data.len() > LARGEST_OWN_FILE { fail .TooLarge }
     if data.len() < 32 { fail .Damaged }
     let start = find_header(data)?
     // places count from the header, whatever stands in front of it
     let f = unread_file(data, start)
+    for c in cuts { f.cuts.push(FileCut { from: c.from - start, len: c.len, held: c.held - start }) }
     let at = find_table_place(f.data)?
+    if f.held_place(at)? >= f.data.len() { fail .Damaged }
     f.read_tables(at)?
     f.start_decryption(std.bytes.of_str(password ?? ""))?
     f
+}
+
+/// How many of the cuts are before the place `at`, by `held`, or else by where they are in the file.
+priv fn PdfFile.cuts_before(f: PdfFile, at: u64, held: bool) -> u64 {
+    let (low, high) = (0u64, f.cuts.len())
+    while low < high {
+        let mid = low + (high - low) / 2
+        let c = f.cuts[mid]
+        if (if held { c.held } else { c.from }) < at { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// Where in `data` the place `at` of the file is. One that isn't held is refused.
+priv fn PdfFile.held_place(mut f: PdfFile, at: u64) -> u64 fails { Refusal } {
+    let n = f.cuts_before(at, false)
+    if n == 0 { return at }
+    let c = f.cuts[n - 1]
+    if at < c.from + c.len {
+        f.met_cut = true
+        fail .Damaged
+    }
+    at - c.from - c.len + c.held
+}
+
+/// The place in the file that is `len` bytes behind the place `at` of `data`, as a place in `data`.
+priv fn PdfFile.held_end(mut f: PdfFile, at: u64, len: u64) -> u64 fails { Refusal } {
+    let n = f.cuts_before(at, true)
+    if n == 0 { return f.held_place(at + len)? }
+    let c = f.cuts[n - 1]
+    f.held_place(at - c.held + c.from + c.len + len)?
+}
+
+/// Refuses what was read from `from` to `to` in `data` if a part between them isn't held.
+priv fn PdfFile.check_uncut(mut f: PdfFile, from: u64, to: u64) fails { Refusal } {
+    let n = f.cuts_before(from, true)
+    if n < f.cuts.len() && f.cuts[n].held < to {
+        f.met_cut = true
+        fail .Damaged
+    }
 }
 
 /// PDFium goes by what the newest trailer says of `Encrypt`, so no other may say something else.
@@ -327,7 +379,7 @@ priv fn find_table_place(d: [u8]) -> u64 fails { Refusal } {
     let end = i + word.len()
     if (i > 0 && PDF_BYTES[d[i - 1]] & 3 == 0) || PDF_BYTES[d[end]] & 3 == 0 { fail .Damaged }
     let (at, _) = read_digits(d, skip_blank(d, end))?
-    if at < SHORTEST_HEADER || at >= d.len() { fail .Damaged }
+    if at < SHORTEST_HEADER { fail .Damaged }
     at
 }
 
@@ -375,7 +427,9 @@ priv fn PdfFile.read_tables(mut f: PdfFile, start: u64) fails { Refusal } {
     while next is .Some(at) {
         if !seen.insert(at) || seen.len() > MOST_TABLES { fail .Damaged }
         let is_main = steps.is_empty()
-        let from = skip_blank(f.data, at)
+        let place = f.held_place(at)?
+        let from = skip_blank(f.data, place)
+        f.check_uncut(place, from)?
         if is_word(f.data, from, b"xref") {
             let dict = f.read_trailer(from + 4)?
             f.trailers.push(dict)
@@ -383,7 +437,7 @@ priv fn PdfFile.read_tables(mut f: PdfFile, start: u64) fails { Refusal } {
                 if f.whole_entry(dict, b"Size")? is .Some(size) && size <= HIGHEST_OBJECT { f.known = size }
             }
             let step = TableStep { table: from + 4 }
-            if f.whole_entry(dict, b"XRefStm")? is .Some(other) && other > 0 { step.packed = f.read_table_stream(other)?.0 }
+            if f.whole_entry(dict, b"XRefStm")? is .Some(other) && other > 0 { step.packed = f.read_table_stream(f.held_place(other)?)?.0 }
             steps.push(step)
             next = f.whole_entry(dict, b"Prev")?
         } else {
@@ -432,6 +486,7 @@ priv fn PdfFile.read_trailer(mut f: PdfFile, from: u64) -> ValueRange fails { Re
     }
     at += 7
     let v = read_pdf_value(f.data, mut at, mut f.store, true, 0)?
+    f.check_uncut(from, at)?
     let .Dict(dict) = v else { fail .Damaged }
     dict
 }
@@ -578,13 +633,14 @@ priv fn big_number(d: [u8], at: u64, len: u64) -> u32 {
 }
 
 /// PDFium makes a table of contents of its own if the first object isn't where the oldest table says.
-priv fn PdfFile.check_first_place(f: PdfFile) fails { Refusal } {
+priv fn PdfFile.check_first_place(mut f: PdfFile) fails { Refusal } {
     for i in 0..f.new_places.len() {
         let p = f.new_places[i]
         if p.kind is .InStream { fail .Damaged }
         if p.kind is .InFile && p.at > 0 {
-            if p.at >= f.data.len() { fail .Damaged }
-            let (n, _) = read_digits(f.data, skip_blank(f.data, p.at))?
+            let at = f.held_place(p.at)?
+            if at >= f.data.len() { fail .Damaged }
+            let (n, _) = read_digits(f.data, skip_blank(f.data, at))?
             if n != i { fail .Damaged }
             return
         }
@@ -596,6 +652,7 @@ priv fn PdfFile.object_body(mut f: PdfFile, at: u64, number: u64) -> Option<(u64
     let start = std.num.min(at, f.data.len())
     let from = skip_blank(f.data, start)
     f.count_read(from - start)?
+    f.check_uncut(start, from)?
     let d = f.data
     if from >= d.len() || PDF_BYTES[d[from]] != 4 { return .None }
     let (n, a) = read_digits(d, from)?
@@ -615,6 +672,7 @@ priv fn PdfFile.read_object_body(mut f: PdfFile, from: u64, number: u32, generat
     let v = read_pdf_value(f.data, mut at, mut f.store, true, 0)?
     at = skip_blank(f.data, at)
     f.count_read(at - from)?
+    f.check_uncut(from, at)?
     let is_sealed = !is_table && f.decryption.is_some() && f.plain_object != number
     if is_sealed {
         // whatever it holds is gone through once more
@@ -630,8 +688,9 @@ priv fn PdfFile.read_object_body(mut f: PdfFile, from: u64, number: u32, generat
     if is_table && !(said is .Whole(_)) { fail .Damaged }
     let len = f.resolve(said)?.as_int() ?? -1
     let end: u64 = 0
-    if len >= 0 && len.to_u64() < f.data.len() - at && f.ends_a_stream(at + len.to_u64())? {
-        end = at + len.to_u64()
+    let said_end = if len >= 0 { f.held_end(at, len.to_u64())? } else { f.data.len() }
+    if said_end < f.data.len() && f.ends_a_stream(said_end)? {
+        end = said_end
     } else {
         // PDFium counts the junk in front of the header to the size of the file here
         if f.has_junk { fail .Damaged }
@@ -724,7 +783,7 @@ priv fn PdfFile.object_at(mut f: PdfFile, n: u64, p: EntryPlace) -> PdfValue fai
     match p.kind {
         .Missing | .Free => .Null
         .InFile => {
-            let body: Option<(u64, u32)> = if p.at == 0 { .None } else { f.object_body(p.at, n)? }
+            let body: Option<(u64, u32)> = if p.at == 0 { .None } else { f.object_body(f.held_place(p.at)?, n)? }
             match body {
                 .Some((at, generation)) => f.read_object_body(at, n.to_u32(), generation, false)?
                 .None => .Null
@@ -876,7 +935,7 @@ priv fn PdfFile.has_object(mut f: PdfFile, n: u64) -> bool fails { Refusal } {
     let p = f.place(n)
     match p.kind {
         .Missing | .Free => false
-        .InFile => p.at != 0 && f.object_body(p.at, n)? is .Some(_)
+        .InFile => p.at != 0 && f.object_body(f.held_place(p.at)?, n)? is .Some(_)
         .InStream => true
     }
 }
@@ -914,6 +973,8 @@ fn PdfFile.unpack(mut f: PdfFile, v: PdfValue) -> Vec<u8> fails { Refusal } {
     let stream = f.streams[s.to_u64()]
     // its bytes may be in another file
     if !f.raw(v, b"F").is_null() { fail .Filter }
+    // one that starts where a part is missing is a picture
+    f.check_uncut(stream.from, stream.to + 1)?
     if stream.from == stream.to { return [] }
     // it may be taken as it is each time it is asked for
     f.count_read(stream.to - stream.from)?

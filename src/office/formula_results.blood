@@ -1,0 +1,272 @@
+/// Works out the formulas of a workbook that have no saved results, as in files that a script wrote, so that LibreOffice
+/// need not do it. All of them or none: if there is one that isn't surely understood, or whose result differs between Excel
+/// and LibreOffice, nothing is given. A formula with a saved result keeps it.
+namespace bloodparse;
+
+@derive(Copy, Eq)
+priv enum FormulaState { New, Open, Done }
+
+/// How many cells and rows all formulas together may look at. `SUM(A$1:A9)` in each of n rows would look at n²/2, but goes on
+/// from the sum before.
+priv const MOST_FORMULA_STEPS: u64 = 100_000_000
+/// How many formulas may wait for others at a time.
+priv const MOST_WAITING: u64 = 4_000_000
+/// How many bytes all texts that are made may take together.
+priv const MOST_MADE_TEXT: u64 = 64 * 1024 * 1024
+
+struct FormulaWork {
+    book: HeldBook
+    states: Vec<FormulaState> = []
+    reader: FormulaReader = FormulaReader {}
+    /// Columns that are looked up in more than once.
+    lookups: Vec<LookupTable> = []
+    next_lookup: u64 = 0
+    /// Sums of ranges, to go on from.
+    tallies: Vec<RangeTally> = []
+    next_tally: u64 = 0
+    steps: u64 = 0
+    made: u64 = 0
+}
+
+fn FormulaWork.spend(mut w: FormulaWork, steps: u64) fails { NotWorkedOut } {
+    w.steps += steps
+    if w.steps > MOST_FORMULA_STEPS { fail NotWorkedOut { why: "how many cells it uses" } }
+}
+
+fn FormulaWork.spend_text(mut w: FormulaWork, len: u64) fails { NotWorkedOut } {
+    w.made += len
+    // the longest text that a cell can have
+    if len > 32767 || w.made > MOST_MADE_TEXT { fail NotWorkedOut { why: "the size of its texts" } }
+}
+
+/// The results for each sheet, or nothing if LibreOffice has to work them out.
+fn work_out_formulas(d: [u8], book: Workbook) -> Option<Vec<SheetResults>> {
+    if book.rounds_values { return .None }
+    let work = try {
+        if !all_known(d, book)? { return .None }
+        read_held_book(d, book)?
+    } catch {
+        NotWorkedOut { .. } => return .None
+        OfficeError.TooLarge(_) | OfficeError.Unreadable(_) => return .None
+    }
+    try { work.run(book.formats)? } catch { NotWorkedOut { .. } => return .None }
+    .Some(work.results())
+}
+
+/// Looks through the formulas only, so that one with an unknown function costs little time.
+priv fn all_known(d: [u8], book: Workbook) -> bool fails { OfficeError } {
+    let z = ZipPackage.open(d)?
+    for entry in book.sheets {
+        let .Some(part) = z.find(entry.part) else { return false }
+        let .Some(stream) = z.stream(d, part)? else {
+            if z.read_large_xml(d, entry.part)? is .Some(s) && !formulas_known(s) { return false }
+            continue
+        }
+        let rows = SheetRows {}
+        while !stream.done {
+            rows.next(d, mut stream)?
+            if !formulas_known(rows.whole_rows()) { return false }
+        }
+    }
+    true
+}
+
+/// Whether nothing speaks against working out the formulas without a result in this XML of a sheet.
+priv fn formulas_known(s: [u8]) -> bool {
+    let code = std.bytes.Bytes.new()
+    let i: u64 = 1
+    while true {
+        i = find_byte(s, i, 'f') + 1
+        if i >= s.len() { return true }
+        if s[i - 2] != '<' || s[i] != '>' && s[i] != ' ' && s[i] != '/' { continue }
+        let from = find_byte(s, i, '>') + 1
+        let to = find_byte(s, std.num.min(from, s.len()), '<')
+        // a result stands behind it
+        let after = s[to..std.num.min(to + 8, s.len())]
+        if after.len() == 8 && after[..7] == b"</f><v>" && after[7] != '<' { continue }
+        if to == from || s[from - 2] == '/' { return false }
+        code.truncate(0)
+        push_xml_text(mut code, s[from..to], false)
+        if !uses_only_known(code) { return false }
+        i = to
+    }
+    true
+}
+
+priv fn read_held_book(d: [u8], book: Workbook) -> FormulaWork fails { OfficeError, NotWorkedOut } {
+    // opened again, as each part of a package can be read only so often
+    let z = ZipPackage.open(d)?
+    let held = HeldBook {}
+    for entry in book.sheets {
+        let name = std.text.ascii_lower_str(entry.name)
+        let known = held.names.contains(name)
+        held.names.insert(name, if known || entry.chart { NO_NODE } else { held.sheets.len().to_u32() })
+        held.sheets.push(HeldSheet {})
+    }
+    let strings: Vec<u32> = [0]
+    if !book.strings_part.is_empty() && z.read_large_xml(d, book.strings_part)? is .Some(t) {
+        if has_escapes(t) { held.lossy = lossy_strings(t) }
+        let all = read_whole_strings(t)?
+        strings = std.mem.take(mut all.starts)
+        held.text = std.mem.take(mut all.text)
+    }
+    let looks = book.formats.formats.map { f => f.look() }
+    // cells that the file doesn't mention have the first style
+    if !book.formats.of_style.is_empty() && looks[book.formats.of_style[0].to_u64()] != .General { fail NotWorkedOut { why: "the format of empty cells" } }
+    for i in 0..book.sheets.len() {
+        let .Some(part) = z.find(book.sheets[i].part) else { fail NotWorkedOut { why: "a sheet" } }
+        let .Some(stream) = z.stream(d, part)? else {
+            if z.read_large_xml(d, book.sheets[i].part)? is .Some(s) { held.read_part(s, i.to_u32(), strings, looks, book.formats)? }
+            continue
+        }
+        let rows = SheetRows {}
+        while !stream.done {
+            rows.next(d, mut stream)?
+            held.read_part(rows.whole_rows(), i.to_u32(), strings, looks, book.formats)?
+        }
+    }
+    let states: Vec<FormulaState> = Vec.filled(held.formulas.len(), .New)
+    FormulaWork { book: held, states }
+}
+
+/// Which shared strings have characters that aren't kept here.
+priv fn lossy_strings(t: [u8]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let i = find_byte(t, 0, '<')
+    while i + 4 < t.len() {
+        if t[i + 1] == 's' && t[i + 2] == 'i' && (t[i + 3] == '>' || t[i + 3] == '/' || t[i + 3] == ' ') { out.push(false) }
+        let next = find_byte(t, i + 1, '<')
+        if !out.is_empty() && has_escapes(t[i..next]) { out[out.len() - 1] = true }
+        i = next
+    }
+    out
+}
+
+/// Works out all formulas, each after those that it uses. A list says what is left to do, so chains of any length take no stack.
+fn FormulaWork.run(mut w: FormulaWork, formats: CellFormats) fails { NotWorkedOut } {
+    let waiting: Vec<u32> = []
+    for i in 0..w.book.formulas.len() {
+        if w.states[i] == .Done { continue }
+        waiting.push(i.to_u32())
+        while !waiting.is_empty() {
+            let one = waiting[waiting.len() - 1]
+            let k = one.to_u64()
+            if w.states[k] == .Done {
+                waiting.truncate(waiting.len() - 1)
+                continue
+            }
+            let f = w.book.formulas[k]
+            let from = f.from.to_u64()
+            let root = w.reader.read(w.book.code, from, from + f.len.to_u64(), f.sheet, w.book.names)?
+            if w.states[k] == .New {
+                w.states[k] = .Open
+                let before = waiting.len()
+                w.push_needed(mut waiting)?
+                if waiting.len() > before { continue }
+            }
+            w.finish(f, root, formats)?
+            w.states[k] = .Done
+            waiting.truncate(waiting.len() - 1)
+        }
+    }
+}
+
+/// Adds the formulas that the current one uses and that aren't worked out yet.
+priv fn FormulaWork.push_needed(mut w: FormulaWork, mut waiting: Vec<u32>) fails { NotWorkedOut } {
+    for i in 0..w.reader.nodes.len() {
+        let n = w.reader.nodes[i]
+        if n.part != .Cell && n.part != .Range { continue }
+        let place = n.place
+        let at = n.sheet.to_u64()
+        // most ranges have no formulas that wait
+        let any = false
+        let columns = std.num.min(place.right.to_u64() + 1, w.book.sheets[at].waiting.len())
+        for c in place.left.to_u64()..columns { any = any || w.book.sheets[at].waiting[c] > 0 }
+        w.spend(1 + columns / 16)?
+        if !any { continue }
+        let walk = w.book.sheets[at].walk(place)
+        while walk.next(w.book.sheets[at]) is .Some(k) {
+            let c = w.book.sheets[at].cells[k]
+            if c.kind != .Formula { continue }
+            // it needs its own result
+            if w.states[c.value] == .Open { fail NotWorkedOut { why: "a circle of formulas" } }
+            waiting.push(c.value.to_u32())
+        }
+        w.spend(walk.steps)?
+        if waiting.len() > MOST_WAITING { fail NotWorkedOut { why: "how many formulas it uses" } }
+    }
+}
+
+/// Works out the formula that was read, and puts its result in the cell.
+priv fn FormulaWork.finish(mut w: FormulaWork, f: HeldFormula, root: u32, formats: CellFormats) fails { NotWorkedOut } {
+    let start = w.book.text.len()
+    let v = w.value(root)?
+    let at = f.sheet.to_u64()
+    let .Some(k) = w.book.sheets[at].find(f.row, f.column.to_u32()) else { fail NotWorkedOut { why: "a cell" } }
+    let cell = w.book.sheets[at].cells[k]
+    // a text that was made moves to the start of what this formula wrote, and the rest goes
+    let from = v.from
+    if v.kind == .Text && from >= start && v.len > 0 {
+        let kept = w.book.text.view_of()[from..from + v.len].to_vec()
+        w.book.text.truncate(start)
+        w.book.text.push_bytes(kept)
+        from = start
+    } else { w.book.text.truncate(start) }
+    if w.book.text.len() > std.u32.MAX.to_u64() { fail NotWorkedOut { why: "the size of its texts" } }
+    let look = cell.look
+    match v.kind {
+        // an empty cell gives 0
+        .Number | .Nothing => {
+            // LibreOffice shows it in the format of the cells it comes from, Excel doesn't
+            if look == .General && v.inherits & ~FROM_EMPTY != 0 { fail NotWorkedOut { why: "a format" } }
+            // the first days of 1900 differ, as Excel takes 1900 for a leap year
+            if look == .Text || look == .Date && (v.number < 61.0 || v.number >= (if formats.from_1904 { 2957004.0 } else { 2958466.0 })) { fail NotWorkedOut { why: "a date" } }
+            // Excel shows 0 for all after 15 digits, LibreOffice doesn't
+            if v.number.abs() >= 1e15 { fail unlike() }
+            if look != .General {
+                // a format may ask for more than the 15 digits that Excel keeps
+                let whole = v.number.floor() == v.number
+                if !whole && (look == .Date || v.number.abs() >= 1e11) { fail NotWorkedOut { why: "a format" } }
+                let .Some(d) = Decimal.parse(number_text(v.number)) else { fail NotWorkedOut { why: "a number" } }
+                if !formats.formats[cell.format.to_u64()].rounds_alike(v.number, d) { fail unlike() }
+            }
+            cell.value = v.number.to_bits()
+            cell.kind = if v.kind == .Nothing || v.inherits & FROM_EMPTY != 0 { .Zero } else { .Number }
+        }
+        .Bool => {
+            if look != .General { fail NotWorkedOut { why: "a format" } }
+            cell.value = if v.number != 0.0 { 1 } else { 0 }
+            cell.kind = .Bool
+        }
+        .Text => {
+            cell.value = held_text(if v.len == 0 { 0 } else { from }, v.len)
+            cell.kind = .Text
+        }
+        .Error => {
+            cell.value = v.error
+            cell.kind = .Error
+        }
+        .Formula | .Odd | .Zero => fail NotWorkedOut { why: "a cell" }
+    }
+    w.book.sheets[at].cells[k] = cell
+    w.book.sheets[at].waiting[f.column.to_u64()] -= 1
+}
+
+/// Takes the results out, and with them only the texts they need.
+priv fn FormulaWork.results(w: FormulaWork) -> Vec<SheetResults> {
+    let out = w.book.sheets.map { _ => SheetResults {} }
+    for f in w.book.formulas {
+        let at = f.sheet.to_u64()
+        let .Some(k) = w.book.sheets[at].find(f.row, f.column.to_u32()) else { continue }
+        let c = w.book.sheets[at].cells[k]
+        let value = c.value
+        if c.kind == .Text {
+            let from = value >> 32
+            let len = value & 0xFFFF_FFFF
+            value = held_text(out[at].text.len(), len)
+            out[at].text.push_bytes(w.book.text.view_of()[from..from + len])
+        }
+        out[at].all.push(FormulaResult { row: f.row, column: f.column, kind: c.kind, format: c.format, value })
+    }
+    out
+}

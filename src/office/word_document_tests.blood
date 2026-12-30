@@ -145,6 +145,22 @@ test "headers and footers once" {
     assert word_text(body, more, OfficeOptions {}) == "Report\n\na\n\nb\n\nSecret\n"
 }
 
+priv fn word_size(body: str) -> (f32, f32) fails { OfficeError } {
+    let doc = read_office(made_word(body, []), OfficeOptions {})?
+    (doc.page_width, doc.page_height)
+}
+
+test "the size of the first page" {
+    let letter = "<w:pgSz w:w='12240' w:h='15840'/>"
+    let wide = "<w:pgSz w:w='16838' w:h='11906' w:orient='landscape'/>"
+    // the size before a change that is kept beside it doesn't count
+    let changed = "<w:sectPr>$letter<w:sectPrChange><w:sectPr>$wide</w:sectPr></w:sectPrChange></w:sectPr>"
+    assert word_size("${word_paragraph("", "a")}$changed")? == (612.0f32, 792.0f32)
+    let first = "<w:p><w:pPr><w:sectPr>$wide</w:sectPr></w:pPr></w:p>"
+    assert word_size("$first$changed")? == (841.9f32, 595.3f32)
+    assert word_size(word_paragraph("", "a"))? == (0.0f32, 0.0f32)
+}
+
 test "text boxes, pictures and signs" {
     let box = "<w:p><w:r><w:t>before</w:t></w:r><w:r><mc:AlternateContent><mc:Choice><w:drawing><wp:docPr descr='A cat'/><a:blip/><w:txbxContent>${word_paragraph("", "in a box")}</w:txbxContent></w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent>${word_paragraph("", "in a box")}</w:txbxContent></w:pict></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t xml:space='preserve'> after</w:t></w:r></w:p>"
     let t = word_markdown(box)

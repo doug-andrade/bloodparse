@@ -3,6 +3,7 @@ namespace bloodparse;
 
 /// Excel's own limits.
 priv const MOST_ROWS: u64 = 1_048_576
+fn most_rows() -> u32 { MOST_ROWS.to_u32() }
 fn most_columns() -> u64 { 16384 }
 
 /// A cell with text. 16 bytes, as there can be millions.
@@ -56,7 +57,7 @@ struct CellFormats {
     from_1904: bool = false
 }
 
-priv fn sheet_too_large() -> OfficeError { .TooLarge("the text of a sheet has more than 4 GB") }
+fn sheet_too_large() -> OfficeError { .TooLarge("the text of a sheet has more than 4 GB") }
 
 /// Reads "BC12" as row 12, column 55.
 fn cell_place(s: [u8]) -> Option<(u32, u32)> {
@@ -115,7 +116,7 @@ fn read_sheet_part(s: [u8], strings: SharedStrings, formats: CellFormats, mut sh
     if x.broken { fail bad_sheet() }
 }
 
-priv fn bad_sheet() -> OfficeError { .Unreadable("the XML of a sheet is damaged") }
+fn bad_sheet() -> OfficeError { .Unreadable("the XML of a sheet is damaged") }
 
 priv fn read_row(s: [u8], mut x: XmlScan, strings: SharedStrings, formats: CellFormats, mut sheet: SheetData) fails { OfficeError } {
     let row = sheet.row + 1
@@ -144,9 +145,17 @@ priv fn read_row(s: [u8], mut x: XmlScan, strings: SharedStrings, formats: CellF
 /// More cells than this with text aren't read: they would take over a gigabyte. Excel itself gets slow long before.
 priv const MOST_CELLS: u64 = 64_000_000
 
+/// Adds a stored number as its cell shows it. One of 16 digits that ends with a 5 may be a little less than it says, and is then
+/// rounded down, as the result of a formula with the same number is (`number_text`).
+priv fn push_stored_number(mut out: std.bytes.Bytes, format: NumberFormat, t: [u8], from_1904: bool) {
+    if t.len() > 16 && t[t.len() - 1] == '5' && (try std.num.parse_f64_bytes(t)) is .Ok(v) {
+        format.push_number(mut out, number_text(v), from_1904)
+    } else { format.push_number(mut out, t, from_1904) }
+}
+
 /// What the attribute `t` of a cell says it holds.
 @derive(Copy, Eq)
-priv enum CellKind { Number, Shared, Text, Bool }
+priv enum CellKind { Number, Shared, Text, Bool, Error }
 
 priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: SharedStrings, formats: CellFormats, mut sheet: SheetData) fails { OfficeError } {
     let kind = CellKind.Number
@@ -171,7 +180,7 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
                 column = c
             } else if s[from] == 's' { style = whole_number(v) ?? 0 }
             else if s[from] == 't' {
-                kind = if v == b"s" { .Shared } else if v == b"b" { .Bool } else if v == b"n" { .Number } else { .Text }
+                kind = if v == b"s" { .Shared } else if v == b"b" { .Bool } else if v == b"n" { .Number } else if v == b"e" { .Error } else { .Text }
             }
         }
         i = end + 1
@@ -188,7 +197,7 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
             .Start => {
                 if x.is(s, "v") {
                     // an empty value is a result only if it is text; some programs write it where they have none
-                    has_value = kind == .Text
+                    has_value = kind == .Text || kind == .Error
                     while x.next(s) == .Text {
                         let v = s[x.from..x.to]
                         has_value = true
@@ -197,9 +206,10 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
                             .Bool => sheet.text.push_str(if v.trim_ascii() == b"0" { "FALSE" } else { "TRUE" })
                             .Number => {
                                 let t = v.trim_ascii()
-                                if !t.is_empty() { formats.of(style).push_number(mut sheet.text, t, formats.from_1904) }
+                                if !t.is_empty() { push_stored_number(mut sheet.text, formats.of(style), t, formats.from_1904) }
                             }
-                            .Text => push_office_text(mut sheet.text, s, x)
+                            // Excel shows an error whatever the format of its cell, also with `;;;`
+                            .Text | .Error => push_office_text(mut sheet.text, s, x)
                         }
                     }
                 } else if x.is(s, "is") { read_rich_text(s, mut x, mut sheet.text) }
@@ -260,7 +270,7 @@ fn CellFormats.of(f: CellFormats, style: u64) -> view NumberFormat {
 }
 
 /// Where the text from `from` to the end starts and ends without the spaces around it.
-priv fn span_in_spaces(t: [u8], from: u64) -> (u64, u64) {
+fn span_in_spaces(t: [u8], from: u64) -> (u64, u64) {
     let (a, b) = (from, t.len())
     while a < b && (is_xml_space(t[a])) { a += 1 }
     while b > a && (is_xml_space(t[b - 1])) { b -= 1 }
@@ -268,7 +278,7 @@ priv fn span_in_spaces(t: [u8], from: u64) -> (u64, u64) {
 }
 
 /// Adds the text that `x` stands at. Excel writes characters that XML can't hold as `_x000D_`.
-priv fn push_office_text(mut out: std.bytes.Bytes, s: [u8], x: XmlScan) {
+fn push_office_text(mut out: std.bytes.Bytes, s: [u8], x: XmlScan) {
     let from = out.len()
     push_xml_text(mut out, s[x.from..x.to], x.raw)
     let t: [u8] = out
@@ -306,7 +316,7 @@ priv fn undo_escapes(mut out: std.bytes.Bytes, from: u64) {
 }
 
 /// Adds the text of a string whose element just started, without how it is pronounced.
-priv fn read_rich_text(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) {
+fn read_rich_text(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes) {
     let depth: u64 = 1
     while depth > 0 {
         match x.next(s) {

@@ -1,0 +1,174 @@
+/// This port's.
+namespace bloodparse;
+
+/// What an engine was asked, for the tests to look at.
+priv struct Asked { pages: u64 = 0, dropped: u64 = 0, fails: bool = false }
+
+priv layer OcrEngine.Asking(move asked: std.sync.Shared<std.sync.Mutex<Asked>>): OcrEngine {
+    fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
+        let (n, fails) = std.sync.Shared.with_mutex<Asked, (u64, bool)>(asked, |mut a: Asked| {
+            a.pages += 1
+            (a.pages, a.fails)
+        })
+        if fails { fail OcrFailure { message: "no" } }
+        let quad: [[f32; 2]; 4] = [[0.1, 1.0], [33.333332, 1.0], [33.333332, 9.7], [0.1, 9.7]]
+        [
+            OcrResult { text: "\"é\\\n東京 $n", bbox: [0.1, 1.0e-7, 16777216.0, 1234.5677], confidence: 0.30000001, polygon: .Some(quad), words: [OcrWord { text: "é", bbox: [1.0, 2.0, 3.3, 4.0] }], rotation: .Some(-0.7), faint: true, line: .Some(7) }
+            OcrResult { text: "${options.language}${image.width}", bbox: [0.0, 0.0, 1.0, 1.0], confidence: 1.0 }
+        ]
+    }
+    fn picture_dropped(bytes: u64) { std.sync.Shared.with_mutex<Asked, ()>(asked, |mut a: Asked| { a.dropped += bytes }) }
+}
+
+priv fn grey(shade: u8) -> OcrPixels { OcrPixels { data: Vec.filled<u8>(6, shade), width: 3, height: 2, grayscale: true, dpi: 150.0 } }
+
+priv fn one_field(name: str, value: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    out.insert(name.clone(), value.clone())
+    out
+}
+
+/// Everything of the readings, as text.
+priv fn readings_text(read: Vec<OcrResult>) -> str {
+    let out = ""
+    for r in read { out.push("${std.json.encode(OcrResultJson.from_result(r))} ${r.line ?? 99}\n") }
+    out
+}
+
+/// What the engine says of the picture, asked in the way in which it may let go of it.
+priv fn read_last(image: OcrPixels, options: OcrOptions) -> str needs { OcrEngine } fails { OcrFailure } {
+    let kept = OcrKept {}
+    let copy = OcrPixels { data: image.data.clone(), width: image.width, height: image.height, grayscale: image.grayscale, dpi: image.dpi }
+    readings_text(OcrEngine.recognize_last(move copy, options, mut kept)?)
+}
+
+priv fn times_asked(asked: std.sync.Shared<std.sync.Mutex<Asked>>) -> u64 { std.sync.Shared.with_mutex<Asked, u64>(asked, |mut a: Asked| { a.pages }) }
+
+test "a picture is read once, and all that was read comes back" {
+    let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex<Asked>(Asked {})
+    defer { std.sync.Shared.release_mutex(move asked) }
+    let options = OcrOptions { language: "eng", dpi: 150.0 }
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
+        make_cache_dir("/a/b")?
+        let first = provide { OcrEngine.Cached("/a/b", .Server("http://x/1", []), true) } { read_last(grey(9), options)? }
+        // as another run of the program does
+        provide { OcrEngine.Cached("/a/b", .Server("http://x/1", []), true) } {
+            assert read_last(grey(9), options)? == first
+            assert readings_text(OcrEngine.recognize(grey(9), options)?) == first
+        }
+        assert first.contains("33.33333") && first.contains(" 7\n")
+        assert times_asked(asked) == 1
+        // the engine's count of pictures that wait stays right
+        assert std.sync.Shared.with_mutex<Asked, u64>(asked, |mut a: Asked| { a.dropped }) == 6
+    }
+}
+
+test "what can change the reading makes another file" {
+    let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex<Asked>(Asked {})
+    defer { std.sync.Shared.release_mutex(move asked) }
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
+        make_cache_dir("/a")?
+        let plain = OcrOptions { language: "eng", dpi: 150.0 }
+        let others = [
+            OcrOptions { language: "fra", dpi: 150.0 }
+            OcrOptions { language: "eng", dpi: 151.0 }
+            OcrOptions { language: "eng", dpi: 150.0, tiling: true }
+            OcrOptions { language: "eng", dpi: 150.0, native_text: true }
+            OcrOptions { language: "eng", dpi: 150.0, request_fields: one_field("a", "bc") }
+            OcrOptions { language: "eng", dpi: 150.0, request_fields: one_field("ab", "c") }
+            OcrOptions { language: "eng", dpi: 150.0, staying: StayingText { boxes: [[1.0, 2.0, 3.0, 4.0]], letters: 5 } }
+            OcrOptions { language: "eng", dpi: 150.0, staying: StayingText { boxes: [[1.0, 2.0, 3.0, 4.5]], letters: 5 } }
+            OcrOptions { language: "eng", dpi: 150.0, staying: StayingText { boxes: [[1.0, 2.0, 3.0, 4.0]], letters: 5, reach: .Some(2.0) } }
+        ]
+        for _ in 0..2u64 {
+            provide { OcrEngine.Cached("/a", .Server("http://x/1", []), true) } {
+                let _ = read_last(grey(9), plain)?
+                for o in others { let _ = read_last(grey(9), o)? }
+                let _ = read_last(grey(8), plain)?
+                let _ = read_last(OcrPixels { data: grey(9).data, width: 2, height: 3, grayscale: true, dpi: 150.0 }, plain)?
+            }
+            provide { OcrEngine.Cached("/a", .Server("http://x/2", []), true) } { let _ = read_last(grey(9), plain)? }
+            // a server may choose its model by a header
+            for value in ["one", "two"] {
+                provide { OcrEngine.Cached("/a", .Server("http://x/1", [HttpHeader { name: "X-Model", value: value.clone() }]), true) } { let _ = read_last(grey(9), plain)? }
+            }
+        }
+        assert times_asked(asked) == others.len() + 6
+    }
+}
+
+test "a file that is damaged is read anew and replaced, and a failure isn't kept" {
+    let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex<Asked>(Asked { fails: true })
+    defer { std.sync.Shared.release_mutex(move asked) }
+    let options = OcrOptions { language: "eng", dpi: 150.0 }
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
+        make_cache_dir("/a")?
+        provide { OcrEngine.Cached("/a", .Server("u", []), true) } {
+            assert (try read_last(grey(9), options)).is_err()
+            assert std.sys.Fs.list("/a")?.is_empty()
+            std.sync.Shared.with_mutex<Asked, ()>(asked, |mut a: Asked| { a.fails = false })
+            let _ = read_last(grey(9), options)?
+            let path = "/a/${std.sys.Fs.list("/a")?[0].name}"
+            let good = std.sys.Fs.read_text(path)?
+            for bad in ["", "x", good.replace("eng3", "eng4"), "$good "] {
+                let before = times_asked(asked)
+                std.sys.Fs.write(path, std.bytes.of_str(bad))?
+                let _ = read_last(grey(9), options)?
+                let _ = read_last(grey(9), options)?
+                assert times_asked(asked) == before + 1
+            }
+        }
+    }
+}
+
+test "other language data isn't taken for the same, and data that comes later counts" {
+    let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex<Asked>(Asked {})
+    defer { std.sync.Shared.release_mutex(move asked) }
+    let options = OcrOptions { language: "en", dpi: 150.0 }
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
+        make_cache_dir("/a")?
+        std.sys.Fs.make_dir_all("/data")?
+        provide { OcrEngine.Cached("/a", .Tesseract("/data"), true) } {
+            let _ = read_last(grey(9), options)?
+            assert std.sys.Fs.list("/a")?.is_empty()
+            let data = Vec.filled<u8>(100000, 1)
+            std.sys.Fs.write("/data/eng.traineddata", data.clone())?
+            for _ in 0..2u64 { let _ = read_last(grey(9), options)? }
+            assert times_asked(asked) == 2
+            data[50000] = 2
+            std.sys.Fs.write("/data/eng.traineddata", data)?
+            for _ in 0..2u64 { let _ = read_last(grey(9), options)? }
+            assert times_asked(asked) == 3
+        }
+    }
+}
+
+test "a folder that can't be written to costs a single warning" {
+    let asked: std.sync.Shared<std.sync.Mutex<Asked>> = std.sync.Shared.new_mutex<Asked>(Asked {})
+    defer { std.sync.Shared.release_mutex(move asked) }
+    let options = OcrOptions { language: "eng", dpi: 150.0 }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, OcrEngine.Asking(asked.share()) } {
+        provide { OcrEngine.Cached("/gone", .Server("u", []), false) } { for i in 0..3u8 { let _ = read_last(grey(i), options)? } }
+        assert std.sys.Stdio.Capture.stderr_text()?.split("\n").len() == 2
+        std.sys.Stdio.Capture.clear_stderr()
+        provide { OcrEngine.Cached("/gone", .Server("u", []), true) } { let _ = read_last(grey(5), options)? }
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        std.sys.Fs.write("/file", [])?
+        assert (try make_cache_dir("/file")).is_err()
+    }
+}
+
+test "a new version of the program doesn't take what an old one read" {
+    provide { std.sys.SystemFs } { assert std.sys.Fs.read_text("package.blood")?.contains("version: \"$CACHE_VERSION\"") }
+}
+
+test "only the owner may read what is kept, also in a folder that is open to others" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = "/tmp/bloodparse-cache-test-${std.sys.Process.pid()}"
+        std.sys.Fs.create_dir_mode(dir, 0o755)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        write_private("$dir/a", b"text")?
+        write_private("$dir/a", b"more")?
+        assert std.sys.Fs.read_text("$dir/a")? == "more" && std.sys.Fs.stat("$dir/a")?.mode & 0o777 == 0o600
+    }
+}

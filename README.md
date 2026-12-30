@@ -94,8 +94,9 @@ teaches Claude Code, Codex, Cursor and others to read documents with it. [The sk
 | **PDF** | [bloodparse itself](docs/usage.md#more-options), and PDFium for the pages that it doesn't understand in full and for large files |
 | **Scans**, and pages without usable text | OCR: Tesseract, built in, or [a server of yours](docs/usage.md#with-a-server) |
 | **PNG, JPEG, GIF, BMP, TIFF, WebP, SVG** | OCR, as a PDF of one page |
-| **Word** (.docx, .doc), **RTF**, **Excel** (.xlsx, .xls), **PowerPoint** (.pptx, .ppt) | bloodparse itself, for [Markdown and text](docs/usage.md#office-files). JSON needs LibreOffice |
-| **OpenDocument, CSV**, Office files of 1995 and before | LibreOffice, if it is [installed](docs/usage.md#all-others) |
+| **Word** (.docx, .doc), **RTF**, **Excel** (.xlsx, .xls), **OpenDocument** (.odt, .ods), **PowerPoint** (.pptx, .ppt) | bloodparse itself. The place of each word needs [LibreOffice](docs/usage.md#office-files) |
+| **CSV, TSV** | [bloodparse itself](docs/usage.md#csv-and-tsv), as one table |
+| **other OpenDocument**, Office files of 1995 and before | LibreOffice, if it is [installed](docs/usage.md#all-others) |
 
 | out | what you get |
 |:---|:---|
@@ -142,8 +143,8 @@ It started as a port, so its output was checked against LiteParse's, byte for by
   [Use a tunnel instead](docs/usage.md#with-a-server).
 - **Limit time and memory for strangers' files.** A made-up PDF of 2 KB, or an SVG file, can fill the memory or never finish.
   [How to run it safely](SECURITY.md#if-you-read-files-from-strangers).
-- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV, or a
-  large Excel file as JSON, reaches it too, as LibreOffice makes pages of it first.
+- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV or
+  Excel file reaches it too with `--office-reader libreoffice`, as LibreOffice makes pages of it first.
 - **There is no Windows version,** and the Mac one was tested on [one Mac](docs/usage.md#on-a-mac).
 
 ## give blood

@@ -45,6 +45,7 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
     let relations = read_relations(mut z, d, main)?
     let by_id = relations_by_id(relations)
     let slides: Vec<Option<str>> = []
+    let size = (0.0f32, 0.0f32)
     let x = XmlScan {}
     while true {
         match x.next(s) {
@@ -52,6 +53,8 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
             .Start => {
                 // PowerPoint lists all slides once more by their sections
                 if x.is(s, "extLst") || x.is(s, "sectionLst") { x.skip(s) }
+                // in English Metric Units, 914400 an inch
+                if x.is(s, "sldSz") { size = (page_points(x.number_of(s, "cx"), 12700), page_points(x.number_of(s, "cy"), 12700)) }
                 if !x.is(s, "sldId") { continue }
                 if slides.len() == MOST_PAGES { fail .TooLarge("the file has more than $MOST_PAGES slides") }
                 let part: Option<str> = .None
@@ -64,7 +67,7 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
     if x.broken { fail damaged_part() }
     let people = read_slide_people(mut z, d, relations)?
     let r = SlideReader { options }
-    let out = OfficeDocument {}
+    let out = OfficeDocument { page_width: size.0, page_height: size.1 }
     let (hidden, missing) = (0u64, 0u64)
     for i in 0..slides.len() {
         let is_past = out.pages.len() >= options.max_pages

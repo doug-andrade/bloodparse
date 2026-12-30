@@ -1,0 +1,222 @@
+diff --git a/src/lstm/convolve.cpp b/src/lstm/convolve.cpp
+--- a/src/lstm/convolve.cpp
++++ b/src/lstm/convolve.cpp
+@@ -57,9 +57,18 @@ void Convolve::Forward(bool debug, const NetworkIO &input, const TransposedArray
+   output->Resize(input, no_);
+   int y_scale = 2 * half_y_ + 1;
+   StrideMap::Index dest_index(output->stride_map());
++  const StrideMap &map = output->stride_map();
++  const int width = map.Size(FD_WIDTH), height = map.Size(FD_HEIGHT);
+   do {
+     // Stack x_scale groups of y_scale * ni_ inputs together.
+     int t = dest_index.t();
++    const int at_x = dest_index.index(FD_WIDTH), at_y = dest_index.index(FD_HEIGHT);
++    if (map.Size(FD_BATCH) == 1 && at_x >= half_x_ && at_x + half_x_ < width &&
++        at_y >= half_y_ && at_y + half_y_ < height) {
++      // All of them are inside the image, as for nearly every timestep.
++      output->CopyTimeStepsAround(t, input, half_x_, half_y_);
++      continue;
++    }
+     int out_ix = 0;
+     for (int x = -half_x_; x <= half_x_; ++x, out_ix += y_scale * ni_) {
+       StrideMap::Index x_index(dest_index);
+diff --git a/src/lstm/functions.h b/src/lstm/functions.h
+--- a/src/lstm/functions.h
++++ b/src/lstm/functions.h
+@@ -159,6 +159,41 @@ struct IdentityFunc {
+   }
+ };
+ 
++// Tanh (if kOdd) or Logistic of each of the n values of inout, in steps that
++// compilers turn into vector instructions, with the same results to the last bit.
++template <bool kOdd>
++inline void LookUpInPlace(const TFloat *table, int n, TFloat *inout) {
++  constexpr int kBlock = 32;
++  constexpr TFloat kEnd = kTableSize - 1;
++  TFloat scaled[kBlock], pairs[2 * kBlock], low[kBlock], high[kBlock];
++  int32_t index[kBlock];
++  for (; n > 0; n -= kBlock, inout += kBlock) {
++    const int count = n < kBlock ? n : kBlock;
++    for (int i = 0; i < count; ++i) {
++      const TFloat x = (inout[i] < 0 ? -inout[i] : inout[i]) * kScaleFactor;
++      scaled[i] = x;
++      index[i] = static_cast<int32_t>(x < kEnd ? x : kEnd - 1);
++    }
++    for (int i = 0; i < count; ++i) {
++      memcpy(pairs + 2 * i, table + index[i], 2 * sizeof(*pairs));
++    }
++    // Each loop only selects among what an earlier one has stored, as compilers don't
++    // calculate in vain what might raise a floating-point exception.
++    for (int i = 0; i < count; ++i) {
++      low[i] = pairs[2 * i] + (pairs[2 * i + 1] - pairs[2 * i]) * (scaled[i] - index[i]);
++    }
++    for (int i = 0; i < count; ++i) {
++      low[i] = scaled[i] < kEnd ? low[i] : 1;
++    }
++    for (int i = 0; i < count; ++i) {
++      high[i] = kOdd ? -low[i] : 1 - low[i];
++    }
++    for (int i = 0; i < count; ++i) {
++      inout[i] = inout[i] < 0 ? high[i] : low[i];
++    }
++  }
++}
++
+ // Applies Func in-place to inout, of size n.
+ template <class Func>
+ inline void FuncInplace(int n, TFloat *inout) {
+@@ -167,6 +202,14 @@ inline void FuncInplace(int n, TFloat *inout) {
+     inout[i] = f(inout[i]);
+   }
+ }
++template <>
++inline void FuncInplace<GFunc>(int n, TFloat *inout) {
++  LookUpInPlace<true>(TanhTable, n, inout);
++}
++template <>
++inline void FuncInplace<FFunc>(int n, TFloat *inout) {
++  LookUpInPlace<false>(LogisticTable, n, inout);
++}
+ // Applies Func to u and multiplies the result by v component-wise,
+ // putting the product in out, all of size n.
+ template <class Func>
+@@ -176,6 +219,14 @@ inline void FuncMultiply(const TFloat *u, const TFloat *v, int n, TFloat *out) {
+     out[i] = f(u[i]) * v[i];
+   }
+ }
++template <>
++inline void FuncMultiply<HFunc>(const TFloat *u, const TFloat *v, int n, TFloat *out) {
++  memcpy(out, u, n * sizeof(*out));
++  LookUpInPlace<true>(TanhTable, n, out);
++  for (int i = 0; i < n; ++i) {
++    out[i] *= v[i];
++  }
++}
+ // Applies the Softmax function in-place to inout, of size n.
+ template <typename T>
+ inline void SoftmaxInPlace(int n, T *inout) {
+diff --git a/src/lstm/maxpool.cpp b/src/lstm/maxpool.cpp
+--- a/src/lstm/maxpool.cpp
++++ b/src/lstm/maxpool.cpp
+@@ -37,6 +37,10 @@ bool Maxpool::DeSerialize(TFile *fp) {
+ void Maxpool::Forward(bool debug, const NetworkIO &input, const TransposedArray *input_transpose,
+                       NetworkScratch *scratch, NetworkIO *output) {
+   output->ResizeScaled(input, x_scale_, y_scale_, no_);
++  if (!IsTraining() && input.stride_map().Size(FD_BATCH) == 1) {
++    output->MaxpoolImage(input, x_scale_, y_scale_);
++    return;
++  }
+   maxes_.ResizeNoInit(output->Width(), ni_);
+   back_map_ = input.stride_map();
+ 
+diff --git a/src/lstm/networkio.cpp b/src/lstm/networkio.cpp
+--- a/src/lstm/networkio.cpp
++++ b/src/lstm/networkio.cpp
+@@ -412,6 +412,29 @@ void NetworkIO::CopyTimeStepGeneral(int dest_t, int dest_offset, int num_feature
+   }
+ }
+ 
++// Helper for CopyTimeStepsAround, where row is what lies between two rows.
++template <typename T>
++static void CopyAround(const T *middle, int features, int row, int half_x, int half_y, T *dest) {
++  for (int x = -half_x; x <= half_x; ++x) {
++    for (int y = -half_y; y <= half_y; ++y) {
++      const T *from = middle + x * features + y * row;
++      for (int i = 0; i < features; ++i) {
++        *dest++ = from[i];
++      }
++    }
++  }
++}
++
++void NetworkIO::CopyTimeStepsAround(int t, const NetworkIO &src, int half_x, int half_y) {
++  ASSERT_HOST(int_mode_ == src.int_mode_);
++  const int features = src.NumFeatures(), row = features * src.stride_map_.Size(FD_WIDTH);
++  if (int_mode_) {
++    CopyAround(src.i_[t], features, row, half_x, half_y, i_[t]);
++  } else {
++    CopyAround(src.f_[t], features, row, half_x, half_y, f_[t]);
++  }
++}
++
+ // Sets the given range to random values.
+ void NetworkIO::Randomize(int t, int offset, int num_features, TRand *randomizer) {
+   if (int_mode_) {
+@@ -663,7 +686,11 @@ void NetworkIO::WriteTimeStepPart(int t, int offset, int num_features, const TFl
+   if (int_mode_) {
+     int8_t *line = i_[t] + offset;
+     for (int i = 0; i < num_features; ++i) {
+-      line[i] = ClipToRange<int>(IntCastRounded(input[i] * INT8_MAX), -INT8_MAX, INT8_MAX);
++      // IntCastRounded and ClipToRange without a branch, for vector instructions.
++      const TFloat x = input[i] * INT8_MAX;
++      const int size = static_cast<int>((x < 0 ? -x : x) + static_cast<TFloat>(0.5));
++      const int clipped = size < INT8_MAX ? size : INT8_MAX;
++      line[i] = x < 0 ? -clipped : clipped;
+     }
+   } else {
+     float *line = f_[t] + offset;
+@@ -699,6 +726,40 @@ void NetworkIO::MaxpoolTimeStep(int dest_t, const NetworkIO &src, int src_t, int
+   }
+ }
+ 
++// Helper for MaxpoolImage. The width is that of src.
++template <typename T>
++static void MaxpoolLines(const T *src, int features, int width, int x_scale, int y_scale,
++                         int height, T *dest) {
++  for (int y = 0; y + y_scale <= height; y += y_scale) {
++    for (int x = 0; x + x_scale <= width; x += x_scale, dest += features) {
++      const T *first = src + (y * width + x) * features;
++      memcpy(dest, first, features * sizeof(*dest));
++      for (int dx = 0; dx < x_scale; ++dx) {
++        for (int dy = 0; dy < y_scale; ++dy) {
++          const T *from = first + (dy * width + dx) * features;
++          for (int i = 0; i < features; ++i) {
++            dest[i] = dest[i] < from[i] ? from[i] : dest[i];
++          }
++        }
++      }
++    }
++  }
++}
++
++void NetworkIO::MaxpoolImage(const NetworkIO &src, int x_scale, int y_scale) {
++  ASSERT_HOST(int_mode_ == src.int_mode_);
++  if (Width() == 0) {
++    return;
++  }
++  const int features = NumFeatures();
++  const int width = src.stride_map_.Size(FD_WIDTH), height = src.stride_map_.Size(FD_HEIGHT);
++  if (int_mode_) {
++    MaxpoolLines(src.i_[0], features, width, x_scale, y_scale, height, i_[0]);
++  } else {
++    MaxpoolLines(src.f_[0], features, width, x_scale, y_scale, height, f_[0]);
++  }
++}
++
+ // Runs maxpool backward, using maxes to index timesteps in *this.
+ void NetworkIO::MaxpoolBackward(const NetworkIO &fwd, const GENERIC_2D_ARRAY<int> &maxes) {
+   ASSERT_HOST(!int_mode_);
+diff --git a/src/lstm/networkio.h b/src/lstm/networkio.h
+--- a/src/lstm/networkio.h
++++ b/src/lstm/networkio.h
+@@ -151,6 +151,10 @@ public:
+       memset(f_[t], 0, sizeof(*f_[t]) * NumFeatures());
+     }
+   }
++  // Copies to timestep t those of src that are at most half_x columns and half_y
++  // rows away from it, column by column. All have to be in the image, and src has
++  // to have the shape of *this.
++  void CopyTimeStepsAround(int t, const NetworkIO &src, int half_x, int half_y);
+   // Sets the given range to random values.
+   void Randomize(int t, int offset, int num_features, TRand *randomizer);
+ 
+@@ -207,6 +211,9 @@ public:
+   void WriteTimeStepPart(int t, int offset, int num_features, const TFloat *input);
+   // Maxpools a single time step from src.
+   void MaxpoolTimeStep(int dest_t, const NetworkIO &src, int src_t, int *max_line);
++  // Sets each timestep of *this to the highest values in its x_scale by y_scale
++  // timesteps of src, which has a single image.
++  void MaxpoolImage(const NetworkIO &src, int x_scale, int y_scale);
+   // Runs maxpool backward, using maxes to index timesteps in *this.
+   void MaxpoolBackward(const NetworkIO &fwd, const GENERIC_2D_ARRAY<int> &maxes);
+   // Returns the min over time of the maxes over features of the outputs.
