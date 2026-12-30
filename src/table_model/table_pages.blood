@@ -31,7 +31,14 @@ pub struct TableInput {
     wants_picture: bool = true
     /// The model looks at the page itself, not only at its lines.
     wants_image: bool = true
+    /// The page as it was drawn, until its picture is made.
+    drawn: Option<GreyPage> = .None
     picture: Option<PagePicture> = .None
+}
+
+/// What the model reads of the page's picture, made now if that is still to do.
+pub fn TableInput.page_picture(input: TableInput) -> Option<PagePicture> {
+    if input.drawn is .Some(g) { .Some(page_picture(g, input.wants_image)) } else { input.picture.clone() }
 }
 
 /// What the model reads of a page's picture: the lines drawn there, and the picture at the size that models look at. The
@@ -105,9 +112,9 @@ priv fn main_turn(input: TableInput) -> Option<u8> {
 pub fn TableNet.read_page(net: TableNet, input: TableInput, signals: Option<ProjectionSignals>) -> PageModel needs { OnnxRuntime } {
     let rules: Option<DrawnRules> = .None
     let image: Option<ModelImage> = .None
-    if input.picture is .Some(p) {
-        rules = .Some(p.rules.clone())
-        image = p.image.clone()
+    if input.page_picture() is .Some(p) {
+        rules = .Some(p.rules)
+        image = p.image
     }
     let (w, h) = (input.width, input.height)
     let page = ModelPage { units: input.units.clone(), width: w, height: h, is_ocr: input.is_ocr, rules: move rules, image: move image }
