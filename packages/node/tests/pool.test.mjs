@@ -143,6 +143,7 @@ test("pooled parses run at the same time", async (t) => {
   const alone = await Promise.all(names.map((name) => new LiteParse(QUIET).parse(pdf(name))));
   const results = await Promise.all([...names, ...names].map((name) => pooled.parse(pdf(name))));
   assert.deepEqual(results, [...alone, ...alone]);
+  await programsLeft(4); // those of `alone` may still be ending
   assert.equal(programs().length, 4);
 });
 
