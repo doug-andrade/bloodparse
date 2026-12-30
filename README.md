@@ -27,9 +27,9 @@ account and no cloud. It started as a port of LlamaIndex's [LiteParse](https://g
   <a href="CHANGELOG.md">changelog</a>
 </p>
 
-<!-- The launch film. GitHub plays it where a github.com/user-attachments link stands alone on its line, so the file isn't in the repository. -->
+<!-- The launch film. GitHub plays a github.com/user-attachments file, so the film isn't in the repository. It has to be a video tag: GitHub's phone app shows a bare link as text. -->
 
-https://github.com/user-attachments/assets/10ade54d-a52b-4061-9f88-801b06aa2b59
+<video src="https://github.com/user-attachments/assets/10ade54d-a52b-4061-9f88-801b06aa2b59" poster="https://raw.githubusercontent.com/doug-andrade/bloodparse/main/docs/images/film.jpg" controls width="100%"><a href="https://bloodparse.dev/#film"><img src="docs/images/film.jpg" width="100%" alt="Play the launch film"></a></video>
 
 ## quick start
 
