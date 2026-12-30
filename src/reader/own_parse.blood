@@ -100,7 +100,7 @@ priv const PAGES_AT_A_TIME: u64 = 4
 priv struct OwnRead { at: u64, read: Result<(ExtractedPage, Option<PageComplexity>), Refusal> }
 
 /// Opens `input`, `.None` if it can't be read. Of a large file it holds no pictures, and refuses to hold more than `most` bytes.
-fn OwnFile.open(input: PdfInput, config: LiteParseConfig, most: u64) -> Option<OwnFile> needs { std.sys.Fs } fails { Refusal } {
+fn OwnFile.open(input: PdfInput, config: LiteParseConfig, most: u64 = MOST_SHARED_FILE_BYTES) -> Option<OwnFile> needs { std.sys.Fs } fails { Refusal } {
     let is_large = input is .File(_) && input.len() > MOST_SHARED_FILE_BYTES
     let doc = match input {
         .Bytes(data) => OwnDocument.open_held(data, [], config.password)?

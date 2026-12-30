@@ -319,6 +319,8 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         if config.ocr_enabled && any_needs_ocr(d, pages, read.known) { Pdfium.close(d) } else { open.doc = .Some(d) }
     }
     if config.ocr_enabled {
+        // what our reader let go of, before PDFium draws pages
+        give_back_memory(pages.len())
         if !config.quiet && ocr_server(config) is .Some(s) && uses_tls(s.url) {
             std.sys.Stdio.eprintln("$LOG_PREFIX warning: this uses Blood's own TLS code, which its authors call unaudited and not ready for production. The server needs TLS 1.3 and a certificate that this system trusts")
         }
