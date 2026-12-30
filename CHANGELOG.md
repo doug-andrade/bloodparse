@@ -3,12 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Speed
-- A PDF with the same logo, or note in the margin that is a picture, on page after page isn't read by the built-in OCR for it on each:
-  NIST SP 800-53 with its 492 pages takes under half the time. Few files gain
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed
