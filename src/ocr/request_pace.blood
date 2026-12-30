@@ -1,0 +1,100 @@
+/// How many pages an OCR server gets at once where the caller didn't say. A request mostly waits, so the number doesn't follow
+/// from the cores of this computer. It begins with LiteParse's, all cores but one, and doubles after a round of answers that came
+/// as fast as the first ones. When the server slows down or refuses, it goes back to where that wasn't so, and stays there. All
+/// pictures and requests together take no more memory than LiteParse's way would: with a picture and its copies for each request.
+namespace bloodparse;
+
+struct RequestPace {
+    /// LiteParse's number, which it never goes below, and the number now.
+    usual: u64
+    now: u64
+    /// More than this isn't tried again.
+    most: u64
+    /// When `now` last changed. What requests from before it tell isn't about this number.
+    since: u64
+    /// How long the pages of this round took, in nanoseconds.
+    round: Vec<u64> = []
+    /// The usual time of a page with the usual number at once, 0 before it is known.
+    usual_time: u64 = 0
+    /// The bytes of the pictures that aren't requests yet, and of the requests that wait.
+    drawn: u64 = 0
+    waiting: u64 = 0
+    /// For the averages: how many pages became requests, and the bytes of their pictures and requests.
+    pages: u64 = 0
+    all_drawn: u64 = 0
+    all_waiting: u64 = 0
+}
+
+const MOST_REQUESTS_AT_ONCE: u64 = 32
+/// With fewer answers, a page that is quick or slow by itself says too much.
+priv const FEWEST_IN_ROUND: u64 = 3
+/// With slower answers, more at once could bring a page near the time after which it is sent again (60 seconds).
+priv const SLOWEST_TO_GROW: u64 = 15000000000
+/// The PNG, its form, and a copy of that for each attempt and for the client: what LiteParse's way held with each picture.
+priv const COPIES: u64 = 4
+/// The request and the client's copy.
+priv const COPIES_NOW: u64 = 2
+/// What a waiting request is counted as: those two, and room for what its thread is only about to give back.
+priv const COPIES_KEPT: u64 = 5
+
+fn RequestPace.new(usual: u64, most: u64) -> RequestPace {
+    RequestPace { usual, now: usual, most: std.num.max(most, usual), since: 0 }
+}
+
+/// Whether there is memory to draw one more page than the usual number.
+fn RequestPace.has_room(p: RequestPace) -> bool {
+    if p.pages == 0 { return false }
+    let (picture, request) = (p.all_drawn / p.pages, p.all_waiting / p.pages)
+    // a page is drawn with four bytes a pixel, twice in LiteParse's way, and its picture has three
+    let had_each = picture + COPIES * request
+    let had = (p.usual - 1) * had_each + std.num.max(picture / 3 * 8, had_each)
+    let one = std.num.max(picture / 3 * 4, picture + COPIES_NOW * request)
+    p.drawn + COPIES_KEPT * p.waiting + one <= had
+}
+
+/// A page was drawn, whose picture has `bytes`.
+fn RequestPace.add_picture(mut p: RequestPace, bytes: u64) { p.drawn += bytes }
+
+/// The picture is gone, and there is a request of `request` bytes.
+fn RequestPace.add_request(mut p: RequestPace, picture: u64, request: u64) {
+    p.drawn = p.drawn.saturating_sub(picture)
+    p.waiting += request
+    p.pages += 1
+    p.all_drawn += picture
+    p.all_waiting += request
+}
+
+fn RequestPace.end_request(mut p: RequestPace, request: u64) { p.waiting = p.waiting.saturating_sub(request) }
+
+/// A request that was sent at `sent` was answered at `now` at the first attempt.
+fn RequestPace.answered(mut p: RequestPace, sent: u64, now: u64) {
+    if sent < p.since { return }
+    p.round.push(now.saturating_sub(sent))
+    if p.round.len() < std.num.max(p.now, FEWEST_IN_ROUND) { return }
+    p.round.sort()
+    let (middle, slowest) = (p.round[p.round.len() / 2], p.round[p.round.len() - 1])
+    p.round = []
+    if p.now == p.usual { p.usual_time = middle }
+    if middle / 7 * 4 > p.usual_time { p.go_back(now) }
+    else if middle / 3 <= p.usual_time / 2 && slowest <= SLOWEST_TO_GROW && p.now < p.most {
+        p.now = std.num.min(p.now * 2, p.most)
+        p.since = now
+    }
+}
+
+/// How many milliseconds after a failure a page is sent again that was one more than LiteParse would have sent: about when another
+/// page is done. `.None` if it wasn't, which leaves all as in LiteParse.
+fn RequestPace.soon(p: RequestPace) -> Option<u64> {
+    if p.now <= p.usual { return .None }
+    .Some(std.num.min(p.usual_time / 800000, 5000))
+}
+
+/// A request that was sent at `sent` was refused, or its connection was dropped or timed out.
+fn RequestPace.failed(mut p: RequestPace, sent: u64, now: u64) { if sent >= p.since { p.go_back(now) } }
+
+priv fn RequestPace.go_back(mut p: RequestPace, now: u64) {
+    p.now = std.num.max(p.now / 2, p.usual)
+    p.most = p.now
+    p.since = now
+    p.round = []
+}
