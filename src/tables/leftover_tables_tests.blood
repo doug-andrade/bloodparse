@@ -62,3 +62,12 @@ test "the numbers of the lines of a manuscript make no table" {
     for i in 0..6u64 { lines.push((100.0 + 24.0 * i.to_f32(), [("the monkeys were awake while they were seen", 100.0), ("${453 + i}", 400.0)])) }
     assert leftover_rows(lines) == []
 }
+
+test "the programmes of two days beside each other make no table" {
+    assert leftover_rows([
+        (100.0, [("12:16 Business News", 72.0), ("12:16 Business News", 300.0)])
+        (114.0, [("12:26 Sport", 72.0), ("12:26 Sport", 300.0)])
+        (128.0, [("12:34 Rural News", 72.0), ("12:40 Worldwatch", 300.0)])
+        (142.0, [("1:06 Afternoons with Jo", 72.0), ("1:06 Matinee", 300.0)])
+    ]) == []
+}
