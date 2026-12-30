@@ -1,0 +1,222 @@
+/// Column names set sideways above a table of `leftover_tables` or `number_tables`, which read no turned text. Not in LiteParse.
+namespace bloodparse;
+
+/// The most space between turned names and the first row below them, in widths of a name's line.
+const MOST_NAME_SPACE: f32 = 4.0
+
+/// A piece of turned text, its place in the page's items and the column it stands above.
+priv struct TurnedName { item: TextItem, at: u64, column: u64 }
+
+/// A cell with its row and the column it starts in.
+priv struct PlacedSpan { row: u64, column: u64, cell: SpanCell }
+
+/// Puts names set sideways above the columns of `t` into its header: into the row above the first filled one, if that has no
+/// text there, or into a row of their own. `items` are the page's, as its lines may have turned text elsewhere. Gives the text of names over the table that belong to no column.
+pub fn add_turned_names(mut t: NumberTable, items: Vec<TextItem>) -> Vec<str> {
+    let .Some(box) = t.block.bbox else { return [] }
+    let names = names_above(box, items)
+    if names.len() < 2 { return [] }
+    let cells = grid_cells(t.block.block)
+    let columns = cells.fold(0u64) { n, c => later_row(n, c.column + c.cell.colspan.to_u64()) }
+    let middles = column_middles(cells, columns, names)
+    if middles.len() < 2 { return [] }
+    for n in mut names {
+        let mid = n.item.x + 0.5 * n.item.width
+        for c in 1..columns { if (middles[c] - mid).abs() < (middles[n.column] - mid).abs() { n.column = c } }
+    }
+    // the first row with text of its own below a name
+    let first: Option<PlacedSpan> = .None
+    for c in cells {
+        if c.cell.colspan != 1 || is_blank(c.cell.text) || c.cell.bbox is .None || !(names.any { n => n.column == c.column }) { continue }
+        if first is .None || (first is .Some(f) && c.row < f.row) { first = .Some(c.clone()) }
+    }
+    let .Some(below) = first else { return [] }
+    let .Some(b) = below.cell.bbox else { return [] }
+    let own: Vec<TurnedName> = []
+    let other: Vec<TurnedName> = []
+    for n in names {
+        let space = b.y - n.item.y - n.item.height
+        let mid = n.item.x + 0.5 * n.item.width
+        let is_over = (middles[n.column] - mid).abs() <= 0.6 * column_step(middles, n.column)
+        if space > -0.5 * n.item.width && space < MOST_NAME_SPACE * n.item.width && is_over { own.push(n.clone()) } else if space > -0.5 * n.item.width { other.push(n.clone()) }
+    }
+    let named: Set<u64> = Set.new()
+    for n in own { named.insert(n.column) }
+    // two sideways words above a wide table are more likely part of a picture
+    if named.len() < 2 || 3 * named.len() < columns || (named.len() == 2 && named.contains(0)) { return [] }
+    // names wider apart than the lines of one don't stand above the columns: they may be those of a chart above
+    for x in own { for y in own {
+        let step = y.item.x - x.item.x
+        if x.column == y.column && step > 1.6 * x.item.width && !(own.any { z => z.item.x > x.item.x && z.item.x < y.item.x }) { return [] }
+    } }
+    let texts: Vec<Option<SpanCell>> = Vec.filled(columns, .None)
+    // lines of a name that reads upwards go to the right, of one that reads downwards to the left
+    own.sort_by { x, y => if reads_down(x.item) { total_cmp(y.item.x, x.item.x) } else { total_cmp(x.item.x, y.item.x) } }
+    for n in own {
+        let place = Rect { x: n.item.x, y: n.item.y, width: n.item.width, height: n.item.height }
+        let c = texts[n.column].clone() ?? SpanCell { text: "" }
+        let own_text = trim_both(n.item.text).to_owned()
+        let text = escape_inline(own_text)
+        c.text = if c.text.is_empty() { text } else { "${c.text} ${text}" }
+        Rect.extend(mut c.bbox, place)
+        c.text_item_indices.push(n.at)
+        texts[n.column] = .Some(c)
+        Rect.extend(mut t.block.bbox, place)
+        t.top = t.top.min(place.y)
+    }
+    put_names(mut t.block.block, cells, texts, below.row)
+    other.map { n => trim_both(n.item.text).to_owned() }
+}
+
+/// The turned text above the first rows of a table or in its header.
+priv fn names_above(box: Rect, items: Vec<TextItem>) -> Vec<TurnedName> {
+    let out: Vec<TurnedName> = []
+    for i in 0..items.len() {
+        let it: view TextItem = items[i]
+        if !is_sideways(it.rotation) || is_blank(it.text) { continue }
+        let mid = it.x + 0.5 * it.width
+        if mid < box.x || mid > box.x + box.width + 2.0 * it.width { continue }
+        if it.y + it.height < box.y - MOST_NAME_SPACE * it.width || it.y > box.y + box.height { continue }
+        out.push(TurnedName { item: items[i].clone(), at: i, column: 0 })
+    }
+    out
+}
+
+priv fn reads_down(it: TextItem) -> bool {
+    let r = it.rotation.rem_euclid(360.0)
+    r < 180.0
+}
+
+/// The cells of a table with their places. What a cell to the left or above covers is left out.
+priv fn grid_cells(block: Block) -> Vec<PlacedSpan> {
+    let out: Vec<PlacedSpan> = []
+    match block {
+        .Table { header, rows } => {
+            let all = table_rows(header.clone(), rows.clone())
+            for r in 0..all.len() {
+                for c in 0..all[r].len() {
+                    let from: view Cell = all[r][c]
+                    out.push(PlacedSpan { row: r, column: c, cell: SpanCell { text: from.text.clone(), bbox: from.bbox, text_item_indices: from.text_item_indices.clone() } })
+                }
+            }
+        }
+        .MergedTable { rows, .. } => {
+            // how many rows further down each column is covered
+            let covered: Vec<u64> = []
+            for r in 0..rows.len() {
+                let c: u64 = 0
+                for cell in rows[r] {
+                    while c < covered.len() && covered[c] > r { c += 1 }
+                    out.push(PlacedSpan { row: r, column: c, cell: cell.clone() })
+                    for _ in 0..cell.colspan.to_u64() {
+                        while covered.len() <= c { covered.push(0) }
+                        covered[c] = r + cell.rowspan.to_u64()
+                        c += 1
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The middle of each column by its cells with text, or by the names between its neighbours if it has none. Empty if fewer than
+/// two columns have text.
+priv fn column_middles(cells: Vec<PlacedSpan>, columns: u64, names: Vec<TurnedName>) -> Vec<f32> {
+    let sides: Vec<Option<Rect>> = Vec.filled(columns, .None)
+    for c in cells {
+        if c.cell.colspan != 1 || is_blank(c.cell.text) { continue }
+        if c.cell.bbox is .Some(b) { Rect.extend(mut sides[c.column], b) }
+    }
+    let known = Vec.from_fn(columns) { c => c }.filter { c => sides[c] is .Some(_) }
+    if known.len() < 2 { return [] }
+    Vec.from_fn(columns) { c =>
+        if sides[c] is .Some(_) { return middle_across(sides[c]) }
+        let b: u64 = 1
+        while b + 1 < known.len() && known[b] < c { b += 1 }
+        let (l, r) = (known[b - 1], known[b])
+        // as many names as columns there, not counting further lines of a name
+        let between: Vec<f32> = []
+        for n in names {
+            let mid = n.item.x + 0.5 * n.item.width
+            if sides[l] is .Some(x) && mid > x.x + x.width + 0.5 * n.item.width && sides[r] is .Some(y) && mid < y.x - 0.5 * n.item.width && !(between.any { m => (m - mid).abs() < 1.3 * n.item.width }) { between.push(mid) }
+        }
+        if c > l && c < r && between.len() == r - l - 1 {
+            between.sort_by { x, y => total_cmp(x, y) }
+            return between[c - l - 1]
+        }
+        middle_across(sides[l]) + (middle_across(sides[r]) - middle_across(sides[l])) * (c.to_f32() - l.to_f32()) / (r.to_f32() - l.to_f32())
+    }
+}
+
+/// The space from the middle of a column to that of the nearest other.
+priv fn column_step(middles: Vec<f32>, c: u64) -> f32 {
+    let step = std.f32.INFINITY
+    if c > 0 { step = step.min(middles[c] - middles[c - 1]) }
+    if c + 1 < middles.len() { step = step.min(middles[c + 1] - middles[c]) }
+    step
+}
+
+/// Writes `texts`, one for each column, into the row above `below`, or into a new one there.
+priv fn put_names(mut block: Block, cells: Vec<PlacedSpan>, texts: Vec<Option<SpanCell>>, below: u64) {
+    let is_free = below > 0 && Vec.from_fn(texts.len()) { c => c }.all { c => texts[c] is .None || (cells.any { g => is_blank_above(g, c, below) }) }
+    let new: Option<Block> = match block {
+        .Table { header, rows } => {
+            let all = table_rows(header.clone(), rows.clone())
+            let row = Vec.from_fn(texts.len()) { c => if texts[c] is .Some(s) { Cell { text: s.text.clone(), bbox: s.bbox, text_item_indices: s.text_item_indices.clone() } } else { Cell.of("") } }
+            if is_free {
+                for c in 0..row.len() { if texts[c] is .Some(_) { row[c].header = all[below - 1][c].header; all[below - 1][c] = row[c].clone() } }
+            } else {
+                if below > 0 { for c in mut row { c.header = true } }
+                let rest = all[below..].to_vec()
+                all.truncate(below)
+                all.push(row)
+                all.append_move(rest)
+            }
+            .Some(Block.Table { header: .Some(all[0].clone()), rows: all[1..].to_vec() })
+        }
+        .MergedTable { rows, header_rows } => {
+            let all = rows.clone()
+            if is_free {
+                for r in 0..below {
+                    let own = cells.filter { g => g.row == r }
+                    for k in 0..own.len() {
+                        if texts[own[k].column] is .Some(s) && is_blank_above(own[k], own[k].column, below) {
+                            all[r][k] = SpanCell { text: s.text.clone(), rowspan: own[k].cell.rowspan, bbox: s.bbox, text_item_indices: s.text_item_indices.clone() }
+                        }
+                    }
+                }
+                .Some(Block.MergedTable { rows: all, header_rows: later_row(header_rows, below) })
+            } else {
+                let is_covered = Vec.filled(texts.len(), false)
+                for r in 0..below {
+                    let own = cells.filter { g => g.row == r }
+                    for k in 0..own.len() {
+                        if r + own[k].cell.rowspan.to_u64() <= below { continue }
+                        all[r][k].rowspan += 1
+                        for c in 0..own[k].cell.colspan.to_u64() { if own[k].column + c < is_covered.len() { is_covered[own[k].column + c] = true } }
+                    }
+                }
+                let row: Vec<SpanCell> = []
+                for c in 0..texts.len() { if !is_covered[c] { row.push(texts[c].clone() ?? SpanCell { text: "" }) } }
+                let rest = all[below..].to_vec()
+                all.truncate(below)
+                all.push(row)
+                all.append_move(rest)
+                .Some(Block.MergedTable { rows: all, header_rows: later_row(header_rows, below) + 1 })
+            }
+        }
+        _ => .None
+    }
+    if new is .Some(b) { block = b }
+}
+
+/// Whether a cell is column `c`'s one right above row `below`, without text.
+priv fn is_blank_above(g: PlacedSpan, c: u64, below: u64) -> bool {
+    g.column == c && g.row < below && g.row + g.cell.rowspan.to_u64() == below && g.cell.colspan == 1 && is_blank(g.cell.text)
+}
+
+priv fn middle_across(box: Option<Rect>) -> f32 { if box is .Some(b) { b.x + 0.5 * b.width } else { 0.0 } }
+
+priv fn later_row(a: u64, b: u64) -> u64 { if a > b { a } else { b } }

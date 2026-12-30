@@ -5,7 +5,7 @@ namespace bloodparse;
 priv fn leftover_rows(lines: [(f32, Vec<(str, f32)>)]) -> Vec<Vec<str>> {
     let page = page_of(lines.to_vec().map { l => pieces_line(l.0, l.1) })
     let found: Vec<NumberTable> = []
-    add_leftover_tables(mut found, page, number_pages(page.projected_lines, 612.0))
+    let _ = add_leftover_tables(mut found, page, number_pages(page.projected_lines, 612.0))
     found.map { t => (plain_rows(t.block.block) ?? []).map { row => std.text.join(row_of_texts(row), " | ") } }
 }
 
@@ -188,4 +188,33 @@ test "a struck word in a cell is marked once" {
     page.text_items[4].strike = true
     let text = render_blocks(blocks_of_page(page, BlockOptions {}), [])
     assert text.contains("| green | ~~elm~~ | south |")
+}
+
+test "a column with the largest number there is doesn't stop the program" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..5u64 { lines.push((100.0 + 14.0 * i.to_f32(), [("18446744073709551615", 72.0), ("Name ${i}", 250.0), ("Town ${i}", 380.0)])) }
+    assert leftover_rows(lines).len() == 1
+}
+
+test "lists are no tables, whatever their marks" {
+    for marks in [["1)", "2)", "3)", "4)"], ["(i.)", "(ii.)", "(iii.)", "(iv.)"], ["(a).", "(b).", "(c).", "(d)."], ["9)", "10)", "11)", "12)"]] {
+        let lines: Vec<(f32, Vec<(str, f32)>)> = []
+        for i in 0..4u64 { lines.push((100.0 + 24.0 * i.to_f32(), [(marks[i].clone(), 72.0), ("By delivery of items or in writing", 120.0)])) }
+        assert leftover_rows(lines) == []
+    }
+}
+
+test "a list beside other text and one with marks on two levels are no tables" {
+    assert leftover_rows([
+        (100.0, [("•", 72.0), ("Commuting", 90.0), ("Account fees paid", 300.0)])
+        (114.0, [("•", 72.0), ("Licenses", 90.0), ("to a bank are not", 300.0)])
+        (128.0, [("•", 72.0), ("Fines", 90.0), ("part of this.", 300.0)])
+        (142.0, [("•", 72.0), ("Losses", 90.0), ("Club dues", 300.0)])
+    ]) == []
+    assert leftover_rows([
+        (100.0, [("(a)", 72.0), ("Either party may end this agreement", 160.0)])
+        (124.0, [("(i)", 110.0), ("Upon thirty days of notice", 160.0)])
+        (148.0, [("(ii)", 110.0), ("Upon sixty days of notice", 160.0)])
+        (172.0, [("(b)", 72.0), ("The seller may end it at once", 160.0)])
+    ]) == []
 }

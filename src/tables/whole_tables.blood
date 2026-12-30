@@ -103,7 +103,7 @@ priv struct TextReading { rows: Vec<Vec<PlacedCell>>, columns: u64, cost: f32, l
 priv struct PlacedCell { from: u64, to: u64, lines: Vec<Vec<u64>> }
 
 /// The words of a page that are in its blocks, and what was tried so far.
-priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [] }
+priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [], is_old: bool = false }
 
 /// A reading with the lines drawn there, and how much was tried for it.
 priv struct SeenReading { reading: TextReading, rules: Vec<Rule>, looks: u64 }
@@ -496,7 +496,7 @@ priv fn unevenness(first: Vec<Option<f32>>, last: Vec<f32>, side: u64, high: f32
 }
 
 /// The rows that cost least: from which height to before which each goes. The lines of a cell stand at most `step` apart, and the
-/// cells of a row at one `side`. With `fixed`, the rows end there. `cut` words apart cost the same in each way. Rows that can't cost
+/// cells of a row at one `side`, or anywhere for 3. With `fixed`, the rows end there. `cut` words apart cost the same in each way. Rows that can't cost
 /// less than `most` aren't looked for further: the cost is then infinite, or no less than that.
 priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixed: Option<Vec<u64>>, cut: u64 = 0, most: f32 = std.f32.INFINITY) -> (f32, Vec<(u64, u64)>) {
     let (n, m, high) = (t.mids.len(), t.columns, t.high)
@@ -591,7 +591,7 @@ priv fn best_rows(mut page: WholePage, t: TextLevels, side: u64, step: f32, fixe
                     cost += COST_SPAN * spans
                 }
                 cost += COST_LONG_ROW * (least - 1).to_f32() * filled.to_f32() * (if filled > 1 { 1.0 } else { 0.5 }) * (if is_ruled { 0.4 } else { 1.0 })
-                if filled > 1 && e > i && cost < best[e + 1] {
+                if side < 3 && filled > 1 && e > i && cost < best[e + 1] {
                     let off = unevenness(first, last, side, high)
                     // the names above may stand otherwise than the rows
                     if i == 0 { for s in 0..3u64 { off = off.min(unevenness(first, last, s, high)) } }
@@ -642,7 +642,7 @@ priv fn cells_of_row(t: TextLevels, from: u64, to: u64) -> Vec<PlacedCell> {
 }
 
 /// Reads the words in a box as a table, in the way that costs least, and no more than `most_cost` for each line.
-priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3, most_cost: f32 = std.f32.INFINITY) -> Option<TextReading> {
+priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3, most_cost: f32 = std.f32.INFINITY, column_cost: f32 = std.f32.INFINITY) -> Option<TextReading> {
     let own = page.own.filter { w => is_word_in(page.words[w], box) }
     if own.len() < 6 || own.len() > MOST_WHOLE_WORDS { return .None }
     let rules = page.rules.filter { r => r.at > box.top - 3.0 && r.at < box.bottom + 3.0 }
@@ -673,10 +673,25 @@ priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3, most_c
             let placed = placed_pieces(page.words, lines, gutters, high, page.space)
             let cuts = placed.len() - pieces
             let t = text_levels(page.words, placed, gutters.len() + 1, high, rules)
+            let limit = most_cost.min(column_cost + LEFT_COLUMN_COST * (t.columns - 2).to_f32()) * lines.len().to_f32()
+            // what is looked at with any step and side
+            let looks: u64 = 0
+            for i in 0..t.mids.len() { looks += (std.num.min(t.mids.len(), i + MOST_ROW_LINES) - i) * t.columns }
             for step in t.steps {
+                // no side costs less than the rows do however uneven they stand
+                let bound = if best is .Some(b) { b.0.min(limit) } else { limit }
+                if bound < std.f32.INFINITY && page.looks + 3 * looks <= MOST_WHOLE_LOOKS {
+                    let before = page.looks
+                    let (least_cost, _) = best_rows(mut page, t, 3, step, .None, cuts, bound)
+                    page.looks = before
+                    if !is_less(least_cost, bound) {
+                        page.looks += 3 * looks
+                        continue
+                    }
+                }
                 for side in 0..3u64 {
                     if page.looks > MOST_WHOLE_LOOKS { return .None }
-                    let most = if best is .Some(b) { b.0 } else { most_cost * lines.len().to_f32() }
+                    let most = if best is .Some(b) { b.0.min(limit) } else { limit }
                     let (cost, rows) = best_rows(mut page, t, side, step, .None, cuts, most)
                     if (best.is_some() || most < std.f32.INFINITY) && !is_less(cost, most) { continue }
                     best = .Some((cost, rows, levels.len()))
@@ -1032,7 +1047,7 @@ priv fn table_of_reading(page: WholePage, r: TextReading, items: Vec<TextItem>, 
         let row = Vec.from_fn(r.columns) { _ => Cell {} }
         for c in r.rows[k] {
             let cell = Cell {}
-            for l in with_raised_last(page.words, c.lines) { append_cell(mut cell, cell_of_words(page.words, l)) }
+            for l in if page.is_old { c.lines.clone() } else { with_raised_last(page.words, c.lines) } { append_cell(mut cell, cell_of_words(page.words, l)) }
             if cell.text.ends_with("....") { cell.text = without_last_dots(cell.text) }
             let last = if k == 0 && (r.rows[k].len() > 1 || c.from > 0) { c.to } else { c.from }
             for i in c.from..=last { row[i] = cell.clone() }
@@ -1202,7 +1217,7 @@ priv fn parts_lines(page: WholePage, f: BetterReading, owners: Map<u64, u64>) ->
 }
 
 /// The tables of text of a page, each read again as a whole where that is clearly better than the pieces that were found.
-pub fn read_tables_whole(move blocks: Vec<PositionedBlock>, page: ParsedPage, words: Vec<PageWord>) -> Vec<PositionedBlock> {
+pub fn read_tables_whole(move blocks: Vec<PositionedBlock>, page: ParsedPage, words: Vec<PageWord>, is_old: bool = false) -> Vec<PositionedBlock> {
     let all = table_pieces(blocks)
     if !(all.any { t => t.numbers.to_f32() < MOST_NUMBERS * t.filled.to_f32() }) || blocks.len() > MOST_BLOCKS_BESIDE { return blocks }
     // what is in no block was left out on purpose, such as the running title
@@ -1220,7 +1235,7 @@ pub fn read_tables_whole(move blocks: Vec<PositionedBlock>, page: ParsedPage, wo
     if own.len() < 6 { return blocks }
     let (space, number_space) = usual_spaces(words, own)
     let (rules, down) = whole_rules(page.graphics)
-    let state = WholePage { words: words.clone(), own, space, number_space, lines: [], rules, down, looks: 0 }
+    let state = WholePage { words: words.clone(), own, space, number_space, lines: [], rules, down, looks: 0, is_old }
     state.lines = pieces_of_words(state, state.own)
     let found: Vec<BetterReading> = []
     for t in 0..all.len() {
