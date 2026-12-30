@@ -13,7 +13,7 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`), RTF files, and OpenDocument texts and spreadsheets
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`, `.ppt`), RTF files, and OpenDocument texts and spreadsheets
 (`.odt`, `.ott`, `.ods`, `.ots`) are read straight from the file for Markdown and text, without LibreOffice and in milliseconds.
 
 JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
@@ -67,8 +67,11 @@ their own, then comments with who wrote them.
 The number and date of each slide are left out, and a footer comes only once. Hidden slides are left out with a note that says so,
 and so are hidden shapes; `--include-hidden` reads both.
 
+Files of PowerPoint 97 to 2003 (`.ppt`) are read the same way. Those of PowerPoint 95 and before, and those with a password, still go to LibreOffice.
+Charts and equations in them are pictures.
+
 ### All others
-LibreOffice makes a PDF of other OpenDocument files, and of CSV and older PowerPoint files first, as in LiteParse. Install it with
+LibreOffice makes a PDF of other OpenDocument files, of CSV files and of Office files of 1995 and before first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.

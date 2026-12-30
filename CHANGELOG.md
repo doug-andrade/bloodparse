@@ -6,6 +6,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Changed
+- **Files of PowerPoint 97 to 2003 (`.ppt`) are read directly for Markdown and text,** without LibreOffice, as `.pptx` files are. Titles, lists
+  with their bullets and numbers, tables, links, speaker notes and comments are kept. A typical file takes 0.002 s where it took 0.45, and one of 2.6 MB 0.013 s where it took 5.
+  `--office-reader libreoffice` gives what it gave before
 - **Files of Word 97 to 2003 (`.doc`) are read directly for Markdown and text,** without LibreOffice, as `.docx` files are. Headings, lists
   with their numbers, tables, links, notes, comments and text boxes are kept. A typical file takes 0.002 s where it took 0.41, and one of 6 MB 0.02 s where it took 19.
   `--office-reader libreoffice` gives what it gave before

@@ -507,7 +507,8 @@ fn read_old_office(file: [u8], options: OfficeOptions) -> OfficeDocument fails {
     // Office puts a file with a password into such a file
     if compound.entry("EncryptedPackage").is_some() { fail .Unreadable("the file is protected by a password") }
     if compound.entry("WordDocument") is .Some(entry) { return read_old_word(file, compound, entry, options)? }
-    let .Some(entry) = compound.entry("Workbook") else { fail .Unreadable("the file has no document of Word or workbook of Excel 97 to 2003") }
+    if compound.entry("PowerPoint Document") is .Some(entry) { return read_old_slides(file, compound, entry, options)? }
+    let .Some(entry) = compound.entry("Workbook") else { fail .Unreadable("the file has no document of Word, workbook of Excel or slides of PowerPoint 97 to 2003") }
     let held = std.bytes.Bytes.new()
     let d = compound.stream(file, entry, mut held)?
     let book = open_old_workbook(d)?
