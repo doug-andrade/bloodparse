@@ -27,7 +27,7 @@ It needs this once. No password or token of npm or PyPI is stored:
 - **Homebrew**: a pair of keys (`ssh-keygen -t ed25519 -N "" -f tap`). The public one is a deploy key of `homebrew-tap` with write
   access, the private one the secret `HOMEBREW_TAP_KEY` of the environment `release`. Then delete both files
 - **npm**, settings of each of the three packages, "Trusted Publisher": GitHub Actions, `doug-andrade`, `bloodparse`, `release.yml`,
-  environment `release`, with `npm publish` allowed
+  environment `release`, with `npm publish` allowed. Do it right before a release: it expires unless something is published within 2 days
 - **PyPI**, the project's page "Publishing": the same owner, repository, file and environment
 
 What follows are the same steps by hand.
