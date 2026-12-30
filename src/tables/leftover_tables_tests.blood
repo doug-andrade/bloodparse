@@ -171,3 +171,11 @@ test "a few high rows of a text are no table" {
     assert !is_other_text(rows, 3, 2.0, 8)
     assert !is_other_text(rows, 3, 1.5, 9)
 }
+
+test "the marks of a list at the end are no column" {
+    let rows: Vec<Vec<Cell>> = []
+    for name in ["How to take it", "Who should not", "What to look for"] { rows.push([Cell { text: name.clone() }, Cell { text: "•" }]) }
+    assert is_other_text(rows, 2, 0.5)
+    rows[1][1].text = "yes"
+    assert !is_other_text(rows, 2, 0.5)
+}

@@ -192,6 +192,9 @@ priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 
     if (all.count { c => (rows.count { row => ends_with_page(row[c].text) }) * 2 > rows.len() }) > 1 { return true }
     // a register, with the pages of its entries
     if (rows.count { row => row.any { c => is_page_reference(c.text) } }) * 3 > rows.len() { return true }
+    // the marks of a list whose texts stand beside the table
+    let ends = rows.map { row => row[columns - 1].text.clone() }.filter { t => !is_blank(t) }
+    if ends.len() > 2 && (ends.all { t => trim_both(t) == "•" }) { return true }
     if columns == 4 && has_marks(rows, 0) && has_marks(rows, 2) { return true }
     if columns > 2 { return false }
     // two lists beside each other, such as programmes with the time before each entry
