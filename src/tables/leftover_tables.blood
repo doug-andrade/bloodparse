@@ -167,7 +167,7 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     // a word has about six characters, also in writing without spaces
     let words = chars.to_f32() / 6.0 / cells.to_f32()
     let (share, line_cost) = (flows.to_f32() / std.num.max(ends, 1).to_f32(), r.cost / r.lines.to_f32())
-    (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.4) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
+    (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
 }
 
 /// Whether a line ends a sentence or a part of one.

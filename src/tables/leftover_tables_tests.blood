@@ -46,3 +46,19 @@ test "names with a colon and what they stand for are no table" {
         (142.0, [("Product:", 72.0), ("Group health", 200.0)])
     ]) == []
 }
+
+test "the title of a table is cut off" {
+    assert leftover_rows([
+        (86.0, [("March", 72.0), ("Annals", 200.0), ("Page 11", 340.0)])
+        (100.0, [("Table 2. The people who hold an office in each of the towns", 72.0)])
+        (114.0, [("Name", 72.0), ("Office", 200.0), ("Town", 340.0)])
+        (128.0, [("Jo Smith", 72.0), ("President", 200.0), ("Portland", 340.0)])
+        (142.0, [("Al Jones", 72.0), ("Director", 200.0), ("San Mateo", 340.0)])
+    ]) == [["Name | Office | Town", "Jo Smith | President | Portland", "Al Jones | Director | San Mateo"]]
+}
+
+test "the numbers of the lines of a manuscript make no table" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..6u64 { lines.push((100.0 + 24.0 * i.to_f32(), [("the monkeys were awake while they were seen", 100.0), ("${453 + i}", 400.0)])) }
+    assert leftover_rows(lines) == []
+}
