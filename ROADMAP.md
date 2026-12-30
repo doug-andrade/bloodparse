@@ -350,7 +350,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       through its hidden command `serve`. About 7,400 calls gave what LiteParse's packages give, field by field
       (`scripts/compare_packages.py`), but for five made-up PDFs whose results differ on purpose. Left out: `models`;
       [packages/README.md](packages/README.md) has the smaller differences. For Linux from glibc 2.28 on, with an archive,
-      an install script and a Homebrew formula ([docs/releasing.md](docs/releasing.md)). Released as 0.1.0
+      an install script and a Homebrew formula ([docs/releasing.md](docs/releasing.md)). Released as 0.1.0 and 0.1.1
 - [x] A test on real documents: the 510 contracts of CUAD (9,348 pages, almost all digital). Text, JSON, Markdown, with and
       without OCR, and the extras equalled LiteParse's on every one. Two faults that both had are fixed here since, see
       [DIFFERENCES.md](DIFFERENCES.md): typed contracts shown as code, and clause numbers stuck to their titles. 98 old

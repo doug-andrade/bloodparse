@@ -3,13 +3,19 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.1.1 - 2026-12-30
 
 ### Added
 - `BloodParse` is the main name of the class in the Python, Node and browser packages. `LiteParse` keeps working: it is the same
   class
 - A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
   JSON output and in the packages. Before, the rest was left out without a word
+
+### Changed
+- **More pages at once go to an OCR server (`--ocr-server-url`) by default.** The number begins as before, with one for each processor core
+  but one, and doubles up to 32 while the server answers as fast as at first and no more memory is needed. It goes back when the server
+  slows down or refuses a page. If yours limits or bills by the number of requests at a time, `--num-workers` keeps a fixed one. The
+  Python and Node packages always have a fixed number
 
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac
@@ -19,31 +25,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Speed
 - The package for the browser is smaller: 11.9 MB in place of 13.5, or 3.9 in place of 4.3 compressed with Brotli
-
-### Speed
 - Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from
   6.9 to 3.3, with the same output. Long scans with stored text take 10 to 15% less with PDFium
-
-### Speed
 - Less memory with the built-in OCR on Linux: 10% over 70 real PDFs, and up to 20% for a paper of 15 pages, for 3% more processor time
-
-### Speed
 - Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
   5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
-
-### Speed
 - Pages on which only some text has no meaning, such as the letters of one font, take the built-in OCR less time, on some a quarter of
   what it was: it leaves out lines whose text the page keeps anyway. The output is the same
-
-### Different from LiteParse
-- An OCR server gets more pages at once than LiteParse sends, while it answers as fast as before and no more memory is needed
-  than for LiteParse's number. `--num-workers` keeps a number fixed
-
-### Speed
 - Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
   page is drawn while the server reads
-
-### Speed
 - The Python and Node packages make the text items of a page only when they are asked for. Several PDFs to Markdown at once in
   Python (`pool_size`) take about half the time, and the calling program needs about half the memory
 
