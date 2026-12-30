@@ -23,7 +23,7 @@ priv struct DelimitedScan {
 priv const MOST_FIELDS: u64 = 16384
 /// The separator is judged by the first records only.
 priv const RECORDS_JUDGED: u64 = 100
-/// Where two fit as well, the first is taken: commas are also in numbers and sentences.
+/// In the order in which they are tried. Commas come last, as they are also in numbers and sentences.
 priv const SEPARATORS: [u8; 4] = ['\t', ';', '|', ',']
 
 /// Whether the file with this name has values with separators between them.
@@ -39,7 +39,11 @@ priv fn DelimitedScan.next(mut s: DelimitedScan, d: [u8], mut fields: Vec<Field>
     while true {
         if fields.len() == MOST_FIELDS { fail .Unreadable("a line of the file has more than $MOST_FIELDS values") }
         let from = s.at
-        let quoted = !s.plain_quotes && from < d.len() && d[from] == '"'
+        // some programs write a space after each comma
+        let first = from
+        while first < d.len() && d[first] == ' ' { first += 1 }
+        let quoted = !s.plain_quotes && first < d.len() && d[first] == '"'
+        if quoted { from = first }
         let i = from
         let raw = false
         if quoted {
@@ -124,7 +128,7 @@ priv fn has_quote(v: [u8]) -> bool {
 /// The separator with which most of the first records have the same number of values, more than one.
 priv fn separator_of(d: [u8]) -> u8 fails { OfficeError } {
     let best: u8 = ','
-    let most: u64 = 0
+    let (most, width): (u64, u64) = (0, 0)
     let fields: Vec<Field> = []
     for separator in SEPARATORS {
         let s = DelimitedScan { separator }
@@ -137,13 +141,30 @@ priv fn separator_of(d: [u8]) -> u8 fails { OfficeError } {
         let same: u64 = 0
         for i in 0..counts.len() {
             same = if i > 0 && counts[i] == counts[i - 1] { same + 1 } else { 1 }
-            if same > most {
+            // where two fit as many records, the one that makes more values of them; of `item1,a;b` it is the comma
+            let wins = same > most || same == most && (if separator == ',' { counts[i] >= width && best != '\t' && !commas_in_values(d) } else { counts[i] > width })
+            if wins {
                 best = separator
                 most = same
+                width = counts[i]
             }
         }
     }
     best
+}
+
+/// Whether the commas of the first lines may all belong to numbers and sentences, such as "1,5" and "Smith, John".
+priv fn commas_in_values(d: [u8]) -> bool {
+    let lines: u64 = 0
+    for i in 0..d.len() {
+        if d[i] == '\n' {
+            lines += 1
+            if lines == RECORDS_JUDGED { return true }
+        }
+        if d[i] != ',' || i + 1 < d.len() && d[i + 1] == ' ' { continue }
+        if !(i > 0 && std.text.is_ascii_digit(d[i - 1]) && i + 1 < d.len() && std.text.is_ascii_digit(d[i + 1])) { return false }
+    }
+    true
 }
 
 @inline
@@ -164,12 +185,11 @@ priv struct DelimitedTable {
     values: u64 = 0
 }
 
-/// Goes through the file once for the shape of its tables, so that writing them needs no memory for the values.
-priv fn delimited_tables(d: [u8], separator: u8, from: u64) -> Vec<DelimitedTable> fails { OfficeError } {
-    let out: Vec<DelimitedTable> = []
-    let s = DelimitedScan { separator, at: from }
-    let fields: Vec<Field> = []
-    let gap = true
+/// Finds the shape of the next table, so that writing it needs no memory for its values. `s` stops where the one after it
+/// starts. Only one at a time is known, as a file can have millions.
+priv fn next_table(d: [u8], mut s: DelimitedScan, mut fields: Vec<Field>) -> Option<DelimitedTable> fails { OfficeError } {
+    let out: Option<DelimitedTable> = .None
+    let gap = false
     while true {
         let at = s.at
         if !s.next(d, mut fields)? { break }
@@ -181,20 +201,23 @@ priv fn delimited_tables(d: [u8], separator: u8, from: u64) -> Vec<DelimitedTabl
             }
         }
         if values == 0 {
-            gap = true
+            gap = out.is_some()
             continue
         }
         // an empty line in the middle of a table, or at the end of a file that was put together, doesn't start another
-        if out.is_empty() || (gap && fields.len() != out[out.len() - 1].used.len() && last >= out[out.len() - 1].used.len()) || (gap && fields.len() == 1 && out[out.len() - 1].used.len() > 1) {
-            out.push(DelimitedTable { from: at })
+        let t = out ?? DelimitedTable { from: at }
+        let width = t.used.len()
+        if gap && (fields.len() != width && last >= width || fields.len() == 1 && width > 1) {
+            s.at = at
+            return .Some(t)
         }
         gap = false
-        let t = out.len() - 1
-        while out[t].used.len() < fields.len() { out[t].used.push(false) }
-        for i in 0..fields.len() { if !is_blank_field(d, fields[i]) { out[t].used[i] = true } }
-        if values == 1 && last == 0 && out[t].titles == out[t].records { out[t].titles += 1 }
-        out[t].records += 1
-        out[t].values += values
+        while t.used.len() < fields.len() { t.used.push(false) }
+        for i in 0..fields.len() { if !is_blank_field(d, fields[i]) { t.used[i] = true } }
+        if values == 1 && last == 0 && t.titles == t.records { t.titles += 1 }
+        t.records += 1
+        t.values += values
+        out = .Some(t)
     }
     out
 }
@@ -206,7 +229,7 @@ fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> Offic
     let document = OfficeDocument { total_pages: 1 }
     let held: Vec<u8> = []
     let known = is_utf8(data)
-    if !known { held = to_utf8(data, mut document.notes)? }
+    if !known { held = if is_mostly_utf8(data) { without_bad_bytes(data, mut document.notes) } else { to_utf8(data, mut document.notes)? } }
     let d = if known { data } else { held.view_of() }
     for c in d { if c == 0 { fail .Unreadable("the file isn't text") } }
     let from: u64 = if d.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 }
@@ -220,8 +243,12 @@ fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> Offic
     let out = std.bytes.Bytes.new()
     let scratch = std.bytes.Bytes.new()
     let fields: Vec<Field> = []
-    for t in delimited_tables(d, sep, from)? {
-        let s = DelimitedScan { separator: sep, at: t.from }
+    let ahead = DelimitedScan { separator: sep, at: from }
+    while true {
+        // a quote without an end is looked for once only
+        let plain_quotes = ahead.plain_quotes
+        let .Some(t) = next_table(d, mut ahead, mut fields)? else { break }
+        let s = DelimitedScan { separator: sep, at: t.from, plain_quotes }
         // the width of a table of titles only is one
         let width: u64 = 0
         for u in t.used { if u { width += 1 } }
@@ -271,6 +298,28 @@ fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> Offic
 }
 
 priv fn is_utf8(d: [u8]) -> bool { (try std.text.from_utf8_slice(d)) is .Ok(_) }
+
+/// Whether at least half of what isn't ASCII are letters in UTF-8: a file that was cut within one, or put together. In other
+/// encodings hardly any are.
+priv fn is_mostly_utf8(d: [u8]) -> bool {
+    let (good, bad): (u64, u64) = (0, 0)
+    let i: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        i += 1
+        if c < 0x80 { continue }
+        let more: u64 = if c >= 0xC2 && c < 0xE0 { 1 } else if c >= 0xE0 && c < 0xF0 { 2 } else if c >= 0xF0 && c < 0xF5 { 3 } else { 0 }
+        let end = i + more
+        while i < end && i < d.len() && d[i] >= 0x80 && d[i] < 0xC0 { i += 1 }
+        if more > 0 && i == end { good += 1 } else { bad += 1 }
+    }
+    good > 0 && good >= bad
+}
+
+priv fn without_bad_bytes(d: [u8], mut notes: Vec<str>) -> Vec<u8> {
+    notes.push("some bytes of the file aren't UTF-8, and show as \u{FFFD}")
+    std.bytes.of_str(std.text.from_utf8_lossy(d))
+}
 
 /// UTF-16 says so at its start. What is neither is most likely from Excel, which saves in the code page of the system.
 priv fn to_utf8(d: [u8], mut notes: Vec<str>) -> Vec<u8> fails { OfficeError } {

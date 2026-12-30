@@ -20,7 +20,8 @@ test "quotes may hold separators, line ends and quotes" {
     let csv = "a,b\r\n\"x, y\",\"1\r\n2\"\r\n\"say \"\"hi\"\"\",<b>|\r\n"
     assert as_markdown(csv) == "| a | b |\n|---|---|\n| x, y | 1<br>2 |\n| say \"hi\" | \\<b>\\| |\n"
     assert as_text(csv) == "a\tb\nx, y\t1 2\nsay \"hi\"\t<b>|\n"
-    // text after the closing quote belongs to the value
+    // text after the closing quote belongs to the value, and spaces before the first don't
+    assert as_text("1, \"x, y\", 3\n4,  5\\\" ,6\n") == "1\tx, y\t3\n4\t5\\\"\t6\n"
     assert as_text("a,b\n\"x\"y\"z,2\n") == "a\tb\nxy\"z\t2\n"
 }
 
@@ -38,6 +39,10 @@ test "the separator is found" {
     assert as_text("a|b\nx, y|2\n") == "a\tb\nx, y\t2\n"
     assert as_text("a\tb\nx, y\t2\n") == "a\tb\nx, y\t2\n"
     assert as_text("sep=|\r\na|b,c\r\n") == "a\tb,c\n"
+    // as many of both
+    assert as_text("item1,a;b\nitem2,c;d\n") == "item1\ta;b\nitem2\tc;d\n"
+    assert as_text("a;b;c;1\t2\n") == "a\tb\tc\t1 2\n"
+    assert as_text("Smith, John;42\nDoe, Jane;7\n") == "Smith, John\t42\nDoe, Jane\t7\n"
     // the name of the file says it
     assert read_values(b"x, y\n1, 2\n", false, true) == "x, y\n1, 2\n"
     // none
@@ -56,6 +61,10 @@ test "text of a CSV file in other encodings" {
     assert read_values(b"a;Stra\xDFe\n1;\x80 5\n", false, false) == "a\tStraße\n1\t€ 5\n"
     let old: Result<OfficeDocument, OfficeError> = try read_delimited(b"a;\xDF\n", false, OfficeOptions {})
     assert old is .Ok(d) && d.notes == ["the file isn't in UTF-8, so its letters were read as Windows-1252"]
+    // a file that was cut within a letter, and one that was put together
+    assert read_values(b"caf\xC3\xA9,1\nna\xC3\xAFve,2\n\xC3", false, false) == "café\t1\nnaïve\t2\n\u{FFFD}\n"
+    let mixed: Result<OfficeDocument, OfficeError> = try read_delimited(b"\xC3\xA9,\xE9\n", false, OfficeOptions {})
+    assert mixed is .Ok(m) && m.notes == ["some bytes of the file aren't UTF-8, and show as \u{FFFD}"]
     assert read_values(b"a\0b\n", false, false) == "error: the file isn't text"
     assert read_values(b"PK\x03\x04", false, false) == "error: the file isn't a list of values, but a package"
 }
@@ -83,4 +92,13 @@ test "CSV files are read directly for Markdown and text" {
         let r = parse_office("a.csv", b"a,b\n", LiteParseConfig { output_format: .Text, quiet: true })?
         assert r is .Some(p) && p.total_pages == 1 && p.pages[0].text == "a\tb\n"
     }
+}
+
+test "a file of very many tables needs memory for one at a time" {
+    let many = std.bytes.Bytes.new()
+    for _ in 0..2000u64 { many.push_str("a\n\na,b\n\n") }
+    // a quote without an end, which is looked for once
+    many.push_str("\"")
+    let text = read_values(many.view_of(), false, false)
+    assert text.starts_with("a\n\na\tb\n\na\n\na\tb\n") && text.split("\n").len() > 7000
 }
