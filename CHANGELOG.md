@@ -3,7 +3,7 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.1.2 - 2026-12-30
+## 0.2.0 - 2026-12-30
 
 ### Added
 - Excel files whose formulas have no saved results, as scripts write them: common formulas, such as SUM, IF and VLOOKUP, are worked

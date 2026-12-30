@@ -7,7 +7,7 @@ namespace bloodparse;
 
 /// Part of every name, so a new version of this program, whose engines may read otherwise, starts anew.
 /// `ocr_cache_tests.blood` checks that it is the version in package.blood.
-priv const CACHE_VERSION: str = "0.1.2"
+priv const CACHE_VERSION: str = "0.2.0"
 
 /// Which engine reads, as far as the files' names have to tell.
 pub enum OcrReader {
