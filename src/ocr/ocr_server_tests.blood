@@ -124,9 +124,10 @@ test "with the usual number of pages at once, a failing server gets the usual at
     }
 }
 
-test "a page more than usual that is refused keeps its attempts" {
+/// How many requests a page makes whose server always answers with `status`, where there are more at once than usual.
+priv fn requests_among_more(status: u16) -> u64 {
     provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
-        http.ClientStubCtrl.on_post("/ocr", 503, "")
+        http.ClientStubCtrl.on_post("/ocr", status, "")
         let health = OcrServerHealth.new()
         let grown = RequestPace.new(3, 32)
         for _ in 0..3u64 { grown.answered(0, 1000) }
@@ -134,8 +135,53 @@ test "a page more than usual that is refused keeps its attempts" {
         let pace = std.sync.Mutex.new<RequestPace>(grown)
         std.sys.Clock.Test.advance(std.time.millis(1))
         let _ = asked_at_pace(pace, health)
-        assert http.ClientStubCtrl.request_count() == 11 && health.most_at_once.load(.SeqCst) == 3
-        let _ = std.sync.Mutex.into_inner(move pace)
+        assert health.most_at_once.load(.SeqCst) == 3
+        let last = std.sync.Mutex.into_inner(move pace)
+        assert last.turns == 0 && last.now == 3
+        http.ClientStubCtrl.request_count()
+    }
+}
+
+test "a page that a server refuses among more than usual is sent again as LiteParse would" {
+    for status in [429u16, 503] { assert requests_among_more(status) == 11 }
+    // those that LiteParse sends once get one more
+    for status in [529u16, 501, 520] { assert requests_among_more(status) == 2 }
+}
+
+test "a page that is sent while more are still on their way is sent again, also after the number fell" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        http.ClientStubCtrl.on_post("/ocr", 529, "")
+        for (others, requests) in [(3u64, 2u64), (2, 1)] {
+            http.ClientStubCtrl.clear_requests()
+            let p = RequestPace.new(3, 32)
+            for _ in 0..others { let _ = p.begin() }
+            let pace = std.sync.Mutex.new<RequestPace>(p)
+            let _ = std.tasks.for_n_bounded(2, 2) { i =>
+                // the others end while the page waits
+                if i == 0 { let _ = asked_at_pace(pace, OcrServerHealth.new()) } else { for _ in 0..others { pace.with { mut q => q.end() } } }
+            }
+            let _ = std.sync.Mutex.into_inner(move pace)
+            assert http.ClientStubCtrl.request_count() == requests
+        }
+    }
+}
+
+test "a page that is refused for itself is sent once, and doesn't slow the others" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(no_server()) } {
+        let health = OcrServerHealth.new()
+        let grown = RequestPace.new(3, 32)
+        for _ in 0..3u64 { grown.answered(0, 1000) }
+        let pace = std.sync.Mutex.new<RequestPace>(grown)
+        std.sys.Clock.Test.advance(std.time.millis(1))
+        for status in [400u16, 413] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.clear_requests()
+            http.ClientStubCtrl.on_post("/ocr", status, "")
+            assert asked_at_pace(pace, health).starts_with("HTTP status client error ($status")
+            assert http.ClientStubCtrl.request_count() == 1
+        }
+        let last = std.sync.Mutex.into_inner(move pace)
+        assert last.turns == 0 && last.now == 6
     }
 }
 

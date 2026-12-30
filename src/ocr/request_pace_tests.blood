@@ -49,28 +49,39 @@ test "single slow pages don't count" {
     assert p.after_round(mut clock, [0.3, 2.0, 0.3, 0.3, 0.3, 0.3]) == 12
 }
 
-test "after refusals the number is what it was before, for good" {
+test "after a failure the number is LiteParse's, for good" {
     let (p, clock) = (RequestPace.new(3, 32), 0u64)
     let _ = p.after_round(mut clock, [1.0, 1.0, 1.0])
     assert p.after_round(mut clock, Vec.filled<f64>(6, 1.0)) == 12
     let sent = clock
-    // many of the same moment count once
-    for _ in 0..5u64 { p.failed(sent, sent + 10) }
-    assert p.now == 6
-    clock += 20
-    for _ in 0..5u64 { assert p.after_round(mut clock, Vec.filled<f64>(6, 1.0)) == 6 }
-    p.failed(clock, clock)
-    p.failed(clock + 1, clock + 1)
+    p.failed(sent + 10)
     assert p.now == 3 && p.most == 3
+    clock += 20
+    for _ in 0..5u64 { assert p.after_round(mut clock, Vec.filled<f64>(6, 1.0)) == 3 }
 }
 
-test "a page is sent again soon only if it was more than the usual number" {
-    let (p, clock) = (RequestPace.new(3, 32), 0u64)
-    assert p.soon().is_none()
+test "a failure counts as one among more pages if there were more at any time since the page was sent" {
+    let (p, clock) = (RequestPace.new(3, 32), 1u64)
+    assert !p.failed_among_more(clock)
+    let early = clock
     let _ = p.after_round(mut clock, [1.0, 1.0, 1.0])
-    assert p.soon() == .Some(1250)
-    p.failed(clock, clock)
-    assert p.soon().is_none()
+    // sent as one of three, but answered beside more
+    assert p.failed_among_more(early) && p.failed_among_more(clock)
+    p.failed(clock)
+    assert p.failed_among_more(early) && p.failed_among_more(clock - 1)
+    assert !p.failed_among_more(clock)
+}
+
+test "a page that failed waits until there are fewer than LiteParse's number" {
+    let p = RequestPace.new(2, 32)
+    assert [p.begin(), p.begin(), p.begin(), p.begin()] == [false, false, true, true]
+    assert !p.begin_again()
+    p.end()
+    p.end()
+    assert !p.begin_again()
+    p.end()
+    assert p.begin_again()
+    assert p.turns == 2 && !p.begin_again()
 }
 
 /// How many requests wait when there is no more memory for another picture.
