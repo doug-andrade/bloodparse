@@ -168,3 +168,15 @@ test "objects are found when they are held without other streams" {
         assert held_with(data, whole).bytes == data
     }
 }
+
+test "a stream whose length another object says is left out but for its last bytes, wherever parts of the file are read" {
+    for line_break in ["", "\n", "\r\n"] {
+        // the stream lies in the first part, over its end, and in the second. The word behind it is cut in two, too
+        for pad in [9000u64, 23_000, 23_620, 23_625, 23_630, 23_635, 23_640, 24_000, 32_700, 32_768] {
+            let data = pdf_of(["<< /Type /Catalog /Pages 2 0 R /Other (${filled(pad, "x")}) >>", "<< /Type /Pages /Kids [] /Count 0 >>", "<< /Length 4 0 R >>\nstream\n${filled(9000, "y")}${line_break}endstream", "9000", stream_of(filled(9000, "w"))])
+            let from = std.bytes.find(data, 0, data.len(), b"yyy")
+            let h = held_with(data, [])
+            assert h.cuts.any { c => c.from == from && c.len == 9000 + line_break.len() - 2 }
+        }
+    }
+}

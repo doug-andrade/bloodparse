@@ -169,9 +169,9 @@ priv fn stream_end<E>(d: [u8], from: u64, start: u64, length: u64, size: u64, mu
         if ends_stream(part.view_of()).is_some() { return .Some(start + length) }
     }
     let i = std.bytes.find(d, from, d.len(), b"endstream")
+    let to = if i < d.len() { start + (i - from) } else { (picture_end<E>(start + (d.len() - from).saturating_sub(8), 0, size, mut part, read)?)? }
     // Without the last two bytes, as only the length would tell whether they are a line break in front of the word or the stream's own
-    if i < d.len() { return .Some(start + std.num.max(i - from, 2) - 2) }
-    picture_end<E>(start + (d.len() - from).saturating_sub(8), 0, size, mut part, read)?
+    .Some(std.num.max(to, start + 2) - 2)
 }
 
 /// Puts the streams that were left out at `which` of `cuts`, in their order, back into `bytes`: makes room for them there, as zeros. Gives
