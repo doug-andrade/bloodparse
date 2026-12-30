@@ -3,12 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Speed
-- On Linux, `batch-parse` reads small files at once by itself in folders of 300 files or more, for 2 to 4 MB more memory. 500 PDFs of a
-  few pages to Markdown took 0.8 s in place of 2.3 on 4 cores. Folders of longer files take as long as before
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed
