@@ -141,9 +141,11 @@ priv fn whole_webp_chunks(data: [u8]) -> Vec<u8> {
 /// How many bits red, green, blue and alpha have in a BMP file that was read. More than 8 count as 8.
 priv fn bmp_sample_bits(data: [u8]) -> [u32; 4] {
     if std.bytes.load_u32_le(data, 14) < 40 { return [8, 8, 8, 8] }
-    if std.bytes.load_u32_le(data, 30) != 3 { return if std.bytes.load_u16_le(data, 28) == 16 { [5, 5, 5, 8] } else { [8, 8, 8, 8] } }
+    // 3 has masks for the bits of the colours, and 6 also one for alpha, whatever the header's size
+    let compression = std.bytes.load_u32_le(data, 30)
+    if compression != 3 && compression != 6 { return if std.bytes.load_u16_le(data, 28) == 16 { [5, 5, 5, 8] } else { [8, 8, 8, 8] } }
     let out: [u32; 4] = [8, 8, 8, 8]
-    for i in 0..(if std.bytes.load_u32_le(data, 14) >= 56 { 4u64 } else { 3 }) {
+    for i in 0..(if compression == 6 || std.bytes.load_u32_le(data, 14) >= 56 { 4u64 } else { 3 }) {
         let bits = std.bytes.load_u32_le(data, 54 + 4 * i).popcount()
         if bits > 0 { out[i] = std.num.min(bits, 8) }
     }

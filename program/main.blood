@@ -5,7 +5,7 @@ priv const WEB_CLIENT: http.ClientReactorConfig = http.ClientReactorConfig { all
 
 pub fn main() -> u8 {
     provide { std.Unsafe } {
-        provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(WEB_CLIENT), Pdfium, Resvg, Tesseract, OnnxCalls, CallerWatch, DrawGuard, LargeBlocks, BatchMemory } {
+        provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited, http.Client.Reactor(WEB_CLIENT), Pdfium, Resvg, Tesseract, OnnxCalls, CallerWatch, DrawGuard, LargeBlocks, BatchMemory } {
             let _ = DrawGuard.start()
             provide { OnnxRuntime.Library(named_onnx_library(), named_shared_threads()), PageDrawing.Guarded } { run(std.os.args()) }
         }

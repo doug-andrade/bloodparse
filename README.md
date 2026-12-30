@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/doug-andrade/bloodparse/releases/latest"><img src="docs/images/badge-version.svg" alt="Version 0.2.0"></a>
-  <a href="https://blood-lang.org"><img src="docs/images/badge-blood.svg" alt="Written in Blood 0.0.26"></a>
+  <a href="https://blood-lang.org"><img src="docs/images/badge-blood.svg" alt="Written in Blood 0.0.28"></a>
   <a href="#blood-types"><img src="docs/images/badge-reads.svg" alt="Reads PDF, scans and Office files"></a>
   <a href="#blood-work"><img src="docs/images/badge-speed.svg" alt="How long 121 pages take to become text, with OCR off"></a><br>
   <a href="#quick-start"><img src="docs/images/badge-systems.svg" alt="Runs on Linux x64 and macOS arm64"></a>

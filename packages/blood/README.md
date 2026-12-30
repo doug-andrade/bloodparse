@@ -1,6 +1,6 @@
 # bloodparse in a Blood project
 
-bloodparse can be a dependency of another Blood project, straight from its Git repository. Blood 0.0.26 has no central
+bloodparse can be a dependency of another Blood project, straight from its Git repository. Blood 0.0.28 has no central
 registry, so a version is a Git tag, such as `v0.2.0`. [sample](sample) is a whole project that does it.
 
 ## What Blood doesn't do for you
@@ -39,7 +39,7 @@ In `package.blood`, with the tag, or with `rev: "..."` and a full commit in its 
 Package {
     name: "sample"
     entry: "sample.main"
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
     deps: [
         Dep {
             name: "bloodparse"
@@ -50,16 +50,16 @@ Package {
         }
     ]
     grants: [
-        Grant { via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["bloodparse", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["bloodparse", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
 
 Then run `blood pkg lock`. Blood asks for each of these permissions, as the package runs LibreOffice for Office files, talks to
-OCR servers and calls C code. Use the same version of Blood, 0.0.26: others may not read this code.
+OCR servers and calls C code. Use the same version of Blood, 0.0.28: others may not read this code.
 
 ## Using it
 
@@ -122,10 +122,12 @@ commit, and read what changed before you move to another.
 
 - **One parse at a time.** PDFium must only be used from one thread, so don't parse in two tasks at once.
 - **An OCR server** (`ocr_server_url`) has to have a public address and `https`, as `bloodparse.Host` has the careful web client of
-  Blood's package `http`. For one on your own machine or network, add `http` to `deps`, with the lines of
-  `blood pkg add http` in place of the grants above. Then provide `http.Client.Reactor(http.ClientReactorConfig { allow_http:
-  true, allow_private_ips: true })` with `std.sys.Host, std.tasks.PoolTasks, http.DnsLookup` and the rest of `Host` in
-  [library.blood](../../src/library.blood).
+  Blood's package `http`. For one on your own machine or network, add `http` and `tls` to `deps`, with the
+  lines that `blood pkg lock` prints in place of the grants above. Then provide `http.Client.Reactor(http.ClientReactorConfig {
+  allow_http: true, allow_private_ips: true })` with `std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, tls.Unaudited` and the
+  rest of `Host` in [library.blood](../../src/library.blood).
+  `tls.Unaudited`, which `bloodparse.Host` has too, is what its name says: nobody has audited it, so don't send documents that
+  matter through it.
 - **OCR** downloads Tesseract's language file the first time, as [docs/usage.md](../../docs/usage.md#ocr) says.
 
 ## Testing it

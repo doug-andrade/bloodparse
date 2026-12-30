@@ -166,6 +166,7 @@ first one, and the page is sent again. Give `--num-workers` for a server
 that should never get more pages at once than that. The packages for Node and Python, and `--jobs`, always give a number.
 
 `--num-workers` also limits how many pages are laid out at once, and read at once by bloodparse's own reader (two at most), without OCR too.
+The built-in OCR never reads more pages at once than there are cores.
 
 **Don't use an `https` server for documents that matter.** Such requests go through the TLS package that comes with
 Blood, whose authors call it unaudited and tell people not to use it in production. A flaw in it could let someone on
