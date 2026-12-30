@@ -87,3 +87,15 @@ test "lettered clauses make no table, but two parties that sign beside each othe
         (142.0, [("Title:", 72.0), ("Title:", 300.0)])
     ]) == [["CORIO, INC. | NORTHWIND, INC.", "By: | By:", "Name: | Name:", "Title: | Title:"]]
 }
+
+test "the labels of a picture beside a column of text make no table" {
+    assert leftover_rows([
+        (100.0, [("k0", 72.0), ("the contacts are fixed so as to change the way they", 200.0)])
+        (112.0, [("k1", 72.0), ("point relative to the tip of the needle and the free", 200.0)])
+        (124.0, [("k2", 72.0), ("path of the carriers is a length that matters in this", 200.0)])
+        (136.0, [("k3", 72.0), ("problem since the way they turn is kept along all of", 200.0)])
+        (148.0, [("k4", 72.0), ("the surface and is bounded from below by the path in", 200.0)])
+        (160.0, [("k5", 72.0), ("the bulk of the same material as was shown before by", 200.0)])
+    ]) == []
+    assert has_formula("$-m_{0}$") && !has_formula("$1.0_{-0.2}$") && !has_formula("$75,000")
+}
