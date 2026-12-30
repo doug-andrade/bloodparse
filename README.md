@@ -29,7 +29,7 @@ account and no cloud. It started as a port of LlamaIndex's [LiteParse](https://g
 
 <!-- The launch film, which GitHub plays. Keep the link bare and alone on its line: in a video tag it gets an address that didn't load for everyone. -->
 
-https://github.com/user-attachments/assets/10ade54d-a52b-4061-9f88-801b06aa2b59
+https://github.com/user-attachments/assets/2a827e82-66f6-482a-aee4-a9bb2b014f3f
 
 ## quick start
 
