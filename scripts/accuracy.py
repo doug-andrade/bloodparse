@@ -444,8 +444,9 @@ def program_mark(command):
 DOUBT = re.compile(r"^\[bloodparse\] warning: .*: OCR (was unsure|could read)", re.M)
 
 
-def run_tool(command, pdf, out):
-    if not out.exists():
+def run_tool(command, pdf, out, with_warnings=False):
+    """What the command gives for the PDF, from `out` if it is there. Results saved before warnings were don't tell of them."""
+    if not out.exists() or with_warnings and "in_doubt" not in json.loads(out.read_text(encoding="utf-8")):
         args = [part.replace("{pdf}", str(pdf)) for part in shlex.split(command)]
         env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
         note, errors = "", ""
@@ -554,7 +555,7 @@ def main():
         folder = work / "outputs" / f"{name}-{program_mark(command)}"
         outs = [folder / pdf.relative_to(work / "sets").with_suffix(".json") for pdf in pdfs]
         with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-            ran = list(pool.map(lambda pair: run_tool(command, *pair), zip(pdfs, outs)))
+            ran = list(pool.map(lambda pair: run_tool(command, *pair, options.warnings and name == "bloodparse"), zip(pdfs, outs)))
         if name == "bloodparse":
             warned = {p for p, r in zip(pdfs, ran) if r.get("in_doubt")}
         failures[name] = {str(p.relative_to(work / "sets")): r["failure"] for p, r in zip(pdfs, ran) if r["failure"]}

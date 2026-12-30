@@ -51,15 +51,15 @@ test "a page with hardly any text is in doubt only if it shows writing" {
 test "writing shows on paper of any shade" {
     for paper in [255u8, 200, 150] {
         let page = sheet(paper)
-        assert !looks_written(page)
+        assert !looks_written(page, [])
         write_lines(mut page, 12, 40)
-        assert looks_written(page)
+        assert looks_written(page, [])
     }
     let color = OcrPixels { data: [], width: 1275, height: 1650, grayscale: false, dpi: 150.0 }
     let page = sheet(230)
     write_lines(mut page, 12, 40)
     for p in page.data { for _ in 0u64..3 { color.data.push(p) } }
-    assert looks_written(color)
+    assert looks_written(color, [])
 }
 
 test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
@@ -70,19 +70,53 @@ test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
     for y in [300u64, 800, 1300] { fill(mut empty, 70, y, 34, 34, 20) }
     fill(mut empty, 0, 820, 1275, 3, 120)
     write_lines(mut empty, 12, 190)
-    assert !looks_written(empty)
+    assert !looks_written(empty, [])
     let photo = sheet(0)
     for i in 0..photo.data.len() { photo.data[i] = (i % 1275 / 8 + i * 7919 % 97).to_u8() }
-    assert !looks_written(photo)
+    assert !looks_written(photo, [])
     let drawing = sheet(255)
     write_lines(mut drawing, 12, 40)
-    assert looks_written(drawing)
+    assert looks_written(drawing, [])
     fill(mut drawing, 100, 1000, 1000, 500, 60)
-    assert !looks_written(drawing)
+    assert !looks_written(drawing, [])
     for size in [0u32, 1, 9, 200] {
         let data: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64(), 0u8)
-        assert !looks_written(OcrPixels { data, width: size, height: size, grayscale: true, dpi: 150.0 })
+        assert !looks_written(OcrPixels { data, width: size, height: size, grayscale: true, dpi: 150.0 }, [])
     }
+}
+
+/// A word in large letters, and what an engine read there.
+priv fn write_title(mut image: OcrPixels, confidence: f32) -> OcrResult {
+    for n in 0u64..28 { fill(mut image, 100 + n * 38, 700, 14, 70, 40) }
+    OcrResult { text: "PART TWO", bbox: [100.0, 700.0, 1140.0, 770.0], confidence }
+}
+
+test "a title that was read is no writing left unread" {
+    let page = sheet(230)
+    let title = write_title(mut page, 0.95)
+    assert looks_written(page, [])
+    assert !looks_written(page, [title.clone()])
+    // the engine wasn't sure of it
+    title.confidence = 0.6
+    assert looks_written(page, [title.clone()])
+    // the rest of the page wasn't read
+    title.confidence = 0.95
+    write_lines(mut page, 8, 40)
+    assert looks_written(page, [title.clone()])
+    // a box that reaches outside the picture, as from a careless engine
+    title.bbox = [-50.0, -9.0, 99999.0, 99999.0]
+    assert !looks_written(page, [title.clone()])
+}
+
+test "frames, ruled paper and an empty table are no writing" {
+    let page = sheet(230)
+    for i in 0u64..20 { fill(mut page, 100, 150 + i * 60, 1075, 3, 40) }
+    assert !looks_written(page, [])
+    for i in 0u64..6 { fill(mut page, 100 + i * 214, 150, 3, 1143, 40) }
+    assert !looks_written(page, [])
+    // what is written between the lines counts
+    write_lines(mut page, 12, 40)
+    assert looks_written(page, [])
 }
 
 test "the pages that OCR couldn't read are named" {

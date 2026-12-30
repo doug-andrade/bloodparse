@@ -93,8 +93,9 @@ packages' results, as for [damaged files](#damaged-files):
 
 - "OCR was unsure of much of the text, so many words may be wrong": Tesseract read most of the page, and its confidence is under 0.85 on
   average. Only the built-in Tesseract gives this, as nobody has tested what the numbers of other engines mean.
-- "OCR could read hardly anything, though the page seems to have writing on it": often a page written by hand. An empty sheet and a
-  photo don't count. An OCR server doesn't give this, as the page's picture is let go of while it reads.
+- "OCR could read hardly anything, though the page seems to have writing on it": often a page written by hand. An empty sheet,
+  ruled paper, a title that was read and a photo don't count, but a map, a drawing or a QR code can get it too.
+  An OCR server doesn't give this, as the page's picture is let go of while it reads.
 
 A page without a warning can still be wrong. Nothing is said of tables and of the order of the text, or of pages whose text comes from
 the file, and `--no-ocr` turns this off. [docs/accuracy.md](accuracy.md#warnings-of-pages-that-were-read-badly) has how many bad pages it finds.

@@ -120,7 +120,7 @@ own.
   or words in a picture that OCR left out.
 - **Nothing is said of tables or of the order.** No simple sign of a wrong table was found: of 47 pages with under half of a table right, a
   missing table, several numbers in one cell or many empty cells showed at most 9, or came as often on good pages.
-- A map or a drawing without words, as the only thing on a page, can get the warning too, and a scan so dark or grainy that no writing
+- A map, a drawing without words or a QR code, as the only thing on a page, can get the warning too, and a scan so dark or grainy that no writing
   stands out gets none.
 
 ## How it is scored
