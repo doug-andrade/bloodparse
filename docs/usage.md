@@ -109,8 +109,9 @@ that has the page's picture (`file`, a PNG) and `language`, and answers with JSO
 
 Without `--num-workers`, the server first gets as many pages at once as in LiteParse: one for each core but one. While it
 answers as fast as with those, the number doubles, up to 32, as far as the memory goes that LiteParse's way would need.
-If the server slows down, refuses a page (such as with status 429 or 503) or drops a connection, the number goes back to
-what worked, at the lowest the first one, and doesn't grow past that again in the run. Give `--num-workers` for a server
+If the server slows down, the number goes back to what worked, at the lowest the first one, and doesn't grow past that again in
+the run. If it refuses a page with status 429 or an error of its own, such as 503 or 529, or drops it, the number goes back to the
+first one, and the page is sent again. Give `--num-workers` for a server
 that should never get more pages at once than that. The packages for Node and Python, and `--jobs`, always give a number.
 
 `--num-workers` also limits how many pages are laid out at once, and read at once by bloodparse's own reader (two at most), without OCR too.
