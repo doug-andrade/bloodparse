@@ -171,6 +171,29 @@ fn PdfFile.opened_file(move f: PdfFile, data: [u8], page_count: u64) -> OpenedFi
     }
 }
 
+/// Where the place `at` of what is held is after `moves` were put in (`make_room`). `at_end` if it is the end of a stream, which may be the
+/// one that was put in.
+priv fn moved_place(moves: [(u64, u64)], at: u64, at_end: bool) -> u64 {
+    let (low, high) = (0u64, moves.len())
+    while low < high {
+        let mid = (low + high) / 2
+        if moves[mid].0 < at || (at_end && moves[mid].0 == at) { low = mid + 1 } else { high = mid }
+    }
+    at + (if low > 0 { moves[low - 1].1 } else { 0 })
+}
+
+/// Puts streams that were left out back into the `bytes` that the file was opened from (`make_room`). They are zeros until they are read.
+fn OpenedFile.make_room(mut o: OpenedFile, mut bytes: Vec<u8>, which: [u64]) {
+    let moves = make_room(mut bytes, mut o.cuts, which)
+    for s in mut o.streams {
+        s.from = moved_place(moves, s.from, false)
+        s.to = moved_place(moves, s.to, true)
+    }
+}
+
+/// The streams that are left out, or their parts at the ends of the file.
+fn OpenedFile.left_out(o: OpenedFile) -> [FileCut] from { o } { o.cuts }
+
 /// Starts to read the file, which `data` is. What this reads is its own, so several can at once.
 fn OpenedFile.worker(o: OpenedFile, data: [u8]) -> PdfFile from { o, data } {
     let own = data[o.from..]
@@ -322,6 +345,18 @@ fn PdfFile.held_end(mut f: PdfFile, at: u64, len: u64) -> u64 fails { Refusal } 
     if n == 0 { return f.held_place(at + len)? }
     let c = f.cuts[n - 1]
     f.held_place(at - c.held + c.from + c.len + len)?
+}
+
+/// Whether nothing of the file was left out.
+fn PdfFile.holds_all(f: PdfFile) -> bool { f.cuts.is_empty() }
+
+/// Which of the parts that aren't held, by its place among them, is all of the `len` bytes of a stream that starts at `from` in `data`. `None` if all of
+/// them are held, `.Some(.None)` if a part of them is.
+fn PdfFile.cut_at(f: PdfFile, from: u64, to: u64, len: u64) -> Option<Option<u64>> {
+    let n = f.cuts_before(from, true)
+    if n >= f.cuts.len() || f.cuts[n].held > to { return .None }
+    let c = f.cuts[n]
+    .Some(if c.held == from && to == from && c.len == len { .Some(n) } else { .None })
 }
 
 /// Refuses what was read from `from` to `to` in `data` if a part between them isn't held.

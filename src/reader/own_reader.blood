@@ -13,7 +13,7 @@ namespace bloodparse;
 pub struct OwnDocument {
     /// Empty if someone else holds the bytes.
     data: Vec<u8>
-    priv opened: OpenedFile
+    opened: OpenedFile
     pages: Vec<FilePage>
     priv labels: Result<PageLabels, Refusal>
     priv right_to_left: Result<bool, Refusal>

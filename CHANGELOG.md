@@ -10,7 +10,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Speed
 - A few pages of a large PDF (`--target-pages`, or `--max-pages` under 100) come much sooner and take less memory: one page of a 32 MB yearbook
-  takes 0.08 s, before 0.78 s, and a quarter of the memory. The file is no longer read from start to end for them
+  takes 0.07 s, before 0.80 s, and a fifth of the memory. The file is no longer read from start to end for them
 - PDFs of more than 8 MB that are mostly pictures, such as papers with photos, are read by bloodparse's own reader too, with the same
   output
 - Less memory on Linux: what PDFium lets go of is given back at once. With OCR, 39 large PDFs took 10% less in all and none took more, and with

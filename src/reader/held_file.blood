@@ -4,6 +4,9 @@
 /// What is left out is only the packed bytes of pictures, and where they were is kept as a `FileCut`. The places that the file itself names,
 /// such as those in its table of contents, are looked up with those (`PdfFile.held_place`). Whatever would need a part that
 /// was left out is a `Refusal`.
+///
+/// Where only a few pages are wanted, nearly all streams are left out like that (`hold_objects`), and those that the pages use are put
+/// back into their places (`make_room`).
 namespace bloodparse;
 
 /// A part of the file that isn't held.
@@ -32,14 +35,16 @@ priv const UNCUT_EDGE: u64 = 8 * 1024
 /// A picture's dictionary is found if it isn't longer.
 priv const LONGEST_PICTURE_DICT: u64 = 4096
 
-/// The file `path` without its pictures. `.TooLarge` if more than `most` bytes would be left, `.None` if it can't be read.
-fn HeldFile.read(path: str, most: u64) -> Option<HeldFile> needs { std.sys.Fs } fails { Refusal } {
+/// The file `path` without its pictures, or with `only_objects` without any stream but those with objects. `.TooLarge` if more than
+/// `most` bytes would be left, `.None` if it can't be read.
+fn HeldFile.read(path: str, most: u64, only_objects: bool = false) -> Option<HeldFile> needs { std.sys.Fs } fails { Refusal } {
     let read = try {
         // as it might be a pipe by now
         let file = std.sys.Fs.open(path, .ReadNonBlock)?
         defer std.sys.Fs.close_quiet(move file)
         let size = std.sys.Fs.size(file)?
-        hold_without_pictures<std.sys.IoError>(size, most, { at, len, mut into => { let _ = std.sys.Fs.read_at(file, at, len, mut into)? } })?
+        if only_objects { hold_objects<std.sys.IoError>(size, most, { at, len, mut into => { let _ = std.sys.Fs.read_at(file, at, len, mut into)? } })? }
+        else { hold_without_pictures<std.sys.IoError>(size, most, { at, len, mut into => { let _ = std.sys.Fs.read_at(file, at, len, mut into)? } })? }
     }
     let .Ok(held) = move read else { return .None }
     let .Some(h) = move held else { fail .TooLarge }
@@ -84,6 +89,120 @@ fn hold_without_pictures<E>(size: u64, most: u64, read: (u64, u64, mut std.bytes
     .Some(move out)
 }
 
+/// Streams that are shorter aren't left out by `hold_objects`.
+priv const SMALLEST_STREAM_CUT: u64 = 128
+/// One that is no longer is held as a whole at the ends of a file.
+priv const LARGE_STREAM: u64 = 1024 * 1024
+
+/// The same without any stream but those that have objects or a table of contents in them. Each stream that is left out is one `FileCut`.
+fn hold_objects<E>(size: u64, most: u64, read: (u64, u64, mut std.bytes.Bytes) -> () fails E) -> Option<HeldFile> fails E {
+    let out = HeldFile { bytes: Vec.with_capacity(std.num.min(size, most) + HELD_PART) }
+    let part = std.bytes.Bytes.new()
+    // what was read and isn't in `out` yet
+    let ahead: Vec<u8> = []
+    let at: u64 = 0
+    // where the next stream is looked for in `ahead`
+    let next: u64 = 0
+    while at < size {
+        part.clear()
+        read(at, std.num.min(HELD_PART, size - at), mut part)?
+        if part.is_empty() { break }
+        ahead.push_bytes(part.view_of())
+        at += part.len()
+        // how much of `ahead` is done with
+        let done: u64 = 0
+        while next < ahead.len() {
+            let d = ahead[done..]
+            let .Some(from) = next_stream(d, next - done) else { break }
+            next = done + from
+            let .Some(facts) = stream_facts(d, from) else { continue }
+            if facts.kind == .ObjectStream || facts.kind == .XrefStream { continue }
+            let start = at - (d.len() - from)
+            // At both ends of the file, a stream is left out only in part, and that is of no use if it is needed
+            let may_split = facts.kind == .Picture || (facts.length ?? 0) > LARGE_STREAM
+            let first = std.num.max(start, UNCUT_EDGE)
+            if (first > start && !may_split) || first >= at { continue }
+            let .Some(to) = stream_end<E>(d, from, start, facts.length ?? 0, size, mut part, read)? else {
+                next = std.u64.MAX
+                break
+            }
+            if to + UNCUT_EDGE > size {
+                to = size.saturating_sub(UNCUT_EDGE)
+                // to look again for each that ends behind here would take long
+                if !may_split || to < first + SMALLEST_STREAM_CUT {
+                    next = std.u64.MAX
+                    break
+                }
+            }
+            if to < first + SMALLEST_STREAM_CUT { continue }
+            out.bytes.push_bytes(d[..from + (first - start)])
+            out.cuts.push(FileCut { from: first, len: to - first, held: out.bytes.len() })
+            if to >= at {
+                at = to
+                done = ahead.len()
+                next = done
+                break
+            }
+            done = ahead.len() - (at - to)
+            next = done
+        }
+        // the dictionary of the next stream may have begun, and so may its word
+        let keep = std.num.max(done, ahead.len() - std.num.min(ahead.len(), LONGEST_PICTURE_DICT + 16))
+        out.bytes.push_bytes(ahead[done..keep])
+        if next != std.u64.MAX { next = std.num.max(next, ahead.len() - std.num.min(ahead.len(), 8)) - keep }
+        ahead.copy_within(0, keep, ahead.len() - keep)
+        ahead.truncate(ahead.len() - keep)
+        if out.bytes.len() > most { return .None }
+    }
+    out.bytes.push_bytes(ahead)
+    .Some(move out)
+}
+
+/// Where in the file the stream ends that starts at `from` in `d` and at `start` in the file. All of `d` is looked through before more is
+/// read, so that many streams next to each other don't have the same part read for each.
+priv fn stream_end<E>(d: [u8], from: u64, start: u64, length: u64, size: u64, mut part: std.bytes.Bytes, read: (u64, u64, mut std.bytes.Bytes) -> () fails E) -> Option<u64> fails E {
+    if length > 0 && length < d.len() - from {
+        if ends_stream(d[from + length..]).is_some() { return .Some(start + length) }
+    } else if length > 0 && length < size - start {
+        part.clear()
+        read(start + length, std.num.min(64, size - start - length), mut part)?
+        if ends_stream(part.view_of()).is_some() { return .Some(start + length) }
+    }
+    let i = std.bytes.find(d, from, d.len(), b"endstream")
+    if i < d.len() { return .Some(start + (i - from)) }
+    picture_end<E>(start + (d.len() - from).saturating_sub(8), 0, size, mut part, read)?
+}
+
+/// Puts the streams that were left out at `which` of `cuts`, in their order, back into `bytes`: makes room for them there, as zeros. Gives
+/// where each was before and how long all are up to and with it.
+fn make_room(mut bytes: Vec<u8>, mut cuts: Vec<FileCut>, which: [u64]) -> Vec<(u64, u64)> {
+    let moves: Vec<(u64, u64)> = []
+    let more: u64 = 0
+    for i in which {
+        more += cuts[i].len
+        moves.push((cuts[i].held, more))
+    }
+    let end = bytes.len()
+    bytes.append_move(Vec.filled(more, 0u8))
+    let k = moves.len()
+    while k > 0 {
+        k -= 1
+        bytes.copy_within(moves[k].0 + more, moves[k].0, end - moves[k].0)
+        end = moves[k].0
+        more = if k > 0 { moves[k - 1].1 } else { 0 }
+    }
+    let left: Vec<FileCut> = []
+    let next: u64 = 0
+    for i in 0..cuts.len() {
+        if next < which.len() && which[next] == i {
+            next += 1
+            more += cuts[i].len
+        } else { left.push(FileCut { held: cuts[i].held + more, ..cuts[i] }) }
+    }
+    cuts = move left
+    moves
+}
+
 /// Where the bytes of the first stream start whose word is found from `from` on, if they are held.
 priv fn next_stream(d: [u8], from: u64) -> Option<u64> {
     let i = from
@@ -101,6 +220,12 @@ priv fn next_stream(d: [u8], from: u64) -> Option<u64> {
 
 /// How long the picture whose bytes start at `from` says it is, 0 if another object says that. `.None` if it is no picture.
 priv fn picture_length(d: [u8], from: u64) -> Option<u64> {
+    let facts = stream_facts(d, from)?
+    if facts.kind == .Picture { .Some(facts.length ?? 0) } else { .None }
+}
+
+/// What the dictionary says of the stream whose bytes start at `from`, if there is one in front of them.
+priv fn stream_facts(d: [u8], from: u64) -> Option<DictFacts> {
     let word = from - (if d[from - 2] == '\r' { 8 } else { 7 })
     let first = word - std.num.min(word, LONGEST_PICTURE_DICT)
     let i = word
@@ -110,8 +235,7 @@ priv fn picture_length(d: [u8], from: u64) -> Option<u64> {
         let head = d[..word]
         let (end, facts) = read_value(head, skip_space(head, i + 1))
         let .At(to) = end else { return .None }
-        if facts.kind != .Picture || skip_space(head, to) != word { return .None }
-        return .Some(facts.length ?? 0)
+        return if skip_space(head, to) == word { .Some(facts) } else { .None }
     }
     .None
 }

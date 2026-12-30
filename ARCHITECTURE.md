@@ -139,8 +139,10 @@ that from 32 parts of 32 KB, before anything large is held: in a part with text 
 and the number of its pages checked. One worker reads a light file, and it forgets fonts and all else that it keeps after every 128 pages. After a change to these numbers, measure
 the peak memory with both readers, on papers with pictures, maps and scans too.
 
-Where fewer than 100 pages are asked for, such a file of up to 48 MB may be held whatever number of pages it has (`most_held_for_few`): going through it
-for damage and PDFium's bookkeeping take more memory than that.
+Where fewer than 100 pages are asked for, our reader first holds only the objects of such a file, with no streams but those that have objects in
+them (`hold_objects`), and then reads the streams that the pages use into it (`has_sound_pages`), up to 1 MB. The time and memory for a few pages
+then depend on those pages, not on the file. If their streams are larger, as with very detailed drawings, PDFium reads the pages of such a
+file. In a file of any size, streams larger than that are looked into beside the reading (`LargeStreams`), as unpacking them first would take time.
 
 With `auto`, PDFium then opens the file and reads the pages that are left. With `blood` that is an error, which names the first such
 page and the reason. `own_reader_lacks` says which options need PDFium for every page, such as those for annotations, form fields and

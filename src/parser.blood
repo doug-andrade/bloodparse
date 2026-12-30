@@ -275,11 +275,14 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         // without PDFium, so it can run beside it
         let scan: Option<PdfScan> = .None
         let first: Option<Result<ReadDocument, ParseError>> = .None
-        if !repaired && opens_with_sound_pages(input, config, mut open) {
+        let found = if repaired { PagesFound.Odd } else { opens_with_sound_pages(input, config, mut open) }
+        if found is .Sound {
             // the rest of the file doesn't matter
             first = .Some(try read_document(input, original, repaired, config, net.is_some(), range, Set.new(), mut open))
         } else { scope {
-            let check: std.tasks.Task<Option<PdfScan>, std.tasks.NoError> = fork { checked_pages(original, config) }
+            let check: std.tasks.Task<Option<PdfScan>, std.tasks.NoError> = fork {
+                if found is .Heavy(l) && l.are_sound(original) { Option.None<PdfScan> } else { checked_pages(original, config) }
+            }
             first = .Some(try read_document(input, original, repaired, config, net.is_some(), range, Set.new(), mut open))
             scan = std.tasks.Task.join_ok(move check)
         } }
@@ -574,26 +577,32 @@ priv fn ReadPages.add_own_pages(mut r: ReadPages, move pages: Vec<ExtractedPage>
     r.complexity.sort_by { a, b => a.page_number.cmp(b.page_number) }
 }
 
-/// Whether only a few pages are wanted and our own reader finds all that they use to be sound. What it opened stays in `open`.
-priv fn opens_with_sound_pages(input: PdfInput, config: LiteParseConfig, mut open: OpenDocument) -> bool needs { std.sys.Fs } {
-    if config.pdf_reader == .Pdfium || open.own.is_some() { return false }
-    let .Ok(targets) = (try target_pages(config)) else { return false }
-    if !wants_few_pages(targets, config.max_pages) { return false }
-    if input is .Bytes(data) && data.len() > MOST_SHARED_BYTES { return false }
-    let opened = try OwnFile.open(input, config, if config.pdf_reader == .Blood { MOST_OWN_BYTES } else { most_held_for_few(input) })
-    match move opened {
-        .Ok(.Some(f)) => {
-            let is_sound = f.has_sound_pages(input, targets, config.max_pages, PageOptions.from_config(config).struct_nodes)
-            open.own = .Some(.Ok(move f))
-            is_sound
-        }
-        // it needn't be tried again
-        .Err(why) => {
-            open.own = .Some(.Err(why))
-            false
-        }
-        .Ok(.None) => false
-    }
+/// Whether only a few pages are wanted and our own reader finds all that they use to be sound. What it opened stays in `open`, but
+/// not of a large file that is `Heavy`: PDFium reads that.
+priv fn opens_with_sound_pages(input: PdfInput, config: LiteParseConfig, mut open: OpenDocument) -> PagesFound needs { std.sys.Fs } {
+    if config.pdf_reader == .Pdfium || open.own.is_some() { return .Odd }
+    let .Ok(targets) = (try target_pages(config)) else { return .Odd }
+    if !wants_few_pages(targets, config.max_pages) { return .Odd }
+    if input is .Bytes(data) && data.len() > MOST_SHARED_BYTES { return .Odd }
+    // if our reader has to do it alone, it does as with more pages
+    let is_large = config.pdf_reader != .Blood && input is .File(_) && input.len() > MOST_SHARED_FILE_BYTES
+    // most files that were cut short needn't be read for this
+    if is_large && !input.ends_with_table() { return .Odd }
+    let found = open.find_sound_pages(input, config, targets, is_large)
+    // what was held for it isn't needed any more
+    if is_large && !(found is .Sound) { let _ = std.mem.trim_heap() }
+    found
+}
+
+/// The same for the pages `targets`. Of a large file only what they use is read, and that is kept only if they are sound.
+priv fn OpenDocument.find_sound_pages(mut open: OpenDocument, input: PdfInput, config: LiteParseConfig, targets: Option<Set<u32>>, is_large: bool) -> PagesFound needs { std.sys.Fs } {
+    let opened = try OwnFile.open(input, config, if is_large { MOST_OBJECT_BYTES } else { MOST_OWN_BYTES }, is_large)
+    let .Ok(.Some(f)) = move opened else { return .Odd }
+    let found = f.has_sound_pages(input, targets, config.max_pages, PageOptions.from_config(config).struct_nodes)
+    // a large one is of no use without what the pages use
+    if found is .Sound || !is_large { open.own = .Some(.Ok(move f)) }
+    else if found is .Heavy(_) { open.own = .Some(.Err(.TooLarge)) }
+    found
 }
 
 /// What our own reader finds, `.None` if the file is damaged or something is asked for that needs PDFium. That is an error if
