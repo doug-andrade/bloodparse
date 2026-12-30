@@ -1002,6 +1002,29 @@ priv fn without_last_dots(text: str) -> str {
     from_chars(cs.view_of()[..end])
 }
 
+/// The lines of a cell, with small raised words such as an exponent at the end of the line that they stand above. By height alone
+/// they come before it.
+priv fn with_raised_last(words: Vec<PageWord>, lines: Vec<Vec<u64>>) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let k: u64 = 0
+    while k < lines.len() {
+        if k + 1 < lines.len() && lines[k].len() == 1 && !lines[k + 1].is_empty() {
+            let (mark, below): (view PageWord, view PageWord) = (words[lines[k][0]], words[lines[k + 1][lines[k + 1].len() - 1]])
+            let high = below.bottom - below.top
+            if mark.bottom - mark.top < 0.8 * high && mark.bottom > below.top + 0.1 * high && mark.x >= below.right - 0.3 * high && mark.x < below.right + high {
+                let line = lines[k + 1].clone()
+                line.push(lines[k][0])
+                out.push(line)
+                k += 2
+                continue
+            }
+        }
+        out.push(lines[k].clone())
+        k += 1
+    }
+    out
+}
+
 /// The table that a reading makes. A name of the first row over several columns is in each of them.
 priv fn table_of_reading(page: WholePage, r: TextReading, items: Vec<TextItem>, has_header: bool) -> Option<PositionedBlock> {
     let rows: Vec<Vec<Cell>> = []
@@ -1009,7 +1032,7 @@ priv fn table_of_reading(page: WholePage, r: TextReading, items: Vec<TextItem>, 
         let row = Vec.from_fn(r.columns) { _ => Cell {} }
         for c in r.rows[k] {
             let cell = Cell {}
-            for l in c.lines { append_cell(mut cell, cell_of_words(page.words, l)) }
+            for l in with_raised_last(page.words, c.lines) { append_cell(mut cell, cell_of_words(page.words, l)) }
             if cell.text.ends_with("....") { cell.text = without_last_dots(cell.text) }
             let last = if k == 0 && (r.rows[k].len() > 1 || c.from > 0) { c.to } else { c.from }
             for i in c.from..=last { row[i] = cell.clone() }

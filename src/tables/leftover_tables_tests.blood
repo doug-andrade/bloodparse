@@ -130,3 +130,12 @@ test "the middle of numbers in any order" {
     assert median_of_all([1.0, 1.0, 1.0, 1.0]) == 1.0
     assert median_of_all(Vec.from_fn(101) { k => ((k * 37) % 101).to_f32() }) == 50.0
 }
+
+priv fn small_word(x: f32, right: f32, top: f32, bottom: f32) -> PageWord { PageWord { x, right, top, bottom, space: 3.0, text: "x", is_value: false, is_bold: false, line: 0, span: 0, item: .None } }
+
+test "a small raised letter comes after its line" {
+    let words: Vec<PageWord> = [small_word(100.0, 110.0, 6.0, 12.0), small_word(80.0, 100.0, 9.0, 19.0), small_word(20.0, 78.0, 9.0, 19.0)]
+    assert with_raised_last(words, [[0], [2, 1]]) == [[2, 1, 0]]
+    // a small word above the start of a line stays above it
+    assert with_raised_last([small_word(20.0, 30.0, 6.0, 12.0), words[1].clone()], [[0], [1]]) == [[0], [1]]
+}
