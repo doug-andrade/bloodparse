@@ -471,6 +471,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         let all = if left.is_empty() { [] } else { aligned_tables_of(left) }
         let more = all.filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) && !is_list_table(t) }
         found.append_move(more)
+        if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
         for i in 0..found.len() { take_leaders(mut found[i], parts[0].words, true) }
         add_last_lines(mut found, parts[0])
         learned.found.append_move(take_better_grids(mut found, lines, page, rules, parts[0].words, gutter))
@@ -505,7 +506,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let is_known = found.is_empty() && tables.is_empty()
     let out = if is_known && before is .Some(b) { b } else { classify_lines(lines, page, rules, options.image_mode, gutter, tables, mut seen) }
     if !found.is_empty() {
-        out = without_emptied_rows(out, found)
+        out = without_emptied_rows(out, found, options.old_tables)
         // a line drawn between the page and its number
         if footers.len() > known_footers && !out.is_empty() && out[out.len() - 1].block is .HorizontalRule { out.truncate(out.len() - 1) }
     }

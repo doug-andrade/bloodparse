@@ -231,3 +231,32 @@ test "lines set further in below others are no second column of running text" {
         assert runs_in_columns(words, lines, LineStretch { from: 0, to: 40, cuts: 0 }, 10.0) == is_text
     }
 }
+
+test "rows of many columns far apart are one table, with names set in the middle and one of two lines" {
+    assert leftover_rows([
+        (92.0, [("Patent", 375.0)])
+        (100.0, [("Filed", 65.0), ("Title", 160.0), ("Region", 264.0), ("Number", 375.0), ("Who", 480.0)])
+        (138.0, [("28-Apr", 60.0), ("Test of a device", 140.0), ("Japan", 260.0), ("2007-01", 370.0), ("Chen, Kim", 470.0)])
+        (176.0, [("24-Apr", 60.0), ("Line generator", 140.0), ("Spain", 260.0), ("2007-02", 370.0), ("Chuang, Lu", 470.0)])
+        (214.0, [("30-Oct", 60.0), ("Shift registers", 140.0), ("Japan", 260.0), ("2006-29", 370.0), ("Huang, Mu", 470.0)])
+    ]) == [["Filed | Title | Region | Patent Number | Who", "28-Apr | Test of a device | Japan | 2007-01 | Chen, Kim", "24-Apr | Line generator | Spain | 2007-02 | Chuang, Lu", "30-Oct | Shift registers | Japan | 2006-29 | Huang, Mu"]]
+}
+
+test "lines of two columns of set text stand apart, those of a table don't" {
+    let set: Vec<Vec<TextPiece>> = []
+    for k in 0..20u64 { set.push([piece(50.0, 300.0, 12.0 * k.to_f32()), piece(320.0, 570.0, 12.0 * k.to_f32())]) }
+    let all = LineStretch { from: 0, to: 20, cuts: 0 }
+    assert stand_apart(set, all, 310.0, 10.0) && !stand_apart(set, LineStretch { from: 0, to: 8, cuts: 0 }, 310.0, 10.0)
+    for k in 0..4u64 { set[3 * k].push(piece(305.0, 315.0, 36.0 * k.to_f32())) }
+    assert !stand_apart(set, all, 310.0, 10.0)
+    // shifted by a third of a line, with short texts
+    let shifted: Vec<Vec<TextPiece>> = []
+    for k in 0..25u64 {
+        shifted.push([piece(50.0, 90.0 + k.to_f32(), 12.0 * k.to_f32())])
+        shifted.push([piece(320.0, 360.0 + k.to_f32(), 12.0 * k.to_f32() + 4.0)])
+    }
+    assert stand_apart(shifted, LineStretch { from: 0, to: 50, cuts: 0 }, 310.0, 10.0)
+    let cells: Vec<Vec<TextPiece>> = []
+    for k in 0..20u64 { cells.push([piece(50.0, 90.0 + 3.0 * k.to_f32(), 12.0 * k.to_f32()), piece(320.0, 360.0, 12.0 * k.to_f32())]) }
+    assert !stand_apart(cells, all, 310.0, 10.0)
+}

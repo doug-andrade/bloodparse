@@ -43,6 +43,11 @@ const MOST_CELL_WIDTH: f32 = 14.0
 const LONE_LINE: f32 = 1.6
 /// The most tables to fill in on a page.
 const MOST_FORMS: u64 = 20
+/// How far lines in two columns of a page may be shifted against each other, in heights of the letters, and in how many lines that tells.
+const MOST_SHIFT: f32 = 0.8
+const LEAST_SHIFTED_LINES: u64 = 40
+/// How many lines tell that both sides are columns of set text.
+const LEAST_SET_LINES: u64 = 12
 /// How many lines are too few to look for columns of running text before they are read.
 const LEAST_RUNNING_LINES: u64 = 20
 /// How often lines are parted again.
@@ -73,21 +78,60 @@ priv fn line_stretches(lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>)
         }
         // a line on its own above, such as the head of the page
         let from = if last > i + 3 && lines[i].len() == 2 && (lines[i + 1].len() == 1 || lines[i + 2].len() > 3) && step_below(lines, i) > LONE_LINE * step_below(lines, i + 1).max(step_below(lines, i + 2)) { i + 1 } else { i }
+        if from == i && last > i && i > 0 && has_first_line_of_name(lines, i, high) && !(taken.any { t => t.top > lines[i - 1][0].mid - high && t.top < lines[i][0].mid }) { from -= 1 }
         out.push(LineStretch { from, to: last + 1, cuts: 0 })
         i = last + 1
     }
     out
 }
 
-/// Whether all pieces of a line, three at least, start where others above it do, from line `from` on.
+/// Whether all pieces of a line, three at least, start where two others above it do, from line `from` on, or one if there are many pieces.
+/// The same if each of them stands below one of as many: names set in the middle of their columns.
 priv fn goes_on_below(lines: Vec<Vec<TextPiece>>, from: u64, k: u64, high: f32) -> bool {
     if lines[k].len() < 3 { return false }
+    if lines[k].len() > 4 && k > from && lines[k - 1].len() == lines[k].len() && (Vec.from_fn(lines[k].len()) { c => c }).all({ c => lines[k][c].x < lines[k - 1][c].right && lines[k - 1][c].x < lines[k][c].right }) { return true }
     for p in lines[k] {
         let same: u64 = 0
         for l in lines.view_of()[std.num.max(from, k - std.num.min(k, 12))..k] { if (l.any { o => (o.x - p.x).abs() < 0.2 * high }) { same += 1 } }
-        if same < 2 { return false }
+        if same < (if lines[k].len() < 5 { 2 } else { 1 }) { return false }
     }
     true
+}
+
+/// Whether the line above line `i` is one short text over one of its many pieces: the first line of a column's name.
+priv fn has_first_line_of_name(lines: Vec<Vec<TextPiece>>, i: u64, high: f32) -> bool {
+    if lines[i].len() < 5 || lines[i - 1].len() != 1 || lines[i][0].mid - lines[i - 1][0].mid > CLOSE_LINES * high + 0.5 { return false }
+    let a = lines[i - 1][0].clone()
+    let end: view TextPiece = lines[i][lines[i].len() - 1]
+    // a title in the middle of the table
+    if a.x <= lines[i][0].right || (a.x + a.right - lines[i][0].x - end.right).abs() < 4.0 * high { return false }
+    let below = lines[i].filter { p => p.x < a.right && a.x < p.right }
+    below.len() == 1 && a.right - a.x < 1.5 * (below[0].right - below[0].x) && ((below[0].x - a.x).abs() < 0.5 * high || (below[0].x + below[0].right - a.x - a.right).abs() < high)
+}
+
+/// Whether the lines on both sides of the space between a page's columns, at `x`, belong to two texts: hardly any goes across, and many on
+/// one side stand a little higher or lower than those on the other, or both sides have many long lines that end at the same edge.
+priv fn stand_apart(lines: Vec<Vec<TextPiece>>, s: LineStretch, x: f32, high: f32) -> bool {
+    let n = s.to - s.from
+    if n < LEAST_SET_LINES { return false }
+    let (shifted, across) = (0u64, 0u64)
+    let (left_end, right_end) = (0.0f32, 0.0f32)
+    for k in s.from..s.to {
+        for p in lines[k] {
+            if p.x < x && p.right > x { across += 1 } else if p.right <= x { left_end = left_end.max(p.right) } else { right_end = right_end.max(p.right) }
+        }
+        // a title of the page, but no more
+        if 20 * across > n + 20 { return false }
+        if k == s.from { continue }
+        let (a, b): (view Vec<TextPiece>, view Vec<TextPiece>) = (lines[k - 1], lines[k])
+        if b[0].mid - a[0].mid < MOST_SHIFT * high && ((a.all { p => p.right <= x } && b.all { p => p.x >= x }) || (b.all { p => p.right <= x } && a.all { p => p.x >= x })) { shifted += 1 }
+    }
+    if n >= LEAST_SHIFTED_LINES && 5 * shifted > n { return true }
+    let (left, right) = (0u64, 0u64)
+    for l in lines.view_of()[s.from..s.to] { for p in l { if p.right - p.x > WIDE_COLUMN * high {
+        if (p.right - left_end).abs() < 0.3 * high { left += 1 } else if (p.right - right_end).abs() < 0.3 * high { right += 1 }
+    } } }
+    4 * left > n && 4 * right > n
 }
 
 priv fn step_below(lines: Vec<Vec<TextPiece>>, k: u64) -> f32 { lines[k + 1][0].mid - lines[k][0].mid }
@@ -543,7 +587,7 @@ priv fn may_join(page: NumberPage, known: Vec<bool>) -> bool {
 
 /// The tables among the words of `page` that aren't `gone`. The boxes `taken` have tables already. Sets `is_open` where lines were read
 /// as a table, whatever came of it.
-priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), least_columns: u64, mut is_open: bool, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = []) -> Vec<NumberTable> {
+priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), least_columns: u64, mut is_open: bool, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = [], gutter: Option<f32> = .None) -> Vec<NumberTable> {
     let has_lines = rules.0.count { r => r.to - r.from > 60.0 } > 1
     if !has_lines && !may_have_more(page, gone, least_columns) { return [] }
     let own: Vec<u64> = []
@@ -583,6 +627,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         // one with three columns has a line with three parts
         if least_columns > 2 && !(lines.view_of()[s.from..s.to].any { l => l.len() >= least_columns }) { continue }
         if s.to < s.from + 2 || (!known.is_empty() && !has_more_beside(lines, s.from, s.to, known)) { continue }
+        if gutter is .Some(x) && stand_apart(lines, s, x, high) { continue }
         if is_long_lines(lines, s, high) || runs_in_columns(page.words, lines, s, high) {
             has_text_columns = true
             // few lines may also have a table
@@ -677,7 +722,7 @@ priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: Numb
     for k in 0..found.len() { for w in found[k].words { owner[w] = .Some(k) } }
     if !may_join(part, owner.map { o => o.is_some() }) { return }
     let is_open = false
-    let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, 3, mut is_open, MOST_JOINED_COST, owner.map { o => o.is_some() })
+    let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, 3, mut is_open, MOST_JOINED_COST, owner.map { o => o.is_some() }, gutter.map { move g => g.x })
     let keep = Vec.filled(found.len(), true)
     let add: Vec<NumberTable> = []
     for t in more {
@@ -839,7 +884,7 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
     for t in found { note_table(t, mut gone, mut boxes) }
     if parts.len() > 1 && !(parts[0].gutter is .Some(g) && g.is_twin) {
         let is_open = false
-        let more = leftover_tables(whole_page(parts[0]), gone, boxes, rules, 3, mut is_open)
+        let more = leftover_tables(whole_page(parts[0]), gone, boxes, rules, 3, mut is_open, std.f32.INFINITY, [], parts[0].gutter.map { move g => g.x })
         for t in more { note_table(t, mut gone, mut boxes) }
         found.append_move(more)
     }
@@ -852,7 +897,6 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
         found.append_move(more)
     }
     if parts.len() > 1 { join_halves(mut found, parts[0], rules) }
-    if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
     open
 }
 

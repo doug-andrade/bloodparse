@@ -1644,8 +1644,9 @@ pub fn turned_names(lines: Vec<ProjectedLine>, tables: Vec<NumberTable>) -> Vec<
     out
 }
 
-/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it.
-pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<NumberTable>) -> Vec<PositionedBlock> {
+/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it. With `is_old`, as 0.1 did, a title
+/// and a line left of it stay a table.
+pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<NumberTable>, is_old: bool = false) -> Vec<PositionedBlock> {
     let out: Vec<PositionedBlock> = []
     // text that goes after the next table
     let below: Vec<PositionedBlock> = []
@@ -1668,7 +1669,7 @@ pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<Numbe
                 if left.is_empty() { continue }
                 if left.len() == whole.len() { out.push(b); continue }
                 // a title above and a line below, around rows that `tables` have
-                if !(left.any { row => filled_count(row_texts(row)) > 1 }) {
+                if !is_old && !(left.any { row => filled_count(row_texts(row)) > 1 }) {
                     let texts: Vec<SpanCell> = []
                     for row in left { for c in row { texts.push(SpanCell { text: c.text.clone(), bbox: c.bbox, text_item_indices: c.text_item_indices.clone() }) } }
                     place_around(mut out, mut below, texts, box, tables)
@@ -1680,7 +1681,7 @@ pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<Numbe
             .MergedTable { rows, .. } => {
                 let left = rows.filter { row => row.any { c => !is_blank(c.text) } }
                 if left.is_empty() { continue }
-                if left.any({ row => filled_count(span_texts(row)) > 1 }) { out.push(b); continue }
+                if is_old || left.any({ row => filled_count(span_texts(row)) > 1 }) { out.push(b); continue }
                 let texts: Vec<SpanCell> = []
                 for row in left { for c in row { texts.push(c.clone()) } }
                 place_around(mut out, mut below, texts, box, tables)

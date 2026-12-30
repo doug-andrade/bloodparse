@@ -233,8 +233,10 @@ priv fn pieces_of_words(page: WholePage, own: Vec<u64>) -> Vec<Vec<TextPiece>> {
             if !pieces.is_empty() {
                 let k = pieces.len() - 1
                 let before: view PageWord = page.words[pieces[k].words[pieces[k].words.len() - 1]]
-                let most = if is_plain_figure(word.text) && is_plain_figure(before.text) { page.number_space } else { page.space }
-                if word.x - pieces[k].right < most * high.max(pieces[k].high) {
+                let (gap, tall) = (word.x - pieces[k].right, high.max(pieces[k].high))
+                let (least, most) = (page.space.min(page.number_space) * tall, page.space.max(page.number_space) * tall)
+                // which of the two it is matters seldom
+                if gap < least || (gap < most && gap < (if is_plain_figure(word.text) && is_plain_figure(before.text) { page.number_space } else { page.space }) * tall) {
                     pieces[k].right = pieces[k].right.max(word.right)
                     pieces[k].words.push(w)
                     continue

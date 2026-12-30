@@ -13,6 +13,9 @@ const LEAST_FULL_LINE: f32 = 6.0
 /// The most space between the lines of a cell, by their height.
 const LAST_LINE_GAP: f32 = 0.6
 
+/// At how many of a table's last rows to look.
+const MOST_ROWS_LOOKED_AT: u64 = 30
+
 /// The edges of the cells in a column.
 @derive(Copy)
 priv struct CellEdges { left: f32, right: f32 }
@@ -34,13 +37,17 @@ pub fn add_last_rows(mut found: Vec<NumberTable>, page: NumberPage) {
         let edges = Vec.from_fn(columns) { c => edges_of_column(rows, c) }
         let last = mids[mids.len() - 1]
         let is_longer = false
+        let boxes: Vec<Vec<Option<Rect>>> = []
         for row in page.rows {
             if row.is_empty() { continue }
             let mid = (row[0].top + row[0].bottom) / 2.0
             if mid <= last + 0.3 * step { continue }
             if mid > last + NEXT_ROW_STEP * step { break }
             let pieces = row.filter { p => !taken[p.words[0]] && p.right > edges[0].left - 3.0 && p.x < edges[columns - 1].right + 3.0 }
-            if pieces.len() != columns || !(Vec.from_fn(columns) { c => c }.all { c => stands_in_column(rows, c, pieces[c]) }) { break }
+            if pieces.len() != columns { break }
+            // once for each table, as this looks at all of its words
+            if boxes.is_empty() { boxes = text_boxes(page.words, t.words, rows) }
+            if !(Vec.from_fn(columns) { c => c }.all { c => stands_in_column(boxes, c, pieces[c]) }) { break }
             let cells: Vec<Cell> = []
             for p in pieces {
                 cells.push(cell_of_words(page.words, p.words))
@@ -51,6 +58,8 @@ pub fn add_last_rows(mut found: Vec<NumberTable>, page: NumberPage) {
                 }
                 Rect.extend(mut t.block.bbox, Rect { x: p.x, y: p.top, width: p.right - p.x, height: p.bottom - p.top })
             }
+            boxes.push(pieces.map { p => .Some(Rect { x: p.x, y: p.top, width: p.right - p.x, height: p.bottom - p.top }) })
+            if boxes.len() > 2 * MOST_ROWS_LOOKED_AT { boxes = boxes[MOST_ROWS_LOOKED_AT..].to_vec() }
             rows.push(cells)
             last = mid
             is_longer = true
@@ -114,10 +123,27 @@ priv fn edges_of_column(rows: Vec<Vec<Cell>>, c: u64) -> CellEdges {
     CellEdges { left, right }
 }
 
+/// Where the text of each cell in the last rows stands: the box of a drawn cell is wider.
+priv fn text_boxes(words: Vec<PageWord>, own: Vec<u64>, rows: Vec<Vec<Cell>>) -> Vec<Vec<Option<Rect>>> {
+    let out: Vec<Vec<Option<Rect>>> = []
+    for r in rows.view_of()[rows.len() - std.num.min(rows.len(), MOST_ROWS_LOOKED_AT)..] {
+        let row: Vec<Option<Rect>> = Vec.filled(r.len(), .None)
+        for c in 0..r.len() { if !is_blank(r[c].text) && r[c].bbox is .Some(b) {
+            for w in own {
+                let (x, y) = ((words[w].x + words[w].right) / 2.0, mid_of(words[w]))
+                if x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height { Rect.extend(mut row[c], Rect { x: words[w].x, y: words[w].top, width: words[w].right - words[w].x, height: words[w].bottom - words[w].top }) }
+            }
+            if row[c].is_none() { row[c] = .Some(b) }
+        } }
+        out.push(row)
+    }
+    out
+}
+
 /// Whether a piece stands at the left or right edge or the middle of most cells in a column, and is no longer than they are.
-priv fn stands_in_column(rows: Vec<Vec<Cell>>, c: u64, p: PagePiece) -> bool {
+priv fn stands_in_column(rows: Vec<Vec<Option<Rect>>>, c: u64, p: PagePiece) -> bool {
     let (all, at_left, at_right, at_middle, widest) = (0u64, 0u64, 0u64, 0u64, 0.0f32)
-    for r in rows { if r[c].bbox is .Some(b) && !is_blank(r[c].text) {
+    for r in rows { if r[c] is .Some(b) {
         all += 1
         widest = widest.max(b.width)
         if (b.x - p.x).abs() < EDGE_SLACK { at_left += 1 }
