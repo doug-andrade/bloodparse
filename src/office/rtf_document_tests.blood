@@ -59,9 +59,12 @@ test "lists of an RTF file" {
 
 test "links, notes, comments and what lies beside the text of an RTF file" {
     assert rtf_text(r"{\field{\*\fldinst{HYPERLINK Qhttps://a.b/cQ}}{\fldrslt{\ul here}}} {\field{\*\fldinst HYPERLINK Q#thereQ}{\fldrslt there}}".replace("Q", "\"")) == "[here](https://a.b/c) there\n"
+    // old files leave out the quotes, and a button shows what stands after the name of its macro
+    assert rtf_text(r"{\field{\*\fldinst HYPERLINK http://a.com }{\fldrslt b}} {\field{\*\fldinst HYPERLINK \ldblquote http://a.com/c\rdblquote}{\fldrslt c}} {\field{\*\fldinst MACROBUTTON NoMacro [Click here]}{\fldrslt }}") == "[b](http://a.com) [c](http://a.com/c) [Click here]\n"
     assert rtf_text(r"a{\footnote \chftn  one\par two} b{\footnote\ftnalt end}.\par") == "a[^1] b[^i].\n\n[^1]: one\n\n    two\n\n[^i]: end\n"
     assert rtf_text(r"{\*\atrfstart 5}words{\*\atrfend 5}{\*\atnid x}{\*\atnauthor Me}\chatn{\*\annotation{\*\atnref 5}{\*\atndate 1}Why?} end") == "words end\n\n- Comment on \"words\" by Me: Why?\n"
     assert rtf_text(r"{\header Contract\tab {\field{\*\fldinst PAGE}{\fldrslt 1}}}{\headerl not shown}{\footer\chpgn}text\par\sect{\header Contract\par}more") == "Contract\n\ntext\n\nmore\n"
+    assert rtf_text(r"\facingp{\header odd}{\headerl even}{\footer foot}{\footerl other foot}text\par") == "odd\n\neven\n\ntext\n\nfoot\n\nother foot\n"
     assert rtf_text(r"a{\pict{\*\picprop{\sp{\sn wzDescription}{\sv A cat}}}\pngblip 89504e47}{\*\shppict{\pict\pngblip 00}}{\nonshppict{\pict\wmetafile8 00}}b") == "ab\n\n*Picture: A cat*\n\n*Picture*\n"
     assert rtf_text(r"a{\shp{\*\shpinst\shpleft1{\sp{\sn shapeType}{\sv 202}}{\shptxt boxed\par}}{\shprslt boxed}}b\par") == "ab\n\nboxed\n"
     assert rtf_text(r"{\field{\*\fldinst{FORMCHECKBOX{\*\formfield{\fftype1\ffres25\ffdefres1}}}}{\fldrslt}} yes") == "☒ yes\n"

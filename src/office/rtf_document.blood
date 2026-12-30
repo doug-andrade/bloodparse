@@ -196,7 +196,7 @@ priv struct RtfReader {
     two_sided: bool = false
     /// The names of the elements of an equation that are open.
     math: Vec<str> = []
-    /// Text that a field has only in its instruction: characters with their reading above them.
+    /// Text that a field has only in its instruction: characters with their reading above them, or what a button shows.
     ruby: str = ""
     form: RtfForm = RtfForm {}
     choices: Vec<str> = []
@@ -1049,8 +1049,31 @@ priv fn RtfReader.push_instruction(mut r: RtfReader) fails { OfficeError } {
     let words = std.mem.replace(mut r.words, "")
     // a place in this document, as LibreOffice writes it
     words = words.replace("HYPERLINK \"#", "HYPERLINK \\l \"")
+    if words.trim().upper().starts_with("HYPERLINK ") { words = quoted_address(words) }
     if words.trim().starts_with("EQ ") { r.ruby = text_with_reading(words) }
+    else if words.trim().starts_with("MACROBUTTON ") { r.ruby = button_text(words) }
     if !words.is_empty() { r.push_element("<instrText>${as_xml(words)}</instrText>")? }
+}
+
+/// "Click here" from `MACROBUTTON Name Click here`.
+priv fn button_text(t: str) -> str {
+    let words = t.trim()
+    if !words.starts_with("MACROBUTTON ") { return "" }
+    let rest = words[12..].trim()
+    let at: Option<u64> = try rest.find(" ")
+    if at is .Some(k) { rest[k + 1..].trim().clone() } else { "" }
+}
+
+/// Puts the address of a link in the quotes that it has in newer files.
+priv fn quoted_address(t: str) -> str {
+    let words = t.replace("“", "\"").replace("”", "\"")
+    if words.contains("\"") { return words }
+    let parts = words.trim().split(" ")
+    let k: u64 = 1
+    while k < parts.len() && parts[k].is_empty() { k += 1 }
+    if k == parts.len() || parts[k].starts_with("\\") { return words }
+    parts[k] = "\"${parts[k]}\""
+    std.text.join(parts, " ")
 }
 
 /// "(とう)東" from `EQ \\o\\ad(\\s\\up 9(とう),東)`, or "" for other equations of this old kind.
