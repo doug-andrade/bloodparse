@@ -110,5 +110,5 @@ test "what isn't read of OpenDocument files" {
     assert read_open(made_zip([("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", "<a/>")], true), OfficeOptions {}).starts_with("error: ")
     assert read_open(made_open("", []), OfficeOptions {}) == "error: the XML of a part of the file is damaged"
     assert reads_directly("a.ODS", LiteParseConfig { output_format: .Text })? && reads_directly("a.ots", LiteParseConfig { output_format: .Markdown })?
-    assert !reads_directly("a.odp", LiteParseConfig { output_format: .Text })? && !reads_directly("a.ods", LiteParseConfig {})?
+    assert !reads_directly("a.odp", LiteParseConfig { output_format: .Text })? && reads_directly("a.ods", LiteParseConfig {})?
 }

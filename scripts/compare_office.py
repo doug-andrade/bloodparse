@@ -231,9 +231,9 @@ def other_words(want, got):
 
 
 def through_libreoffice(case):
-    """The case for bp. It reads RTF, old Word files and OpenDocument texts itself unless it is asked to do as LiteParse does."""
+    """The case for bp. It reads RTF files, old Word files, OpenDocument texts, CSV and TSV files itself unless it is asked to do as LiteParse does."""
     mode, name, args = case
-    return (mode, name, args + " --office-reader libreoffice") if name.endswith((".rtf", ".doc", ".odt", ".ott")) else case
+    return (mode, name, args + " --office-reader libreoffice") if name.endswith((".rtf", ".doc", ".odt", ".ott", ".csv", ".tsv")) else case
 
 
 def main():

@@ -4,7 +4,7 @@ How bloodparse gets to the people who install it, and what each step needs. Publ
 version that is out on npm or PyPI can't be replaced, only followed by a higher one.
 
 ## Set the version
-In `package.blood`, `program/commands.blood` (twice), `packages/node/package.json` and `package-lock.json` (twice),
+In `package.blood`, `program/commands.blood` (twice), `src/ocr/ocr_cache.blood`, `packages/node/package.json` and `package-lock.json` (twice),
 `packages/python/pyproject.toml`, and `packages/blood/README.md` and `packages/blood/sample/package.blood`, whose tag has to be the coming
 one. `CHANGELOG.md` gets the date, `scripts/readme_images.py --demo` draws the README's badge, and its
 `alt` text in `README.md` names the version too. `scripts/test_blood_package.sh` stops

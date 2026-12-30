@@ -32,6 +32,9 @@ priv struct WordSection {
     first_differs: bool = false
     /// Headers and footers, by the pages they are for and the id of their relation.
     parts: Vec<(bool, str, str)> = []
+    /// Of a page, in points, or 0.
+    width: f32 = 0.0
+    height: f32 = 0.0
 }
 
 priv struct WordReader {
@@ -101,7 +104,8 @@ fn read_word(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: OfficeOpti
     push_word_notes(mut r, mut z, d, relations, true, mut whole)?
     if r.missing_notes > 0 { r.notes.push("the file doesn't have the text of ${r.missing_notes} of its footnotes and endnotes") }
     push_word_comments(mut r, mut z, d, relations, mut whole)?
-    OfficeDocument { pages: [OfficePage { content: (move whole.text).into_str_lossy() }], total_pages: 1, notes: move r.notes }
+    let (page_width, page_height) = if r.sections.is_empty() { (0.0f32, 0.0f32) } else { (r.sections[0].width, r.sections[0].height) }
+    OfficeDocument { pages: [OfficePage { content: (move whole.text).into_str_lossy() }], total_pages: 1, page_width, page_height, notes: move r.notes }
 }
 
 /// Reads the blocks in the element that just started: paragraphs and tables, whatever they are wrapped in.
@@ -142,7 +146,11 @@ priv fn read_word_section(s: [u8], mut x: XmlScan) -> WordSection {
                 depth += 1
                 let header = x.is(s, "headerReference")
                 if header || x.is(s, "footerReference") { out.parts.push((header, x.text_of(s, "type"), x.text_of(s, "id"))) }
-                else if x.is(s, "titlePg") { out.first_differs = x.switches_on(s) }
+                else if depth == 2 && x.is(s, "pgSz") {
+                    // in twentieths of a point. One further inside is that of before a change
+                    out.width = page_points(x.number_of(s, "w"), 20)
+                    out.height = page_points(x.number_of(s, "h"), 20)
+                } else if x.is(s, "titlePg") { out.first_differs = x.switches_on(s) }
             }
             .End => depth -= 1
             .Text => {}
