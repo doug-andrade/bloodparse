@@ -10,6 +10,28 @@ one. `CHANGELOG.md` gets the date, `scripts/readme_images.py --demo` draws the R
 `alt` text in `README.md` names the version too. `scripts/test_blood_package.sh` stops
 when the first two and the sample don't agree.
 
+## Let GitHub do it
+`.github/workflows/release.yml` makes the files on GitHub's Linux and Mac machines, tests them, waits for an approval, and then
+publishes to GitHub, npm, PyPI and Homebrew. Set the version first, and merge that. Then:
+
+1. On the repository's page **Actions**, choose **Release** and **Run workflow**, on `main`, with the version. Or
+   `gh workflow run release.yml -f version=0.1.0`.
+2. When it says **Waiting**, look at the files it made (`release` at the bottom of the page), and choose **Review deployments** and
+   **Approve and deploy**. Nothing is published before.
+3. If a step fails after that, choose **Re-run failed jobs**: what is out already is left out.
+
+It needs this once. No password or token of npm or PyPI is stored:
+
+- **GitHub**, Settings, Environments: an environment `release`, with "Required reviewers" (whoever may publish) and "Deployment
+  branches" set to `main` only
+- **Homebrew**: a pair of keys (`ssh-keygen -t ed25519 -N "" -f tap`). The public one is a deploy key of `homebrew-tap` with write
+  access, the private one the secret `HOMEBREW_TAP_KEY` of the environment `release`. Then delete both files
+- **npm**, settings of each of the three packages, "Trusted Publisher": GitHub Actions, `doug-andrade`, `bloodparse`, `release.yml`,
+  environment `release`, with `npm publish` allowed
+- **PyPI**, the project's page "Publishing": the same owner, repository, file and environment
+
+What follows are the same steps by hand.
+
 ## Make the files
 On Linux on x86-64, with Docker:
 
