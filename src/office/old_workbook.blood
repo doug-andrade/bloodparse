@@ -322,8 +322,11 @@ priv fn read_old_cells(d: [u8], at: u64, book: OldWorkbook, options: OfficeOptio
                         if le16(d, v + 6) != 0xFFFF {
                             let n = f64_at(d, v)
                             // programs that don't work out formulas write 0, and ask for it to be done when the file is opened
-                            if n == 0.0 && (d[r.from + 14] & 2 != 0 || book.by_calc) { sheet.unsaved += 1 }
-                            sheet.push_old_number(row, column, book.formats.of(style), n, book.formats.from_1904)
+                            if n == 0.0 && (d[r.from + 14] & 2 != 0 || book.by_calc) {
+                                // where LibreOffice isn't there to do it, nobody should take the 0 for a result
+                                sheet.unsaved += 1
+                                sheet.push_old_text(row, column, NumberFormat {}, b"=?")
+                            } else { sheet.push_old_number(row, column, book.formats.of(style), n, book.formats.from_1904) }
                         } else if d[v] == 0 { waiting = .Some((row, column, style)) }
                         else if d[v] < 3 { sheet.push_truth_or_error(row, column, book.formats.of(style), d[v + 2], d[v] == 2) }
                         if linked_address(d, r)? is .Some(url) { sheet.formula_links.push(SheetLink { row, column, url }) }

@@ -45,7 +45,7 @@ fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { s
             if !c.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX $what, so LibreOffice works them out") }
             return .None
         }
-        document.notes.push("$what, so the text of formulas is shown where the file has it")
+        document.notes.push("$what, so the formula is shown in its place, or =? where the file has no text of it")
     }
     if !c.quiet {
         for n in document.notes { std.sys.Stdio.eprintln("$LOG_PREFIX note: $n") }

@@ -43,8 +43,8 @@ Files written by a program other than a spreadsheet, such as a script, often hav
 installed, it reads them, as it works the results out. If not, the formulas themselves are shown, with a message that says so.
 
 Files of Excel 97 to 2003 (`.xls`) are read the same way. Those of Excel 95 and before, and those with a password, still go to LibreOffice.
-Formulas show the results that were saved in the file, where LibreOffice worked them out anew, so `TODAY()` is the day it was saved. The
-descriptions of pictures aren't read.
+Formulas show the results that were saved in the file, where LibreOffice worked them out anew, so `TODAY()` is the day it was saved. One
+without a result shows `=?` if LibreOffice isn't there to work it out. The descriptions of pictures aren't read.
 
 ### PowerPoint
 Each slide is a page. Its title is a heading; a slide without one is called "Slide 7" in Markdown. Then come its texts, from the
