@@ -92,7 +92,7 @@ jobs: # without caches, which other runs could have filled
         with:
           pattern: dist-*
           path: dists
-      - run: cmp dists/dist-linux/bloodparse-[0-9]*.tgz dists/dist-mac/bloodparse-[0-9]*.tgz # the same from both
+      - run: cmp <(gzip -dc dists/dist-linux/bloodparse-[0-9]*.tgz) <(gzip -dc dists/dist-mac/bloodparse-[0-9]*.tgz) # the same from both, though packed by other versions of zlib
       - run: scripts/collect_release.sh release dists/dist-linux dists/dist-mac
       - run: chmod +x bp && docker pull -q homebrew/brew && scripts/test_install.sh release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
