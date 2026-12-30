@@ -175,6 +175,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |
+| Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
 | OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood`, `ocr_nano.blood` with `nano_*.blood` |
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood` |
