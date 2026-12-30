@@ -78,7 +78,7 @@ test "values that make no sense are refused" {
 }
 
 test "a batch stops at a collision before it makes the output directory" {
-    provide { CallerWatch, DrawGuard, std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched } {
+    provide { CallerWatch, DrawGuard, BatchMemory, std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched } {
         // the test runner removes it
         let root = std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("bloodparse")?)
         std.sys.Fs.make_dir_all("$root/input")?

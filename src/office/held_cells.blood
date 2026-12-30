@@ -1,0 +1,408 @@
+/// Holds the values of all cells of a workbook while its formulas are worked out: numbers at full precision, and texts with the
+/// spaces around them. Only a workbook whose formulas have no saved results is read this way.
+namespace bloodparse;
+
+@derive(Copy, Eq)
+enum HeldKind {
+    /// An empty cell. It is held only if it has a format.
+    Nothing
+    Number
+    /// The 0 that a formula gives for an empty cell.
+    Zero
+    Text
+    /// The number 1 or 0.
+    Bool
+    /// The number of one of `ERROR_TEXTS`.
+    Error
+    /// A formula to be worked out, by its number.
+    Formula
+    /// Something that no formula may use here, such as an error that we don't know.
+    Odd
+}
+
+/// The errors that we work out ourselves. Excel and LibreOffice write them the same.
+const DIVISION_ERROR: u64 = 0
+const VALUE_ERROR: u64 = 1
+const MISSING_ERROR: u64 = 2
+priv const ERROR_TEXTS: [str; 3] = ["#DIV/0!", "#VALUE!", "#N/A"]
+
+/// 16 bytes, as there can be millions.
+@derive(Copy)
+struct HeldCell {
+    /// The bits of a number, the number of a formula, or where a text starts, times 2^32, with its length.
+    value: u64
+    column: u16
+    kind: HeldKind
+    look: FormatLook
+    /// Its number format, by its place in `CellFormats.formats`.
+    format: u32
+}
+
+@derive(Copy)
+struct HeldRow { row: u32, from: u32 }
+
+struct HeldSheet {
+    cells: Vec<HeldCell> = []
+    /// The rows that have cells, and where theirs start.
+    rows: Vec<HeldRow> = []
+    /// How many formulas of each column aren't worked out yet.
+    waiting: Vec<u32> = []
+}
+
+/// Where a formula is, and where it stands in `HeldBook.code`.
+@derive(Copy)
+struct HeldFormula { from: u32, row: u32, sheet: u32, len: u16, column: u16 }
+
+/// The shared strings as they are, with the spaces around them, which `read_shared_strings` leaves out.
+fn read_whole_strings(s: [u8]) -> SharedStrings fails { OfficeError } {
+    let out = SharedStrings {}
+    let x = XmlScan {}
+    while true {
+        match x.next(s) {
+            .Done => break
+            .Start => {
+                if !x.is(s, "si") { continue }
+                read_rich_text(s, mut x, mut out.text)
+                if out.text.len() > std.u32.MAX.to_u64() { fail sheet_too_large() }
+                out.starts.push(out.text.len().to_u32())
+            }
+            _ => {}
+        }
+    }
+    if x.broken { fail bad_sheet() }
+    out
+}
+
+/// Whether there may be a character in some XML that Excel writes as `_x000D_`. A formula would see it, but it isn't kept here.
+fn has_escapes(s: [u8]) -> bool {
+    let i = find_byte(s, 0, '_')
+    while i + 6 < s.len() {
+        if s[i + 1] == 'x' && s[i + 6] == '_' { return true }
+        i = find_byte(s, i + 1, '_')
+    }
+    false
+}
+
+struct HeldBook {
+    sheets: Vec<HeldSheet> = []
+    /// The number of each sheet by its name in small letters.
+    names: std.BTreeMap<str, u32> = std.BTreeMap.new()
+    /// All texts, one after another.
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Whether a shared string has characters that aren't kept, or nothing if none has.
+    lossy: Vec<bool> = []
+    formulas: Vec<HeldFormula> = []
+    code: std.bytes.Bytes = std.bytes.Bytes.new()
+    cells: u64 = 0
+    columns: u64 = 0
+}
+
+/// The results for one sheet, in the order of its cells.
+@derive(Default)
+struct SheetResults {
+    all: Vec<FormulaResult> = []
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The next one to be shown.
+    at: u64 = 0
+}
+
+@derive(Copy)
+struct FormulaResult { row: u32, column: u16, kind: HeldKind, format: u32, value: u64 }
+
+/// With more cells or formulas than these, LibreOffice does the work.
+priv const MOST_HELD_CELLS: u64 = 16_000_000
+priv const MOST_HELD_COLUMNS: u64 = 1_000_000
+priv const MOST_HELD_TEXT: u64 = 32 * 1024 * 1024
+/// Excel's own limit for a formula.
+priv const MOST_FORMULA: u64 = 8192
+
+/// Puts the results in the place of the formulas, whose text stands in the cells so far. It goes through the cells and the
+/// text from two places on, up to the last row that was read. Results and cells are in the same order.
+fn SheetResults.fill(mut r: SheetResults, mut sheet: SheetData, first_cell: u64, first_byte: u64, formats: CellFormats) fails { OfficeError } {
+    let cells = sheet.cells[first_cell..].to_vec()
+    let text = sheet.text.view_of()[first_byte..].to_vec()
+    sheet.cells.truncate(first_cell)
+    sheet.text.truncate(first_byte)
+    let i: u64 = 0
+    while true {
+        let left = r.at < r.all.len() && r.all[r.at].row <= sheet.row
+        if i < cells.len() && (!left || (cells[i].row, cells[i].column) < (r.all[r.at].row, r.all[r.at].column)) {
+            let c = cells[i]
+            i += 1
+            if !c.shared {
+                let from = c.from.to_u64() - first_byte
+                c.from = sheet.text.len().to_u32()
+                sheet.text.push_bytes(text[from..from + c.len.to_u64()])
+            }
+            sheet.cells.push(c)
+            continue
+        }
+        if !left { break }
+        let one = r.all[r.at]
+        r.at += 1
+        // a format may leave nothing to show of either
+        if i < cells.len() && cells[i].row == one.row && cells[i].column == one.column { i += 1 }
+        let from = sheet.text.len()
+        let number = one.push(mut sheet.text, r.text, formats)
+        let (a, b) = span_in_spaces(sheet.text, from)
+        if b > std.u32.MAX.to_u64() { fail sheet_too_large() }
+        if a < b { sheet.cells.push(SheetCell { row: one.row, from: a.to_u32(), len: (b - a).to_u32(), column: one.column, shared: false, number }) }
+        sheet.unsaved -= std.num.min(1, sheet.unsaved)
+    }
+}
+
+/// Adds the result as the cell shows it. Gives whether it is a number.
+priv fn FormulaResult.push(r: FormulaResult, mut out: std.bytes.Bytes, texts: std.bytes.Bytes, formats: CellFormats) -> bool {
+    let format = formats.formats[r.format.to_u64()]
+    match r.kind {
+        .Number => format.push_number(mut out, number_text(std.f64.from_bits(r.value)), formats.from_1904)
+        .Zero => format.push_number(mut out, b"0", formats.from_1904)
+        .Bool => out.push_str(if r.value == 0 { "FALSE" } else { "TRUE" })
+        .Error => out.push_str(ERROR_TEXTS[r.value])
+        _ => {
+            let from = r.value >> 32
+            format.push_text(mut out, texts.view_of()[from..from + (r.value & 0xFFFF_FFFF)])
+        }
+    }
+    r.kind == .Number || r.kind == .Zero
+}
+
+/// Reads part of a sheet's XML that starts and ends between two elements in it. `strings` says where the shared strings
+/// start in `text`.
+fn HeldBook.read_part(mut b: HeldBook, s: [u8], sheet: u32, strings: [u32], looks: [FormatLook], formats: CellFormats) fails { OfficeError, NotWorkedOut } {
+    let x = XmlScan {}
+    while true {
+        match x.next(s) {
+            .Done => break
+            .Start => {
+                // the format of a whole row or column is that of its empty cells too, which a formula may take over
+                let style: Option<u64> = if x.is(s, "col") { x.number_of(s, "style") } else if x.is(s, "row") { x.number_of(s, "s") } else { .None }
+                if style is .Some(n) && n < formats.of_style.len() && looks[formats.of_style[n].to_u64()] != .General { fail NotWorkedOut { why: "the format of a column" } }
+                if x.is(s, "row") { b.read_held_row(s, mut x, sheet, strings, looks, formats)? }
+            }
+            _ => {}
+        }
+    }
+    if x.broken { fail bad_sheet() }
+}
+
+priv fn out_of_order() -> NotWorkedOut { NotWorkedOut { why: "cells out of order" } }
+
+priv fn HeldBook.read_held_row(mut b: HeldBook, s: [u8], mut x: XmlScan, sheet: u32, strings: [u32], looks: [FormatLook], formats: CellFormats) fails { OfficeError, NotWorkedOut } {
+    let last = b.sheets[sheet.to_u64()].last_row()
+    let row = last + 1
+    if x.attribute(s, "r") is .Some(v) {
+        let n = whole_number(v) ?? 0
+        if n <= last.to_u64() || n > most_rows().to_u64() { fail out_of_order() }
+        row = n.to_u32()
+    }
+    let from = b.sheets[sheet.to_u64()].cells.len().to_u32()
+    // also a row without cells counts for the next one
+    b.sheets[sheet.to_u64()].rows.push(HeldRow { row, from })
+    let column: u32 = 0
+    while true {
+        match x.next(s) {
+            .Start => {
+                if !x.is(s, "c") {
+                    x.skip(s)
+                    continue
+                }
+                let before = column
+                column += 1
+                if x.attribute(s, "r") is .Some(v) {
+                    let .Some((_, c)) = cell_place(v) else { fail bad_sheet() }
+                    column = c
+                }
+                if column <= before || column.to_u64() > most_columns() { fail out_of_order() }
+                let style = x.number_of(s, "s") ?? 0
+                let format = if style < formats.of_style.len() { formats.of_style[style] } else { 0 }
+                b.read_held_cell(s, mut x, sheet, row, column, strings, looks[format.to_u64()], format)?
+            }
+            .Text => {}
+            .End => return
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+}
+
+fn HeldSheet.last_row(s: HeldSheet) -> u32 { if s.rows.is_empty() { 0 } else { s.rows[s.rows.len() - 1].row } }
+
+/// A text by its place.
+fn held_text(from: u64, len: u64) -> u64 { (from << 32) + len }
+
+priv fn HeldBook.read_held_cell(mut b: HeldBook, s: [u8], mut x: XmlScan, sheet: u32, row: u32, column: u32, strings: [u32], look: FormatLook, format: u32) fails { OfficeError, NotWorkedOut } {
+    let t: [u8] = x.attribute(s, "t") ?? b""
+    let number = t.is_empty() || t == b"n"
+    let (shared, boolean) = (t == b"s", t == b"b")
+    let written = !number && !shared && !boolean
+    let start = b.text.len()
+    let cell_from = x.to
+    let kind = HeldKind.Nothing
+    let value: u64 = 0
+    let (has_formula, has_value, plain) = (false, false, true)
+    let (code_from, code_to) = (0u64, 0u64)
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "v") {
+                    // in one piece, as programs write it
+                    if kind != .Nothing { plain = false }
+                    // an empty value is a text, but no number
+                    has_value = written
+                    if written { kind = .Text }
+                    while x.next(s) == .Text {
+                        let v = s[x.from..x.to].trim_ascii()
+                        has_value = true
+                        if !written && kind != .Nothing { plain = false }
+                        if written { push_office_text(mut b.text, s, x) } else if number {
+                            if v.is_empty() { continue }
+                            let n = std.num.parse_f64_bytes(v) catch { std.Malformed { .. } => std.f64.INFINITY }
+                            value = n.to_bits()
+                            kind = if n.is_finite() { .Number } else { .Odd }
+                        } else if shared {
+                            let i = whole_number(v) ?? std.u64.MAX - 1
+                            if i + 1 >= strings.len() { fail bad_sheet() }
+                            value = held_text(strings[i].to_u64(), (strings[i + 1] - strings[i]).to_u64())
+                            kind = if i < b.lossy.len() && b.lossy[i] { .Odd } else { .Text }
+                        } else {
+                            value = if v == b"0" { 0 } else { 1 }
+                            kind = if v == b"0" || v == b"1" { .Bool } else { .Odd }
+                        }
+                    }
+                } else if x.is(s, "is") {
+                    if kind != .Nothing { plain = false }
+                    read_rich_text(s, mut x, mut b.text)
+                    kind = .Text
+                } else if x.is(s, "f") {
+                    if has_formula || x.attribute(s, "t") is .Some(v) && v != b"normal" { plain = false }
+                    has_formula = true
+                    while x.next(s) == .Text {
+                        if code_to > 0 || x.raw { plain = false }
+                        code_from = x.from
+                        code_to = x.to
+                    }
+                } else { x.skip(s) }
+            }
+            .Text => {}
+            .End | .Done => break
+        }
+    }
+    if b.text.len() > MOST_HELD_TEXT { fail NotWorkedOut { why: "the size of its texts" } }
+    if written && kind != .Nothing || !shared && kind == .Text {
+        value = held_text(start, b.text.len() - start)
+        // an error, or a kind that we don't know, such as a date in words
+        if t == b"e" {
+            kind = .Odd
+            for i in 0..ERROR_TEXTS.len() {
+                if b.text.view_of()[start..] == std.bytes.of_str(ERROR_TEXTS[i]) {
+                    kind = .Error
+                    value = i
+                }
+            }
+        } else if t != b"str" && t != b"inlineStr" { kind = .Odd }
+    }
+    if !number && !shared && kind != .Nothing && has_escapes(s[cell_from..x.from]) { kind = .Odd }
+    if has_formula && !has_value {
+        // one shared with other cells, one for several cells at once, or something that isn't clear
+        if !plain || kind != .Nothing || code_to == 0 || code_to - code_from > 8 * MOST_FORMULA { fail NotWorkedOut { why: "a formula of another kind" } }
+        let from = b.code.len()
+        push_xml_text(mut b.code, s[code_from..code_to], false)
+        let len = b.code.len() - from
+        if len > MOST_FORMULA || b.code.len() > std.u32.MAX.to_u64() { fail NotWorkedOut { why: "its length" } }
+        kind = .Formula
+        value = b.formulas.len()
+        b.formulas.push(HeldFormula { from: from.to_u32(), row, sheet, len: len.to_u16(), column: column.to_u16() })
+        let known = b.sheets[sheet.to_u64()].waiting.len()
+        if column.to_u64() >= known {
+            b.columns += column.to_u64() + 1 - known
+            if b.columns > MOST_HELD_COLUMNS { fail NotWorkedOut { why: "its size" } }
+            for _ in known..column.to_u64() + 1 { b.sheets[sheet.to_u64()].waiting.push(0) }
+        }
+        b.sheets[sheet.to_u64()].waiting[column.to_u64()] += 1
+    } else if !plain { kind = .Odd }
+    // an empty text that is no result: Excel counts it, LibreOffice may not
+    else if kind == .Text && value & 0xFFFF_FFFF == 0 && !has_formula { kind = .Odd }
+    if kind == .Nothing && look == .General { return }
+    b.cells += 1
+    if b.cells > MOST_HELD_CELLS { fail NotWorkedOut { why: "its size" } }
+    b.sheets[sheet.to_u64()].cells.push(HeldCell { value, column: column.to_u16(), kind, look, format })
+}
+
+/// The index of the first row from `row` on.
+fn HeldSheet.row_from(s: HeldSheet, row: u32) -> u64 {
+    if s.rows.is_empty() { return 0 }
+    // most sheets have no gaps
+    let first = s.rows[0].row
+    if row <= first { return 0 }
+    let guess = (row - first).to_u64()
+    if guess < s.rows.len() && s.rows[guess].row == row { return guess }
+    let (a, b) = (0u64, std.num.min(guess, s.rows.len()))
+    while a < b {
+        let m = (a + b) / 2
+        if s.rows[m].row < row { a = m + 1 } else { b = m }
+    }
+    a
+}
+
+/// Where the cells of the row with this index end.
+@inline
+fn HeldSheet.row_end(s: HeldSheet, i: u64) -> u64 { if i + 1 < s.rows.len() { s.rows[i + 1].from.to_u64() } else { s.cells.len() } }
+
+/// The index of the first cell from `column` on in the row with index `i`, or the end of the row.
+fn HeldSheet.cell_from(s: HeldSheet, i: u64, column: u32) -> u64 {
+    let from = s.rows[i].from.to_u64()
+    let to = s.row_end(i)
+    if from == to { return to }
+    let first = s.cells[from].column.to_u32()
+    if column <= first { return from }
+    let guess = from + (column - first).to_u64()
+    if guess < to && s.cells[guess].column.to_u32() == column { return guess }
+    let (a, b) = (from, std.num.min(guess, to))
+    while a < b {
+        let m = (a + b) / 2
+        if s.cells[m].column.to_u32() < column { a = m + 1 } else { b = m }
+    }
+    a
+}
+
+/// The index of a cell, if it holds anything.
+fn HeldSheet.find(s: HeldSheet, row: u32, column: u32) -> Option<u64> {
+    let i = s.row_from(row)
+    if i >= s.rows.len() || s.rows[i].row != row { return .None }
+    let k = s.cell_from(i, column)
+    if k < s.row_end(i) && s.cells[k].column.to_u32() == column { .Some(k) } else { .None }
+}
+
+/// Goes through the cells of a range that hold anything, row after row.
+@derive(Copy)
+struct HeldWalk {
+    range: CellRange
+    row: u64 = 0
+    cell: u64 = 0
+    end: u64 = 0
+    /// How many cells and rows were looked at.
+    steps: u64 = 0
+}
+
+fn HeldSheet.walk(s: HeldSheet, range: CellRange) -> HeldWalk { HeldWalk { range, row: s.row_from(range.top) } }
+
+/// The index of the next cell. `row` is one further than that of the cell.
+@inline
+fn HeldWalk.next(mut w: HeldWalk, s: HeldSheet) -> Option<u64> {
+    while true {
+        if w.cell < w.end && s.cells[w.cell].column.to_u32() <= w.range.right {
+            w.cell += 1
+            w.steps += 1
+            return .Some(w.cell - 1)
+        }
+        if w.row >= s.rows.len() || s.rows[w.row].row > w.range.bottom { return .None }
+        w.cell = s.cell_from(w.row, w.range.left)
+        w.end = s.row_end(w.row)
+        w.row += 1
+        w.steps += 1
+    }
+    .None
+}

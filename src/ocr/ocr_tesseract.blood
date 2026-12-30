@@ -1,8 +1,8 @@
 /// The built-in OCR engine, Tesseract, and the language data it needs. Ported from LiteParse
 /// crates/liteparse/src/ocr/tesseract.rs, with what it uses of the Rust crate tesseract-rs 0.5.1.
 ///
-/// Differences from the Rust file: data is downloaded once, however many pages wait for it, and only used if it is the
-/// file it should be; and data for a script, such as `script/Latin`, is downloaded too.
+/// Differences from the Rust file: data is downloaded once, however many pages or other programs wait for it, and only
+/// used if it is the file it should be; and data for a script, such as `script/Latin`, is downloaded too.
 namespace bloodparse;
 
 /// Words that Tesseract is less sure of are left out.
@@ -13,7 +13,7 @@ priv struct LanguageData { checked: Map<str, Option<str>> }
 
 /// Reads pages with Tesseract, whose language data is in the folder `data_dir`. What isn't there yet is downloaded.
 /// `workers` is the most threads that read at once: where there are fewer pages, they share the lines of a page.
-pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs { Tesseract, http.Client, std.sys.Fs } {
+pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs { Tesseract, http.Client, std.tasks.Tasks, std.sys.Fs } {
     let data: std.sync.Shared<std.sync.Mutex<LanguageData>> = std.sync.Shared.new_mutex<LanguageData>(LanguageData { checked: Map.new() });
     // Tesseract turns a page into black and white first, so it needs no colors
     fn prefers_grayscale() -> bool { true }
@@ -35,7 +35,7 @@ pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs
 pub struct LoadedTesseract { priv handle: TessH, priv languages: str }
 
 /// Tesseract's names for the wanted languages, whose data is there afterwards.
-priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, wanted: str) -> str needs { http.Client, std.sys.Fs } fails { OcrFailure } {
+priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, wanted: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
     let languages = normalize_languages(wanted)
     for language in languages.split("+") {
         // the other pages wait here for the download
@@ -100,15 +100,23 @@ priv fn default_tessdata_dir(macos: bool) -> str needs { std.sys.Env } {
 }
 
 /// Makes sure that `dir` has the data of a language.
-priv fn ensure_language(dir: str, language: str) needs { http.Client, std.sys.Fs } fails { OcrFailure } {
+priv fn ensure_language(dir: str, language: str) needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
     let path = std.path.join(dir, "$language.traineddata")
-    // a link that leads nowhere doesn't count, which `exists` would let pass
-    if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(_) { return }
+    if has_file(path) { return }
     let hash = ""
     for f in TESSDATA_FILES { if f.0 == language { hash = f.1.clone() } }
     if hash.is_empty() {
         fail OcrFailure { message: "there is no Tesseract data for language \"$language\": neither $path nor a file to download" }
     }
+    let turn = wait_for_turn(std.path.parent(path) ?? ".", path)
+    let got = try download_language(language, hash, path)
+    if move turn is .Some(fd) { let _ = try std.sys.Fs.close(move fd) }
+    got?
+}
+
+/// Downloads the data of a language, whose file has this hash, to `path`, unless it is there by now.
+priv fn download_language(language: str, hash: str, path: str) needs { http.Client, std.sys.Fs } fails { OcrFailure } {
+    if has_file(path) { return }
     let url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/$language.traineddata"
     // Blood's TLS is unaudited, so the file has to prove itself
     let bytes = download(url, MAX_LANGUAGE_BYTES) catch { e => fail download_failure(language, url, path, e.message) }
@@ -119,6 +127,42 @@ priv fn ensure_language(dir: str, language: str) needs { http.Client, std.sys.Fs
         if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
         std.sys.Fs.write_atomic(path, bytes)?
     } catch { e => fail OcrFailure { message: "failed to save tessdata for language \"$language\": ${e.path}: ${e.kind.message()}" } }
+}
+
+/// Whether there is a file at `path`. A link that leads nowhere doesn't count, which `exists` would let pass.
+priv fn has_file(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(_)
+}
+
+/// How long to wait before looking again whether another program is done, and how often at most: a minute in all, as a
+/// program that hangs shouldn't cost the others more. Where a download takes longer, they do their own.
+priv const TURN_PAUSE_MS: i64 = 50
+priv const MOST_TURN_PAUSES: u64 = 1200
+
+/// Programs that start together, such as one for each document of a Python or Node program, would each download the same
+/// file. So the first locks the folder it goes to, and the others wait here until the file is at `path` or the lock is
+/// free. The lock goes when what this gives is closed, or its program ends.
+///
+/// Gives `.None` where the caller goes on without a lock: if the folder can't be locked, if the program that had the lock
+/// left no file, as those that wait would then fail one after the other, or if it takes too long.
+priv fn wait_for_turn(folder: str, path: str) -> Option<std.os.Fd> needs { std.tasks.Tasks, std.sys.Fs } {
+    if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return .None }
+    let fd = try { std.sys.Fs.open(folder, .Read)? } catch { _ => return .None }
+    let pauses: u64 = 0
+    loop {
+        match (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) {
+            .Ok(_) => {
+                if pauses == 0 { return .Some(move fd) }
+                break
+            }
+            .Err(e) => { if e.kind != .WouldBlock { break } }
+        }
+        if has_file(path) || pauses == MOST_TURN_PAUSES { break }
+        if (try std.tasks.sleep(std.time.millis(TURN_PAUSE_MS))) is .Err(_) { break }
+        pauses += 1
+    }
+    let _ = try std.sys.Fs.close(move fd)
+    .None
 }
 
 priv fn download_failure(language: str, url: str, path: str, why: str) -> OcrFailure {

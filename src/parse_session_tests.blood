@@ -5,7 +5,7 @@ namespace bloodparse;
 /// With PDFium, whose open document most of these are about.
 priv fn quiet() -> LiteParseConfig { LiteParseConfig { quiet: true, ocr_enabled: false, pdf_reader: .Pdfium } }
 
-priv fn session_refusal(c: LiteParseConfig, batch_size: u64) -> str needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } {
+priv fn session_refusal(c: LiteParseConfig, batch_size: u64) -> str needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     match (try open_session("fixtures/pdf/filled_acroform.pdf", c, batch_size)) {
         .Ok(_) => "no error"
         .Err(e) => e.message()
