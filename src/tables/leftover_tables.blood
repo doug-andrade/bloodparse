@@ -28,6 +28,8 @@ const MOST_LOOSE_COST: f32 = 1.0
 const LEFT_LONG_TEXT: u64 = 14
 /// What a line costs at most in a table that takes the place of others.
 const MOST_JOINED_COST: f32 = 0.5
+/// How much farther a line stands from those below than they do from each other if it isn't one of them.
+const LONE_LINE: f32 = 1.6
 /// The most tables to fill in on a page.
 const MOST_FORMS: u64 = 20
 /// How often lines are parted again.
@@ -56,11 +58,15 @@ priv fn line_stretches(lines: Vec<Vec<TextPiece>>, high: f32, taken: Vec<RectF>)
             if is_parted(lines[k], high) { last = k }
             k += 1
         }
-        out.push(LineStretch { from: i, to: last + 1, cuts: 0 })
+        // a line on its own above, such as the head of the page
+        let from = if last > i + 3 && lines[i].len() == 2 && (lines[i + 1].len() == 1 || lines[i + 2].len() > 3) && step_below(lines, i) > LONE_LINE * step_below(lines, i + 1).max(step_below(lines, i + 2)) { i + 1 } else { i }
+        out.push(LineStretch { from, to: last + 1, cuts: 0 })
         i = last + 1
     }
     out
 }
+
+priv fn step_below(lines: Vec<Vec<TextPiece>>, k: u64) -> f32 { lines[k + 1][0].mid - lines[k][0].mid }
 
 priv fn box_of_lines(lines: Vec<Vec<TextPiece>>, from: u64, to: u64) -> RectF {
     let box = RectF { left: std.f32.INFINITY, top: std.f32.INFINITY, right: -std.f32.INFINITY, bottom: -std.f32.INFINITY }
@@ -334,8 +340,37 @@ priv fn empty_form(rules: Vec<Rule>, lines: Vec<Vec<TextPiece>>, above: Rule, hi
     .Some(TextReading { rows: out, columns, cost: 0.0, lines: rows.len(), gutters: [], words, high })
 }
 
+/// Whether a page may have a table of so many columns among what isn't `gone`, by its rows alone: two rows with several parts and one
+/// with as many as columns. That is much quicker to tell than to read it.
+priv fn may_have_more(page: NumberPage, gone: Vec<bool>, least_columns: u64) -> bool {
+    let (parted, wide) = (0u64, false)
+    for row in page.rows {
+        let n = row.count { p => p.words.any { w => !gone[w] } }
+        if n > 1 { parted += 1 }
+        if n >= least_columns { wide = true }
+    }
+    parted > 1 && wide
+}
+
+/// Whether a page has something beside or between the tables that are `known`, or a row of several parts of its own.
+priv fn may_join(page: NumberPage, known: Vec<bool>) -> bool {
+    let (first, last): (Option<u64>, u64) = (.None, 0)
+    for k in 0..page.rows.len() { if (page.rows[k].any { p => known[p.words[0]] }) {
+        if first.is_none() { first = .Some(k) }
+        last = k
+    } }
+    let .Some(start) = first else { return false }
+    for k in 0..page.rows.len() {
+        let free = page.rows[k].count { p => p.words.any { w => !known[w] } }
+        if (k >= start && k <= last && free > 0) || free >= 3 { return true }
+    }
+    false
+}
+
 /// The tables among the words of `page` that aren't `gone`. The boxes `taken` have tables already.
 priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), items: Vec<TextItem>, least_columns: u64, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = []) -> Vec<NumberTable> {
+    let has_lines = rules.0.count { r => r.to - r.from > 60.0 } > 1
+    if !has_lines && !may_have_more(page, gone, least_columns) { return [] }
     let own: Vec<u64> = []
     for row in page.rows { for p in row { for w in p.words { if !gone[w] { own.push(w) } } } }
     own = without_dot_runs(page.words, own)
@@ -360,6 +395,8 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     while !left.is_empty() {
         let s = left[left.len() - 1]
         left.truncate(left.len() - 1)
+        // one with three columns has a line with three parts
+        if least_columns > 2 && !(lines.view_of()[s.from..s.to].any { l => l.len() >= least_columns }) { continue }
         if s.to < s.from + 2 || (!known.is_empty() && !has_more_beside(lines, s.from, s.to, known)) { continue }
         let words: Vec<u64> = []
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
@@ -421,6 +458,7 @@ priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: Numb
     let state_words = part.words.len()
     let owner: Vec<Option<u64>> = Vec.filled(state_words, .None)
     for k in 0..found.len() { for w in found[k].words { owner[w] = .Some(k) } }
+    if !may_join(part, owner.map { o => o.is_some() }) { return }
     let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, page.text_items, 3, MOST_JOINED_COST, owner.map { o => o.is_some() })
     let keep = Vec.filled(found.len(), true)
     let add: Vec<NumberTable> = []

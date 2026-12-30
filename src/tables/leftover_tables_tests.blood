@@ -99,3 +99,13 @@ test "the labels of a picture beside a column of text make no table" {
     ]) == []
     assert has_formula("$-m_{0}$") && !has_formula("$1.0_{-0.2}$") && !has_formula("$75,000")
 }
+
+test "a register with pages, and the head of a page above a table" {
+    assert leftover_rows([
+        (100.0, [("Drying of hay in thin layers", 72.0), ("A", 300.0), ("S. 143/48", 340.0)])
+        (114.0, [("Heat pumps in stables", 72.0), ("A", 300.0), ("S. 113/23", 340.0)])
+        (128.0, [("Meeting of the society", 72.0), ("R", 300.0), ("S. 70", 340.0)])
+        (142.0, [("Dynamics of tyres", 72.0), ("A", 300.0), ("S. 101/106", 340.0)])
+    ]) == []
+    assert is_page_reference("p. 12") && is_page_reference("pp. 3-9") && !is_page_reference("p. m.") && !is_page_reference("12")
+}
