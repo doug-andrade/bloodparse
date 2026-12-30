@@ -1,7 +1,9 @@
 /// How many pages an OCR server gets at once where the caller didn't say. A request mostly waits, so the number doesn't follow
 /// from the cores of this computer. It begins with LiteParse's, all cores but one, and doubles after a round of answers that came
-/// as fast as the first ones. When the server slows down or refuses, it goes back to where that wasn't so, and stays there. All
-/// pictures and requests together take no more memory than LiteParse's way would: with a picture and its copies for each request.
+/// as fast as the first ones. When the server slows down, it goes back to where that wasn't so, and stays there. When it refuses a page, it
+/// is LiteParse's number again to the end, and a page that failed among more than that is sent again as LiteParse would send it.
+/// All pictures and requests together take no more memory than LiteParse's way would: with a picture and its copies for each
+/// request.
 namespace bloodparse;
 
 struct RequestPace {
@@ -12,6 +14,8 @@ struct RequestPace {
     most: u64
     /// When `now` last changed. What requests from before it tell isn't about this number.
     since: u64
+    /// How many pages are being sent or wait for another attempt.
+    turns: u64 = 0
     /// How long the pages of this round took, in nanoseconds.
     round: Vec<u64> = []
     /// The usual time of a page with the usual number at once, 0 before it is known.
@@ -82,15 +86,33 @@ fn RequestPace.answered(mut p: RequestPace, sent: u64, now: u64) {
     }
 }
 
-/// How many milliseconds after a failure a page is sent again that was one more than LiteParse would have sent: about when another
-/// page is done. `.None` if it wasn't, which leaves all as in LiteParse.
-fn RequestPace.soon(p: RequestPace) -> Option<u64> {
-    if p.now <= p.usual { return .None }
-    .Some(std.num.min(p.usual_time / 800000, 5000))
+/// The request that was sent at `sent` failed. Says whether there were more at once than LiteParse sends at some time since then.
+/// The failure can come from that, whatever the server calls it, and tells nothing of the page.
+fn RequestPace.failed_among_more(p: RequestPace, sent: u64) -> bool { p.now > p.usual || sent < p.since }
+
+/// A page failed: from now on, no more than LiteParse sends.
+fn RequestPace.failed(mut p: RequestPace, now: u64) {
+    if p.now > p.usual { p.since = now }
+    p.now = p.usual
+    p.most = p.usual
+    p.round = []
 }
 
-/// A request that was sent at `sent` was refused, or its connection was dropped or timed out.
-fn RequestPace.failed(mut p: RequestPace, sent: u64, now: u64) { if sent >= p.since { p.go_back(now) } }
+/// A page is sent. Says whether more are on their way with it than LiteParse sends, which can still be so for a while after the
+/// number fell.
+fn RequestPace.begin(mut p: RequestPace) -> bool {
+    p.turns += 1
+    p.turns > p.usual
+}
+
+fn RequestPace.end(mut p: RequestPace) { p.turns = p.turns.saturating_sub(1) }
+
+/// Sends a page that failed once more, if there are fewer than LiteParse's number just now.
+fn RequestPace.begin_again(mut p: RequestPace) -> bool {
+    if p.turns >= p.usual { return false }
+    p.turns += 1
+    true
+}
 
 priv fn RequestPace.go_back(mut p: RequestPace, now: u64) {
     p.now = std.num.max(p.now / 2, p.usual)
