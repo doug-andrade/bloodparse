@@ -105,7 +105,8 @@ priv struct PlacedCell { from: u64, to: u64, lines: Vec<Vec<u64>> }
 
 /// The words of a page that are in its blocks, and what was tried so far.
 /// With `has_full_lines`, two lines with something in each of many columns are two rows however close they stand.
-priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [], is_old: bool = false, has_full_lines: bool = false }
+/// With `may_go_across`, a table may go over both columns of a page.
+priv struct WholePage { words: Vec<PageWord>, own: Vec<u64>, space: f32, number_space: f32, lines: Vec<Vec<TextPiece>>, rules: Vec<Rule>, down: Vec<Rule>, looks: u64, seen: Vec<SeenReading> = [], is_old: bool = false, has_full_lines: bool = false, may_go_across: bool = false }
 
 /// A reading with the lines drawn there, and how much was tried for it.
 priv struct SeenReading { reading: TextReading, rules: Vec<Rule>, looks: u64 }
