@@ -42,6 +42,11 @@ export interface LiteParseConfig {
    */
   ocrPageRequestFields?: Record<number, Record<string, string>>;
   tessdataPath?: string;
+  /**
+   * Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. It is made if it
+   * isn't there. Its files have the text of your documents, and nothing deletes them. Default: none.
+   */
+  ocrCache?: string;
   /** Built-in OCR engine when no `ocrServerUrl` is set: "tesseract" or "ocria-nano", which needs LlamaIndex's models. Default: ocria-nano where those are installed (`lit models pull ocria-nano` of LiteParse), else "tesseract". */
   ocrBackend?: "tesseract" | "ocria-nano";
   maxPages: number;

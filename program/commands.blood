@@ -39,6 +39,8 @@ struct ParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse
@@ -119,6 +121,8 @@ struct BatchParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse per file
@@ -355,6 +359,7 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         tessdata_path: c.tessdata_path.clone()
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         target_pages: c.target_pages.clone()
         continue_on_page_error: c.continue_on_page_error
@@ -401,6 +406,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         tessdata_path: c.tessdata_path.clone()
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         continue_on_page_error: c.continue_on_page_error
         dpi: c.dpi

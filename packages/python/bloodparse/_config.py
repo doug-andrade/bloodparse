@@ -22,6 +22,7 @@ _DEFAULTS: Dict[str, Any] = {
     "ocr_request_fields": {},
     "ocr_page_request_fields": {},
     "tessdata_path": None,
+    "ocr_cache": None,
     "ocr_backend": None,
     "max_pages": 1000,
     "target_pages": None,
@@ -166,6 +167,7 @@ _CHECKS: Dict[str, Callable[[Any], Any]] = {
         _int(_U32)(page): _str_dict(fields) for page, fields in dict(value).items()
     },
     "ocr_backend": _ocr_backend,
+    "ocr_cache": _path,
     "max_pages": _int(_U64),
     "dpi": _float,
     "output_format": _output_format,

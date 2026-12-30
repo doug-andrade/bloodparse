@@ -97,6 +97,8 @@ pub struct LiteParseConfig {
     tessdata_path: Option<str> = .None
     ocr_backend: Option<OcrBackend> = .None
     ocr_tiling: bool = false
+    /// A folder that keeps what OCR read, for the next parse of the same pages.
+    ocr_cache: Option<str> = .None
     max_pages: u64 = DEFAULT_MAX_PAGES
     /// Such as "1-5,10,15-20". `.None` is every page.
     target_pages: Option<str> = .None

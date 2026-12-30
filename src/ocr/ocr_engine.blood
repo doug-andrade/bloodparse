@@ -44,6 +44,8 @@ pub shareable service OcrEngine {
     fn has_room_soon() -> bool { false }
     /// A picture of so many bytes goes to `recognize_last`.
     fn picture_drawn(_bytes: u64) {}
+    /// That picture isn't needed after all, as what it says is known.
+    fn picture_dropped(_bytes: u64) {}
     /// Closes what is in `kept`. The caller of `recognize_next` calls it after the last page, also when one failed.
     fn close_kept(mut _kept: OcrKept) {}
 }

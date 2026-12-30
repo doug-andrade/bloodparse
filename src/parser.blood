@@ -149,12 +149,13 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         // else the threads that send pictures would keep the room of several each
         Pdfium.return_large_blocks()
         let server = s.clone()
+        let url = s.url.clone()
         // The table model's pictures are drawn between those for OCR, so more at once would change them. Duplicate requests are
         // many at once already. And every request holds a thread.
         if config.num_workers == AS_MANY_WORKERS_AS_FIT && net.is_none() && config.ocr_hedge_delays_ms.is_empty() && std.tasks.Tasks.carrier_limit() >= 2 * MOST_REQUESTS_AT_ONCE {
             server.grows_from = .Some(config.ocr_workers(std.tasks.Tasks.width()))
         }
-        return provide { OcrEngine.Server(move server, health) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+        return provide { OcrEngine.Server(move server, health) } { parse_with_cache(.Server(url), input, config, net, range, mut open, mut outside)? }
     }
     if config.ocr_enabled && config.effective_ocr_backend() == .OcriaNano {
         // missing models are an error also if no page needs them, but one in the options comes first
@@ -163,9 +164,18 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         let _ = target_pages(config)?
         if !OnnxRuntime.is_usable() { fail .Ocr("ocria-nano only works in the program bloodparse, not in others that use its library") }
         let dir = try { checked_nano_dir()? } catch { e => fail .Ocr(e.message) }
-        return provide { OcrEngine.Nano(dir) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+        return provide { OcrEngine.Nano(dir.clone()) } { parse_with_cache(.Nano(dir), input, config, net, range, mut open, mut outside)? }
     }
-    provide { OcrEngine.Tesseract(tessdata_dir(config), config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    let dir = tessdata_dir(config)
+    provide { OcrEngine.Tesseract(dir.clone(), config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_cache(.Tesseract(dir), input, config, net, range, mut open, mut outside)? }
+}
+
+/// The same with the OCR engine that is in place, which is `reader`, and with the folder for what it reads if there is one.
+priv fn parse_with_cache(move reader: OcrReader, input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, range: Option<PageRange>, mut open: OpenDocument, mut outside: Option<OutsideOcr>) -> ParseResult needs { Pdfium, OcrEngine, OnnxRuntime, GlyphShapes, PageDrawing, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let .Some(dir) = config.ocr_cache else { return parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    if !config.ocr_enabled { return parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    try { make_cache_dir(dir)? } catch { e => fail .Ocr("can't make the folder $dir for what OCR reads: ${e.kind.message()}") }
+    provide { OcrEngine.Cached(dir.clone(), move reader, config.quiet) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
 }
 
 /// The same with the OCR engine that is in place, whichever the configuration names, or with `outside`.

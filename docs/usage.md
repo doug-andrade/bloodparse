@@ -128,6 +128,18 @@ Unlike in LiteParse, `HTTP_PROXY` and `HTTPS_PROXY` are ignored, and the headers
 `Transfer-Encoding` can't be set, so a server that goes by the host name needs that name in the URL. What else differs a
 little is listed in [ROADMAP.md](../ROADMAP.md#small-differences-from-liteparse-that-are-left).
 
+### Keeping what OCR read
+`--ocr-cache DIR` keeps what the engine or the server read of each picture in a folder, and looks there first the next time. So
+the same pages take a fraction of the time when they are parsed again, in another format or with other pages beside them, and a
+run that broke off goes on where it was. The output is the same. It works with every engine, and several programs can share a folder.
+
+The pages are still drawn, as the picture says whether anything changed. Other language data, another resolution, language or server
+address, or another version of bloodparse, has pages read anew. What a server's address doesn't tell, such as another model behind it,
+isn't noticed: take a new folder then. Pages that failed aren't kept.
+
+**The files have the text of your documents.** A folder that bloodparse makes is only open to you (one that is there stays as it is). Nothing is ever deleted
+from it. It takes up to a few hundred KB for a page of dense text, and most pages far less. Delete it whenever you like.
+
 ## Several files at once
 `batch-parse --jobs 4` reads 4 files at once, each in a process of its own, and `--jobs 0` one for each core. LiteParse has no
 such option. The messages, their order and the exit code are those of one job, and the results are written in the same

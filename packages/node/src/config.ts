@@ -102,6 +102,7 @@ const OPTIONS: { [K in keyof Required<LiteParseConfig>]: [unknown, Check] } = {
   ocrRequestFields: [{}, fields],
   ocrPageRequestFields: [{}, pageRequestFields],
   tessdataPath: [undefined, str],
+  ocrCache: [undefined, str],
   ocrBackend: [undefined, ocrBackend],
   maxPages: [1000, count],
   targetPages: [undefined, str],

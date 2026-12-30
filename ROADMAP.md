@@ -171,6 +171,9 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       packages that is off unless asked for) are found in time that grows with the number of pixels, also under a slanted
       edge. A screenshot of a 960 x 540 pt slide with one large triangle took 621 ms at 150 dpi and takes 31, and of one
       of 1920 x 1080 pt 5.5 s and 0.12 s. Ordinary pages take about as long as before
+- [x] A folder that keeps what OCR read (`--ocr-cache`), so that pages parsed again skip it, with the output unchanged. A made-up scan
+      of 25 pages took 24.8 s and then 0.4, the GPT-3 paper 3.5 s and then 1.2 (4 cores), with less memory. The pages are still
+      drawn, as their picture says what is the same. Our own, and off by default, as the files have the text of documents
 - [x] The built-in OCR takes about half the processor time, with the same words, boxes and confidences to the last bit:
       Tesseract reads 12 lines of a page at once, as its weights don't fit in the processor's cache and were read again
       for each line (`scripts/tesseract_lines.patch`). Where there are fewer pages than workers, those left over help with

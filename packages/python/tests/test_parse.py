@@ -316,6 +316,16 @@ def test_excel_files_without_libreoffice(tmp_path):
         LiteParse(office_reader="excel")
 
 
+def test_a_folder_that_keeps_what_ocr_read(pdfs, tmp_path):
+    assert LiteParse().get_config().ocr_cache is None
+    folder = tmp_path / "read"
+    parser = LiteParse(quiet=True, ocr_enabled=False, ocr_cache=folder)
+    assert parser.get_config().ocr_cache == str(folder)
+    parser.parse(pdfs / "sample.pdf")
+    # without OCR there is nothing to keep
+    assert not folder.exists()
+
+
 def test_the_reader_of_pdfs(pdfs):
     def read(name, reader, **options):
         parser = LiteParse(ocr_enabled=False, quiet=True, include_complexity=True, pdf_reader=reader, **options)
