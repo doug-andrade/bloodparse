@@ -23,9 +23,9 @@ pub enum OutputFormat { Json, Text, Markdown }
 
 @derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
 pub enum OfficeReader {
-    /// Our own reader for Markdown and text, where it knows the format, and LibreOffice for all else.
+    /// Our own reader where it knows the format, for each output, and LibreOffice for all else and for options about pages.
     Auto
-    /// Our own reader, or an error.
+    /// Our own reader, or an error. JSON then has the text of each page, but no text items.
     Direct
     /// LibreOffice always, as in LiteParse.
     Libreoffice
@@ -146,7 +146,7 @@ pub struct LiteParseConfig {
     /// Let an SVG file show pictures out of other files on this computer. LiteParse always does; here it is off unless
     /// asked for, as whoever sent the file would see pictures they mustn't.
     svg_linked_pictures: bool = false
-    /// What reads Word, Excel and PowerPoint files.
+    /// What reads Office and CSV files.
     office_reader: OfficeReader = OfficeReader.Auto
     /// What reads the text of PDFs. The output is meant to be the same with each.
     pdf_reader: PdfReader = PdfReader.Auto
@@ -210,9 +210,14 @@ pub const AS_MANY_WORKERS_AS_FIT: u64 = std.u64.MAX
 /// OCR workers for a machine with `cpus` cores: all but one, and at least one.
 pub fn default_num_workers(cpus: u64) -> u64 { if cpus > 2 { cpus - 1 } else { 1 } }
 
-/// How many pages OCR and the table model read at once, at least one.
+/// How many pages OCR reads at once, at least one.
 fn LiteParseConfig.ocr_workers(c: LiteParseConfig, cpus: u64) -> u64 {
     if c.num_workers == AS_MANY_WORKERS_AS_FIT { default_num_workers(cpus) } else { std.num.max(c.num_workers, 1) }
+}
+
+/// How many pages have their pictures made for the table model at once: on all cores, as nothing else runs meanwhile.
+fn LiteParseConfig.model_workers(c: LiteParseConfig, cpus: u64) -> u64 {
+    if c.num_workers == AS_MANY_WORKERS_AS_FIT { std.num.max(cpus, 1) } else { std.num.max(c.num_workers, 1) }
 }
 
 /// With fewer pages, tasks save a few milliseconds at best and can lose a few tenths of one.

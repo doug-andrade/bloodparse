@@ -53,18 +53,18 @@ test "all kinds of cells" {
     let sheet = """
         <sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>in</t></is></c></row>
         <row r="2"><c r="A2" s="1"><v>45658</v></c><c r="B2" s="2"><v>1.25</v></c><c r="C2" t="b"><v>1</v></c></row>
-        <row r="3"><c r="A3" t="e"><v>#DIV/0!</v></c><c r="B3" t="str"><f>A1</f><v>text</v></c><c r="C3"><f>1+2</f></c></row>
+        <row r="3"><c r="A3" t="e"><v>#DIV/0!</v></c><c r="B3" t="str"><f>A1</f><v>text</v></c><c r="C3"><f>NOW()</f></c></row>
         <row r="4"><c r="A4" t="s"><v>2</v></c><c r="B4" t="s"><v>3</v></c><c r="C4"><v>7.0</v></c></row></sheetData>
         """
     assert sheet_markdown(sheet) == """
         | Name | two runs | in |
         |---|---|---|
         | 2025-01-01 | 1.3 m | TRUE |
-        | #DIV/0! | text | =1+2 |
+        | #DIV/0! | text | =NOW() |
         |  | a\\|b \\<i><br>c | 7 |
 
         """
-    assert read_made(made_workbook(sheet, []), OfficeOptions { markdown: false }) == "One & only\n\nName\ttwo runs\tin\n2025-01-01\t1.3 m\tTRUE\n#DIV/0!\ttext\t=1+2\n\ta|b <i> c\t7\n"
+    assert read_made(made_workbook(sheet, []), OfficeOptions { markdown: false }) == "One & only\n\nName\ttwo runs\tin\n2025-01-01\t1.3 m\tTRUE\n#DIV/0!\ttext\t=NOW()\n\ta|b <i> c\t7\n"
 }
 
 /// A sheet of texts from one line for each row, with `|` between cells and nothing for an empty one.
@@ -331,4 +331,12 @@ test "many sheets, and long names of parts, don't fill memory" {
     let long = "<Relationships><Relationship Id='s1' Type='x/worksheet' Target='${std.text.repeat("y", 1_000_000)}'/></Relationships>"
     let book = "$BOOK_START${std.text.repeat(entry, 50_000)}</sheets></workbook>"
     assert read_made(made_workbook("", [("xl/workbook.xml", book), ("xl/_rels/workbook.xml.rels", long)]), OfficeOptions {}) == "a sheet is missing in the file"
+}
+
+test "an error shows whatever the format of its cell" {
+    let styles = "<styleSheet><numFmts><numFmt numFmtId='164' formatCode=';;;'/><numFmt numFmtId='165' formatCode='0;0;0;&quot;x&quot;@'/></numFmts><cellXfs><xf numFmtId='0'/><xf numFmtId='164'/><xf numFmtId='165'/></cellXfs></styleSheet>"
+    let cells = "<sheetData><row r='1'><c r='A1' s='1' t='e'><v>#DIV/0!</v></c><c r='B1' s='2' t='e'><f>1/0</f><v>#N/A</v></c><c r='C1' s='1' t='str'><v>hidden</v></c><c r='D1' s='2' t='str'><v>y</v></c></row></sheetData>"
+    let r: Result<OfficeDocument, OfficeError> = try read_office(made_workbook(cells, [("xl/styles.xml", styles)]), OfficeOptions { markdown: true })
+    let text = if r is .Ok(doc) { doc.pages[0].content.clone() } else { "" }
+    assert text.contains("#DIV/0!") && text.contains("#N/A") && !text.contains("x#N/A") && !text.contains("hidden") && text.contains("xy")
 }

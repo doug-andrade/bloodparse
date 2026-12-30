@@ -13,15 +13,25 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`), CSV and TSV files are read straight from
-the file for Markdown and text, without LibreOffice and in milliseconds.
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file, without LibreOffice and in milliseconds.
+So are CSV and TSV files.
 
-JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
-about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
-`--office-reader libreoffice` always goes that way, as LiteParse does, and `--office-reader direct` never does.
+An Office file doesn't say where its words stand. So in JSON each page has the text that `--format text` gives and an empty list
+`text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is
+one. `total_pages` counts them without the hidden ones. `width` and `height` are those of the slides, or of the first page of a Word
+document. They are 0 for a sheet, and where the file doesn't say them.
+
+The JSON has `"has_places": false` then, which it doesn't have otherwise (`result.has_places` in Python, `result.hasPlaces` in Node),
+and the command line says so on stderr, once for a batch, unless `--quiet` is given. In the packages, code that looks into `text_items` / `textItems` of such a page gets a warning:
+`warnings.warn` in Python, and in Node once `process.emitWarning` with the code `BLOODPARSE_NO_PLACES`. Who only takes the text gets none, nor does
+who chooses `--office-reader direct`.
+
+**If you need the place of each word**, `--office-reader libreoffice` (`office_reader="libreoffice"` in Python, `officeReader:
+"libreoffice"` in Node) has LibreOffice make a PDF first, which takes seconds, as for [all others](#all-others) and as LiteParse does.
+That also happens by itself with an option about pages, such as `--target-pages`, `--extract-images`, and for a file
+with a password or one that is damaged; the JSON has places then. `is-complex` and `screenshot` need pages, so they always use LibreOffice.
+With `--office-reader direct` LibreOffice is never used to parse: options about pages and files that can't be read directly are errors.
 A file whose text would take more than 256 MB is not read.
-The Python and Node packages give JSON unless you ask for another format, so there an Office file needs LibreOffice by default:
-`output_format="markdown"` in Python, or `outputFormat: "markdown"` in Node, reads it directly.
 
 ### Word
 The whole document is one page, as the file doesn't say where its pages end. Headings come from the styles, lists have the
@@ -39,8 +49,13 @@ in the system's own short format, which come out as 2026-03-04. Links, comments,
 Hidden sheets, rows and columns are left out, with a note that says so; `--include-hidden` reads them. Headers and footers for
 printing are left out.
 
-Files written by a program other than a spreadsheet, such as a script, often have formulas without results. If LibreOffice is
-installed, it reads them, as it works the results out. If not, the formulas themselves are shown, with a message that says so.
+Files written by a program other than a spreadsheet, such as a script, often have formulas without results. bloodparse works them
+out itself if it understands every one of them: `+ - * / ^ & %` and comparisons, cells and ranges of any sheet, and SUM, AVERAGE,
+MIN, MAX, COUNT, COUNTA, SUMIF, COUNTIF, SUMPRODUCT, ROUND, ABS, INT, MOD, IF, IFERROR, AND, OR, NOT, CONCATENATE, CONCAT, LEFT,
+RIGHT, MID, LEN, UPPER, LOWER, TRIM, INDEX, and VLOOKUP and MATCH for exact matches. It never guesses. With any other function,
+with a name, or where Excel and LibreOffice give different results, LibreOffice reads the file, as it works the results out. That
+is also so for a total without a number format over cells with a currency, a date or a percentage: give the total a format of its own.
+If LibreOffice isn't installed, the formulas themselves are shown then, with a message that says so.
 
 ### PowerPoint
 Each slide is a page. Its title is a heading; a slide without one is called "Slide 7" in Markdown. Then come its texts, from the
@@ -89,11 +104,11 @@ The text stored under a scan stays if it is as good as what OCR reads. If some o
 the page instead. `--no-ocr` doesn't look at the picture, so with it blacked-out text is printed too.
 
 Tesseract needs a file for each language, which is downloaded the first time it is used: 15 MB for English, 2 to 101 MB
-for others. The files are kept in `~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that
-`--tessdata-path` or the variable `TESSDATA_PREFIX` names. They come from
-[tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash isn't the expected one is refused.
-Without a direct connection, for example behind a proxy, save the file there yourself. `--ocr-language fra` reads French,
-and `--ocr-language fra+eng` both.
+for others. If several programs need it at the same time, one downloads it and the others wait. The files are kept in
+`~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
+`TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
+isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
+`--ocr-language fra` reads French, and `--ocr-language fra+eng` both.
 
 ### With ocria-nano
 
@@ -137,6 +152,12 @@ Unlike in LiteParse, `HTTP_PROXY` and `HTTPS_PROXY` are ignored, and the headers
 little is listed in [ROADMAP.md](../ROADMAP.md#small-differences-from-liteparse-that-are-left).
 
 ## Several files at once
+On Linux, in a folder of 300 files or more, `batch-parse` reads small files at once where cores are free, if they need neither PDFium nor OCR nor
+LibreOffice, as most PDFs and Office files don't. The results and messages are those of one file after another, and come in the same
+order. It takes 2 to 4 MB more memory than that, and is up to 2.7 times as fast on 4 cores if the files are short. If the program itself crashes meanwhile, it goes on
+one file after another from the first that isn't written, so all files before the one it crashes on are there, as without this. Only when the system ends it by
+force (`kill -9`, or no memory left) may a few files that were read, but not written yet, be missing. `--num-workers 1` turns it off. `--jobs`, below, is faster still.
+
 `batch-parse --jobs 4` reads 4 files at once, each in a process of its own, and `--jobs 0` one for each core. LiteParse has no
 such option. The messages, their order and the exit code are those of one job, and the results are written in the same
 order: one is held until the files before it are done, so after an error or Ctrl-C the folder has what one job would leave.

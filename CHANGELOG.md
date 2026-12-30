@@ -3,14 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Changed
-- **CSV and TSV files are read directly for Markdown and text,** without LibreOffice. They come as one table with every value as it is in the
-  file, where LibreOffice made pages of them on which columns ran together, long numbers lost digits and `00123` became `123`.
-  Semicolons, tabs, `|`, UTF-16 and Windows-1252 work too. A file of 50,000 lines takes 0.03 seconds in place of 7, and 15 MB in place of 227.
-  `--office-reader libreoffice` gives what it gave before
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

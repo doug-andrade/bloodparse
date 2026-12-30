@@ -8,6 +8,7 @@ import os
 import pickle
 import subprocess
 import sys
+import warnings
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -300,7 +301,9 @@ def test_picture_files(pdfs, name):
     assert len(parser.screenshot(picture)) == 1
 
 
-def test_excel_files_without_libreoffice(tmp_path):
+def test_excel_files_without_libreoffice(tmp_path, monkeypatch):
+    # no LibreOffice to be found
+    monkeypatch.setenv("PATH", str(tmp_path))
     relation = "<Relationships><Relationship Id='1' Type='x/{}' Target='{}'/></Relationships>"
     cell = "<worksheet><sheetData><row><c><v>1.50</v></c><c t='str'><v>a|b</v></c></row></sheetData></worksheet>"
     file = tmp_path / "small.xlsx"
@@ -314,6 +317,38 @@ def test_excel_files_without_libreoffice(tmp_path):
     assert result.pages[0].page_label == "Costs" and result.num_pages == 1
     with pytest.raises(ValueError):
         LiteParse(office_reader="excel")
+
+    # JSON, the default, has the text of a page without places
+    parser = LiteParse(quiet=True)
+    for source in (file, file.read_bytes()):
+        result = parser.parse(source)
+        page = result.pages[0]
+        assert result.text == page.text == "Costs\n\n1.5\ta|b\n" and result.num_pages == result.total_pages == 1
+        assert (page.page_num, page.page_label, page.width, page.height, page.text_items, page.markdown) == (1, "Costs", 0, 0, [], "")
+        batches = list(parser.parse_batches(source, batch_size=1))
+        assert [(b.start_page, b.end_page, b.result) for b in batches] == [(1, 1, result)]
+        assert not result.has_places
+    with LiteParse(quiet=True, pool_size=1) as pool:
+        assert pool.parse(file) == result
+
+    # who looks for places is told that there are none, and who only takes the text isn't
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = parser.parse(file)
+        assert pickle.loads(pickle.dumps(result)) == copy.deepcopy(result) == result and "Costs" in repr(result)
+        page = LiteParse(quiet=True, office_reader="direct").parse(file).pages[0]
+        assert [item.x for item in page.text_items] == []
+    for look in (len, bool, list, lambda items: [item.x for item in items], lambda items: items[:3]):
+        with pytest.warns(UserWarning, match='office_reader="libreoffice"') as found:
+            assert not look(result.pages[0].text_items)
+        assert found[0].filename == __file__
+    # to write it all out looks into the items too
+    with pytest.warns(UserWarning):
+        assert json.loads(json.dumps(result.pages[0].__dict__))["text_items"] == []
+    with pytest.warns(UserWarning), pytest.raises(ValueError):
+        max(item.x for item in result.pages[0].text_items)
+    with pytest.raises(ParseError, match="an option about pages needs LibreOffice, so office_reader can't be direct"):
+        LiteParse(quiet=True, office_reader="direct", extract_blocks=True).parse(file)
 
 
 def test_the_reader_of_pdfs(pdfs):

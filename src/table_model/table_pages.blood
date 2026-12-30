@@ -29,8 +29,14 @@ pub struct TableInput {
     is_ocr: bool
     /// No picture was tried yet.
     wants_picture: bool = true
-    picture: Option<GreyPage> = .None
+    /// The model looks at the page itself, not only at its lines.
+    wants_image: bool = true
+    picture: Option<PagePicture> = .None
 }
+
+/// What the model reads of a page's picture: the lines drawn there, and the picture at the size that models look at. The
+/// drawn page itself takes three times the memory of that, and a document may have hundreds.
+pub struct PagePicture { rules: DrawnRules, image: Option<ModelImage> }
 
 @derive(std.Json)
 pub struct ModelTable { bbox: Rect, grid: ModelGrid }
@@ -60,13 +66,14 @@ pub fn table_input(page: PageH, page_number: u64) -> Option<TableInput> needs { 
     .Some(TableInput { page_number, width: p.width, height: p.height, is_ocr, units: if is_ocr { [] } else { p.units.clone() } })
 }
 
-/// Adds a picture of the page, for its lines and for models that look at it.
-pub fn TableInput.add_picture(mut input: TableInput, page: PageH) needs { Pdfium } {
-    input.wants_picture = false
+/// Draws the page for its lines and for models that look at it.
+pub fn draw_for_model(page: PageH) -> Option<GreyPage> needs { Pdfium } {
     let drawn: Option<PageBitmap> = try render_page(page, RULES_DPI, .None)
-    let .Some(b) = drawn else { return }
-    input.picture = .Some(grey_page(b, RULES_DPI))
+    .Some(grey_page(drawn?, RULES_DPI))
 }
+
+/// What the model reads of a drawn page. The `image` costs as much as finding the lines, so it is made only for a model that looks at it.
+pub fn page_picture(g: GreyPage, image: bool) -> PagePicture { PagePicture { rules: drawn_rules(g), image: if image { model_image(g) } else { .None } } }
 
 priv fn char_total(units: Vec<Unit>) -> u64 {
     let n: u64 = 0
@@ -98,9 +105,9 @@ priv fn main_turn(input: TableInput) -> Option<u8> {
 pub fn TableNet.read_page(net: TableNet, input: TableInput, signals: Option<ProjectionSignals>) -> PageModel needs { OnnxRuntime } {
     let rules: Option<DrawnRules> = .None
     let image: Option<ModelImage> = .None
-    if input.picture is .Some(g) {
-        rules = .Some(drawn_rules(g))
-        if net.wants_image() { image = model_image(g) }
+    if input.picture is .Some(p) {
+        rules = .Some(p.rules.clone())
+        image = p.image.clone()
     }
     let (w, h) = (input.width, input.height)
     let page = ModelPage { units: input.units.clone(), width: w, height: h, is_ocr: input.is_ocr, rules: move rules, image: move image }

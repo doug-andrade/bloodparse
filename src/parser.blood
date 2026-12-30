@@ -9,6 +9,8 @@ pub struct ParseResult {
     /// The pages of the document, also those this parse left out.
     total_pages: u32
     pages: Vec<ParsedPage>
+    /// False if the pages don't say where their words stand, as an Office file was read without LibreOffice.
+    has_places: bool = true
     /// The document as Markdown, when that is the output format.
     markdown: str = ""
     /// Pages that failed, when the configuration says to go on after one.
@@ -76,6 +78,54 @@ pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>
     check_ported(config)?
     if reads_directly(path, config)? && parse_office(path, read_office_file(path)?, config)? is .Some(r) { return r }
     parse_converted(convert_file(path, config.password, config.svg_linked_pictures)?, config, net, health)?
+}
+
+/// Whether `parse_file_alone` gives what `parse_file_with` would with this configuration, which `with_installed_engine` made.
+/// `net` is as there.
+pub fn can_parse_alone(config: LiteParseConfig, net: Option<TableNet>) -> bool needs { OnnxRuntime, GlyphShapes, std.sys.Env, std.sys.Fs } {
+    if net.is_some() || GlyphShapes.has_any() || config.pdf_reader == .Pdfium { return false }
+    if own_reader_lacks(PageOptions.from_config(config), config).is_some() { return false }
+    if (try check_output_config(config)).is_err() || (try check_ported(config)).is_err() || (try target_pages(config)).is_err() { return false }
+    // missing models are an error for every file
+    !config.ocr_enabled || config.effective_ocr_backend() != .OcriaNano || (OnnxRuntime.is_usable() && (try checked_nano_dir()).is_ok())
+}
+
+/// The same as `parse_file_with` for a file that needs neither PDFium nor another program nor OCR, as most don't, and
+/// `.None` for any other and for all that is damaged. So several files can be read at once, each in a task of its own. What
+/// it says about a file without a result doesn't count. `angle` is what `system_angle_way` gives.
+pub fn parse_file_alone(path: str, config: LiteParseConfig, angle: AngleWay) -> Option<ParseResult> needs { OnnxRuntime, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let start = std.sys.Clock.now()
+    if !is_pdf(path) {
+        if !((try reads_directly(path, config)) is .Ok(true)) { return .None }
+        let data: Option<Vec<u8>> = try read_office_file(path)
+        return match move (try parse_office(path, data?, config)) { .Ok(r) => move r, .Err(_) => .None }
+    }
+    let document = read_document_alone(.File(path.clone()), config, angle)?
+    log_reading(document.read, [], config)
+    if config.ocr_enabled { warn_of_tls(config) }
+    log_time(config, "ocr", 0, "")
+    let report = DamageReport {}
+    let targets: Option<Set<u32>> = (try target_pages(config)).ok()?
+    if pdf_limit_warning(config.max_pages, document.total_pages, targets, Set.new()) is .Some(w) { report.warnings.push(w) }
+    .Some(lay_out_document(move document, move report, [], config, .None, start))
+}
+
+/// The pages of a PDF for `parse_file_alone`. The file and all that was found in it are let go of before the layout.
+priv fn read_document_alone(file: PdfInput, config: LiteParseConfig, angle: AngleWay) -> Option<ReadDocument> needs { std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+    let size = file.len()
+    // a named pipe has no size, and can be read only once
+    if size == 0 || size > MOST_SHARED_FILE_BYTES { return .None }
+    let data = file.read()?
+    let input = PdfInput.Bytes(data)
+    if checked_pages(input, config) is .Some(s) && s.is_suspicious() { return .None }
+    let targets: Option<Set<u32>> = (try target_pages(config)).ok()?
+    let start = std.sys.Clock.now()
+    let opened: Option<Option<OwnFile>> = try OwnFile.open(input, config)
+    let .Some(.Some(own)) = move opened else { return .None }
+    let parts = provide { SystemAngle.Of(angle) } { own.read_parts(input, config, targets, config.max_pages, true) }
+    let needs_ocr = config.ocr_enabled && parts.complexity.any({ c => c.needs_ocr })
+    if needs_ocr || !parts.left.is_empty() { return .None }
+    .Some(own_document(move parts, own.bookmarks.clone(), config, start))
 }
 
 /// Parses a file held in memory, whose type shows in its bytes.
@@ -207,7 +257,7 @@ priv struct ReadDocument {
 }
 
 /// Reads the pages `range` names, or those that the configuration chooses, but for those in `lost`.
-priv fn read_document(input: PdfInput, original: PdfInput, repaired: bool, config: LiteParseConfig, for_model: bool, range: Option<PageRange>, lost: Set<u32>, mut open: OpenDocument) -> ReadDocument needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+priv fn read_document(input: PdfInput, original: PdfInput, repaired: bool, config: LiteParseConfig, net: Option<TableNet>, range: Option<PageRange>, lost: Set<u32>, mut open: OpenDocument) -> ReadDocument needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let start = std.sys.Clock.now()
     let targets = target_pages(config)?
     let max_pages = config.max_pages
@@ -221,19 +271,14 @@ priv fn read_document(input: PdfInput, original: PdfInput, repaired: bool, confi
     let own_complexity: Vec<PageComplexity> = []
     let own_bookmarks: Vec<Bookmark> = []
     // a page that is lost has nothing in the rebuilt file, and that isn't the same as an empty one
-    let own = own_parts(input, repaired || !lost.is_empty(), config, for_model, targets, max_pages, mut open)?
+    let own = own_parts(input, repaired || !lost.is_empty(), config, net.is_some(), targets, max_pages, mut open)?
     if !open.keep_own && open.own.take() is .Some(.Ok(f)) { own_bookmarks = f.bookmarks }
     if move own is .Some(o) {
         if o.left.is_empty() {
-            let read = ReadPages {}
-            read.add_own_pages(move o.pages, move o.complexity, config.include_complexity)
-            read.extract_time = std.sys.Clock.now() - start
+            let document = own_document(move o, if range is .Some(r) { r.bookmarks.clone() } else { own_bookmarks }, config, start)
             // nothing was read from it, so it is as it was
-            read.left_open = open.doc.take()
-            return ReadDocument {
-                form_type: .None, creator: o.creator, producer: o.producer, doc_meta: .None, xfa_packets: .None
-                total_pages: o.total_pages, bookmarks: if range is .Some(r) { r.bookmarks.clone() } else { own_bookmarks }, read
-            }
+            document.read.left_open = open.doc.take()
+            return document
         }
         own_pages = o.pages
         own_complexity = o.complexity
@@ -248,16 +293,27 @@ priv fn read_document(input: PdfInput, original: PdfInput, repaired: bool, confi
     let xfa_packets: Option<Vec<XfaPacket>> = if config.extract_xfa_packets { .Some(read_xfa_packets(doc)) } else { .None }
     let total_pages = std.num.max(Pdfium.page_count(doc), 0).to_u32()
     let bookmarks = if range is .Some(r) { r.bookmarks.clone() } else { document_bookmarks(doc, input, config) }
-    let groups = page_groups(input.len(), total_pages, targets, max_pages, for_model, config.extract_screenshots)
+    let groups = page_groups(input.len(), total_pages, targets, max_pages, net.is_some(), config.extract_screenshots)
     if !lost.is_empty() {
         for g in mut groups { g.retain { n => !lost.contains(n) } }
         groups.retain { g => !g.is_empty() }
     }
     leave_out_own_pages(mut groups, own_pages)
     // this closes the document unless it is to be kept, and nothing between opening it and here can fail
-    let read = read_page_groups(doc, input, groups, config, for_model, config.ocr_enabled, open.keep)?
+    let read = read_page_groups(doc, input, groups, config, net, config.ocr_enabled, open.keep)?
     read.add_own_pages(move own_pages, move own_complexity, config.include_complexity)
     ReadDocument { form_type, creator, producer, doc_meta, xfa_packets, total_pages, bookmarks, read }
+}
+
+/// What our own reader gave of a document of which it read every page. `start` is when it began.
+priv fn own_document(move own: OwnParts, move bookmarks: Vec<Bookmark>, config: LiteParseConfig, start: u64) -> ReadDocument needs { std.sys.Clock } {
+    let read = ReadPages {}
+    read.add_own_pages(move own.pages, move own.complexity, config.include_complexity)
+    read.extract_time = std.sys.Clock.now() - start
+    ReadDocument {
+        form_type: .None, creator: own.creator, producer: own.producer, doc_meta: .None, xfa_packets: .None
+        total_pages: own.total_pages, bookmarks: move bookmarks, read: move read
+    }
 }
 
 /// Parses `input`. `original` is the PDF as it came, which differs where `input` is a `repaired` one. `damage` is what is
@@ -277,7 +333,7 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         let first: Option<Result<ReadDocument, ParseError>> = .None
         scope {
             let check: std.tasks.Task<Option<PdfScan>, std.tasks.NoError> = fork { checked_pages(original, config) }
-            first = .Some(try read_document(input, original, repaired, config, net.is_some(), range, Set.new(), mut open))
+            first = .Some(try read_document(input, original, repaired, config, net, range, Set.new(), mut open))
             scan = std.tasks.Task.join_ok(move check)
         }
         let has_failed = false
@@ -305,30 +361,49 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
     }
     let document = match move document {
         .Some(d) => move d
-        .None => read_document(input, original, repaired, config, net.is_some(), range, report.lost, mut open)?
+        .None => read_document(input, original, repaired, config, net, range, report.lost, mut open)?
     }
-    let read = document.read
-    log_time(config, "extract", read.extract_time, " (${read.pages.len()} pages)")
-    let inputs = read.table_inputs
-    if !inputs.is_empty() { log_time(config, "table inputs", read.table_input_time, "") }
-
-    let pages = read.pages
+    let inputs = std.mem.take(mut document.read.table_inputs)
+    log_reading(document.read, inputs, config)
     let start_ocr = std.sys.Clock.now()
-    if read.left_open is .Some(d) {
+    if document.read.left_open.take() is .Some(d) {
         // OCR draws pages in documents of its own, with no other open
-        if config.ocr_enabled && any_needs_ocr(d, pages, read.known) { Pdfium.close(d) } else { open.doc = .Some(d) }
+        if config.ocr_enabled && any_needs_ocr(d, document.read.pages, document.read.known) { Pdfium.close(d) } else { open.doc = .Some(d) }
     }
     if config.ocr_enabled {
-        if !config.quiet && ocr_server(config) is .Some(s) && uses_tls(s.url) {
-            std.sys.Stdio.eprintln("$LOG_PREFIX warning: this uses Blood's own TLS code, which its authors call unaudited and not ready for production. The server needs TLS 1.3 and a certificate that this system trusts")
-        }
+        warn_of_tls(config)
+        let pages = std.mem.take(mut document.read.pages)
+        let read = document.read
         let outcomes = if open.doc.is_some() { [] } else if outside is .Some(_) { outside_outcomes(input, pages, read.flattened, read.known, config, mut outside)? } else { ocr_document(input, pages, read.flattened, read.known, config, mut inputs)? }
         for p in pages {
             if PageDrawing.trouble(p.page_number) is .Some(why) { report.warnings.push(ParseWarning { page_number: .Some(p.page_number.to_u32()), message: "OCR left out the page, as $why" }) }
         }
         merge_ocr_results(mut pages, outcomes, config.ocr_failure_fatal, config.effective_emit_word_boxes())?
+        document.read.pages = move pages
     }
     log_time(config, "ocr", std.sys.Clock.now() - start_ocr, "")
+    // of batches, the last one says it
+    let is_last = if range is .Some(r) { r.last.to_u64() == config.max_pages } else { true }
+    if is_last && pdf_limit_warning(config.max_pages, document.total_pages, target_pages(config)?, report.lost) is .Some(w) { report.warnings.push(w) }
+    lay_out_document(move document, move report, move inputs, config, net, start)
+}
+
+priv fn log_reading(read: ReadPages, inputs: [TableInput], config: LiteParseConfig) needs { std.sys.Stdio } {
+    log_time(config, "extract", read.extract_time, " (${read.pages.len()} pages)")
+    if !inputs.is_empty() { log_time(config, "table inputs", read.table_input_time, "") }
+}
+
+priv fn warn_of_tls(config: LiteParseConfig) needs { std.sys.Stdio } {
+    if !config.quiet && ocr_server(config) is .Some(s) && uses_tls(s.url) {
+        std.sys.Stdio.eprintln("$LOG_PREFIX warning: this uses Blood's own TLS code, which its authors call unaudited and not ready for production. The server needs TLS 1.3 and a certificate that this system trusts")
+    }
+}
+
+/// All that comes after reading and OCR. It uses no PDFium. `inputs` are for the table model `net`, and `start` is when
+/// the parse began.
+priv fn lay_out_document(move document: ReadDocument, move report: DamageReport, move inputs: Vec<TableInput>, config: LiteParseConfig, net: Option<TableNet>, start: u64) -> ParseResult needs { OnnxRuntime, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    let read = document.read
+    let pages = read.pages
     filter_content(mut pages, config)
     mark_ocr_inputs(mut inputs, pages)
 
@@ -375,9 +450,6 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         turn_page_back(mut page)
         undo_deskew(mut page)
     }
-    // of batches, the last one says it
-    let is_last = if range is .Some(r) { r.last.to_u64() == config.max_pages } else { true }
-    if is_last && pdf_limit_warning(config.max_pages, document.total_pages, target_pages(config)?, report.lost) is .Some(w) { report.warnings.push(w) }
     log_time(config, "total", std.sys.Clock.now() - start, "")
     ParseResult {
         total_pages: document.total_pages
@@ -461,7 +533,7 @@ priv fn read_complexity(input: PdfInput, repaired: bool, lost: Set<u32>, config:
         total_pages = std.num.max(Pdfium.page_count(doc), 0).to_u32()
         let groups = page_groups(input.len(), total_pages, targets, c.max_pages, false, c.extract_screenshots)
         if own is .Some(o) { leave_out_own_pages(mut groups, o.pages) }
-        read = read_page_groups(doc, input, groups, c, false, false, false)?
+        read = read_page_groups(doc, input, groups, c, .None, false, false)?
     }
     if move own is .Some(o) { read.add_own_pages(move o.pages, move o.complexity, true) }
     read.extract_time += took
@@ -627,14 +699,14 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
     }
 }
 
-/// Reads the pages in `groups` and closes `doc`, which was opened from `input`. `for_model` is whether a table model
+/// Reads the pages in `groups` and closes `doc`, which was opened from `input`. `net` is the table model that
 /// reads them too, and `with_ocr` whether OCR comes after this. With `keep` it leaves the document open where it can.
-priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, config: LiteParseConfig, for_model: bool, with_ocr: bool, keep: bool) -> ReadPages needs { Pdfium, GlyphShapes, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, config: LiteParseConfig, net: Option<TableNet>, with_ocr: bool, keep: bool) -> ReadPages needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let doc = doc
     let open = true
     defer { if open { Pdfium.close(doc) } }
     let options = PageOptions.from_config(config)
-    if for_model {
+    if net.is_some() {
         // the model reads the page's lines, and boxes that PDFium changes when a page is read
         options = PageOptions.from_config(LiteParseConfig { details_unused: false, ..config.clone() })
     }
@@ -710,13 +782,13 @@ priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, confi
                 out.screenshots.append_move(take_screenshots(fresh, .Some(read_numbers), shot_options)?)
             } else { out.screenshots.append_move(take_screenshots(doc, .Some(read_numbers), shot_options)?) }
         }
-        if for_model {
+        if net is .Some(n) {
             let from = std.sys.Clock.now()
             // LiteParse makes the pictures for the model during OCR where the pages look the same in a document opened
             // again. PDFium can draw a page slightly differently after it drew others, so the order matters.
             let later = with_ocr && out.flattened.is_empty() && !turned
             // from this document, as PDFium gives other boxes for a page that extraction hasn't read
-            out.table_inputs.append_move(table_inputs(doc, out.pages[first_page..], !later))
+            out.table_inputs.append_move(table_inputs(doc, out.pages[first_page..], !later, n.wants_image(), config.model_workers(std.tasks.Tasks.width())))
             out.table_input_time += std.sys.Clock.now() - from
         }
     }
