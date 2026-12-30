@@ -422,8 +422,11 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       without drawing that page, so other files take no longer. Left out: screenshots, pictures for table models, and pages that
       crash PDFium while their text is read
 - [ ] Less OCR for pages where only a few characters have no meaning, such as the apostrophes of one font. The whole page is read again for
-      those: on arXiv 2005.14165, two such pages take 1.9 and 1.2 s by themselves, and most with a chart 0.2 s. Painting over the lines that are fine would
-      do, if what is read of the others gets no worse
+      those
+  - [x] Tesseract leaves out lines whose words are dropped for the page's own text, with the same output: page 8 of arXiv 1512.03385
+        takes 0.9 instead of 3.2 s
+  - [ ] Keep a line of which one character has no meaning. All of it goes now, so on page 28 of arXiv 2005.14165 most lines have to be read
+        (2.7 s)
 - [ ] Our own PDF reader, in place of PDFium for the text (`--pdf-reader`, [ARCHITECTURE.md](ARCHITECTURE.md#our-own-pdf-reader)). On
       by default (`auto`), but in WebAssembly. Of 34,505 pages from the tests of PDF programs, contracts and other collections, it read 33,970,
       with the same characters as PDFium on every one, and left the others to PDFium (`scripts/compare_readers.py`)

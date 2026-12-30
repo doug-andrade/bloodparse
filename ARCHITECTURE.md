@@ -43,7 +43,8 @@ two files have the same name, and this page names them without their folder.
    Beside that, `damage.blood` looks for damage (below).
 3. **OCR, where it's needed.** `page_complexity.blood` finds the pages, mostly while they are still open from step 2.
    `ocr_engine.blood` opens only those again and has them read, but for those that show only text already read, lines and boxes,
-   which `nothing_to_read.blood` leaves out. `ocr_merge.blood` puts the results among the page's own text.
+   which `nothing_to_read.blood` leaves out. Where text of the page stays in the picture, Tesseract leaves out the lines whose
+   words the merge would drop for it (`staying_text`). `ocr_merge.blood` puts the results among the page's own text.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five
    lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. None of the five is from LiteParse.

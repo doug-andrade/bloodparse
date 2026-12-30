@@ -14,6 +14,8 @@ pub struct OcrOptions {
     tiling: bool = false
     /// The page has text of its own, which was painted over in the picture.
     native_text: bool = false
+    /// Text of the page that stays beside what is read. An engine may leave out lines under it.
+    staying: StayingText = StayingText {}
 }
 
 /// Why an engine could not read a page.
@@ -356,12 +358,14 @@ priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageCo
         let text = Page { page_number: page.page_number, page_width: page.page_width, page_height: page.page_height, text_items: page.text_items.clone() }
         clear = .Some(ClearText { page: text, sample, alone, masked: garbled_scope(page) is .None })
     }
+    // only the engine that is built in leaves lines out
+    let staying = if options.keep_good_text && !replace_native { staying_text(page, has_native_text, image.dpi) } else { StayingText {} }
     let request_fields = options.request_fields.clone()
     if options.page_request_fields.get_view("${page.page_number}") is .Some(own) {
         for name in own.keys() { request_fields.insert(name.clone(), own.lookup(name) ?? "") }
     }
     .Some(OcrPage {
-        options: OcrOptions { language: options.language.clone(), dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native }
+        options: OcrOptions { language: options.language.clone(), dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native, staying }
         // nothing uses `image_rects` here
         outcome: PageOcrOutcome { page_number: page.page_number, dpi: image.dpi, has_native_text, replace_native, covered }
         image

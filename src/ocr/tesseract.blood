@@ -32,6 +32,12 @@ pub shareable extern service Tesseract {
     /// 0 if it worked. `monitor` is 0 for none. Threads of Tesseract's own help with the lines of the page while no more
     /// than `threads` are at work in all calls together. Added by scripts/tesseract_lines.patch.
     fn recognize(t: TessH, monitor: u64, threads: i32) -> i32 = "TessBaseAPIRecognizeWithThreads";
+    /// As `recognize`, but without the lines that text of the page's own covers, so that the merge would drop all that is
+    /// read in them. `boxes` has the left, top, right and bottom of `count` pieces of such text, in pixels. Answers the most
+    /// characters that the lines left out can have, or -1 if it didn't work. With a `reach` of 0 or more, the merge drops all
+    /// that is less than that many pixels away from a piece. None is left out where `most_letters` could well be read in all.
+    /// Added by scripts/tesseract_covered.patch.
+    fn recognize_beside(t: TessH, monitor: u64, threads: i32, @ptr boxes: [[f32; 4]], count: i32, reach: f32, most_letters: i32) -> i32 = "TessBaseAPIRecognizeBesideText";
     /// Forgets the picture and what was read, but not the data of the languages.
     fn clear(t: TessH) = "TessBaseAPIClear";
     /// Stands at the first word.

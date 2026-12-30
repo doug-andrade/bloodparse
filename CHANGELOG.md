@@ -31,6 +31,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
   5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
 
+### Speed
+- Pages on which only some text has no meaning, such as the letters of one font, take the built-in OCR less time, on some a quarter of
+  what it was: it leaves out lines whose text the page keeps anyway. The output is the same
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 
