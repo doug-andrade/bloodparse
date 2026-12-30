@@ -153,3 +153,13 @@ test "two lists with marks beside each other are no table" {
     assert is_other_text(rows, 4, 0.5)
     assert !is_other_text(plain, 4, 0.5)
 }
+
+test "a row far below belongs to the table if it starts where the others do" {
+    let line: Vec<Vec<TextPiece>> = []
+    for y in [100.0f32, 114.0, 128.0, 180.0] { line.push([piece(72.0, 140.0, y), piece(200.0, 270.0, y), piece(330.0, 400.0, y)]) }
+    assert goes_on_below(line, 0, 3, 10.0)
+    let other = line.clone()
+    other[3] = [piece(72.0, 140.0, 180.0), piece(215.0, 270.0, 180.0), piece(330.0, 400.0, 180.0)]
+    assert !goes_on_below(other, 0, 3, 10.0)
+    assert line_stretches(line, 10.0, []).len() == 1
+}
