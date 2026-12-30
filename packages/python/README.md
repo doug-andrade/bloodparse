@@ -37,7 +37,7 @@ with BloodParse(pool_size=4, parse_timeout=30) as parser:
 ```
 
 All options are in `help(BloodParse)`. The first parse with OCR downloads Tesseract's data for the language. Office files
-need LibreOffice, but for Word, Excel and PowerPoint files as Markdown or text. The command `bloodparse` comes with the package too.
+need LibreOffice, but for Word, Excel, PowerPoint and CSV files as Markdown or text. The command `bloodparse` comes with the package too.
 
 Not there yet: LiteParse's `models`, which downloads models for the OCR engine `ocria-nano`.
 

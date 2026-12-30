@@ -24,14 +24,14 @@ fn reads_directly(name: str, c: LiteParseConfig) -> bool fails { ParseError } {
     false
 }
 
-/// Parses an Office file from its bytes, or gives nothing if LibreOffice has to try.
-fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { ParseError } {
+/// Parses the Office file `name` from its bytes, or gives nothing if LibreOffice has to try.
+fn parse_office(name: str, data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { ParseError } {
     let start = std.sys.Clock.now()
     let options = OfficeOptions {
         markdown: c.output_format == .Markdown, links: c.extract_links, images: c.image_mode != .Off
         hidden: c.include_hidden_cells, max_pages: c.max_pages
     }
-    let document = try { read_office(data, options)? } catch {
+    let document = try { if is_delimited_name(name) { read_delimited(data, std.text.ascii_lower_str(name).ends_with(".tsv"), options)? } else { read_office(data, options)? } } catch {
         OfficeError.TooLarge(why) => fail .Conversion(why)
         OfficeError.Unreadable(why) => {
             if c.office_reader == .Direct { fail .Conversion(why) }

@@ -50,6 +50,8 @@ the rest and says nothing. The pages that are read are the same, and a limit bel
 Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) come from bloodparse's
 own reader, not from a PDF that LibreOffice made. A document is one page, with each header and footer once, and its notes and comments at the end.
 Each sheet is a page with its name as the label, and each slide is one with its notes and comments. Hidden slides are left out. No table is cut at the edge of the paper, and no OCR or PDF is involved.
+CSV and TSV files are read the same way, as one page with one table: LiteParse gives the text of a printed page, where columns can run
+together, long numbers lose digits, and `00123` is `123`.
 `--office-reader libreoffice` gives what LiteParse gives. [docs/usage.md](docs/usage.md) has more.
 
 LiteParse stops with a crash, which also ends a whole `batch-parse`, where bloodparse goes on:

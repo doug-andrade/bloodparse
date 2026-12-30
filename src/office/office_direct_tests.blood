@@ -23,8 +23,8 @@ test "sheets become pages" {
 test "formulas without results go to LibreOffice if there is one" {
     let d = made_workbook("<sheetData><row><c><f>1+1</f></c></row></sheetData>", [])
     provide { std.sys.Host } {
-        let auto: Result<Option<ParseResult>, ParseError> = try parse_office(d, LiteParseConfig { output_format: .Text, quiet: true })
-        let direct: Result<Option<ParseResult>, ParseError> = try parse_office(d, LiteParseConfig { output_format: .Text, office_reader: .Direct, quiet: true })
+        let auto: Result<Option<ParseResult>, ParseError> = try parse_office("a.xlsx", d, LiteParseConfig { output_format: .Text, quiet: true })
+        let direct: Result<Option<ParseResult>, ParseError> = try parse_office("a.xlsx", d, LiteParseConfig { output_format: .Text, office_reader: .Direct, quiet: true })
         assert auto is .Ok(a) && a.is_none() == find_libre_office().is_some()
         assert direct is .Ok(.Some(r)) && r.pages[0].text.ends_with("=1+1\n")
     }

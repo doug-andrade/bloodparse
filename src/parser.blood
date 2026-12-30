@@ -74,7 +74,7 @@ pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>
     check_input(path)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
-    if reads_directly(path, config)? && parse_office(read_office_file(path)?, config)? is .Some(r) { return r }
+    if reads_directly(path, config)? && parse_office(path, read_office_file(path)?, config)? is .Some(r) { return r }
     parse_converted(convert_file(path, config.password, config.svg_linked_pictures)?, config, net, health)?
 }
 
@@ -96,7 +96,7 @@ pub fn parse_data_with(data: [u8], config: LiteParseConfig, net: Option<TableNet
     check_input(name)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
-    if reads_directly(name, config)? && parse_office(data, config)? is .Some(r) { return r }
+    if reads_directly(name, config)? && parse_office(name, data, config)? is .Some(r) { return r }
     parse_converted(convert_data(data, name, config.password, config.svg_linked_pictures)?, config, net, OcrServerHealth.new())?
 }
 

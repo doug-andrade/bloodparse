@@ -13,8 +13,8 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file for
-Markdown and text, without LibreOffice and in milliseconds.
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`), CSV and TSV files are read straight from
+the file for Markdown and text, without LibreOffice and in milliseconds.
 
 JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
 about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
@@ -51,8 +51,16 @@ their own, then comments with who wrote them.
 The number and date of each slide are left out, and a footer comes only once. Hidden slides are left out with a note that says so,
 and so are hidden shapes; `--include-hidden` reads both.
 
+### CSV and TSV
+The whole file is one page with one table, whose first line is the header. Lines with one value above it become paragraphs, and after
+empty lines, lines of another shape start a new table. Every value stays as the file has it: `00123` keeps its zeros and `=1+1` isn't worked out.
+Only `="00123"` loses its `="`, as in Excel. Empty lines and columns are left out.
+
+Values may be separated by commas, semicolons, tabs or `|`: the one that fits the first 100 lines best is taken, or what a first line such as
+`sep=;` says. In a `.tsv` file they are tabs. Text is UTF-8, UTF-16 if the file starts with its mark, or else Windows-1252, and then a note says so.
+
 ### All others
-LibreOffice makes a PDF of an OpenDocument, RTF, CSV or older Word, Excel or PowerPoint file first, as in LiteParse. Install it with
+LibreOffice makes a PDF of an OpenDocument, RTF or older Word, Excel or PowerPoint file first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.
