@@ -1,0 +1,509 @@
+/// Takes a web page apart: its elements and texts in order, one after the other, with a place in the file for each and no
+/// copy of anything. What never shows is left out here already.
+///
+/// Pages are rarely as the standard wants them. Where tags are missing or crossed, this does what browsers do in the cases
+/// that matter for text: paragraphs, items, rows and cells end where the next one starts, and bold or linked text goes on
+/// where the block around it ends too early.
+namespace bloodparse;
+
+@derive(Copy, Eq)
+enum HtmlKind { Start, End, Text }
+
+/// An element that starts or ends, or a text.
+@derive(Copy)
+struct HtmlPart {
+    /// The attributes of an element that starts, or the text.
+    from: u32
+    to: u32
+    /// Of an element that starts, the place of its end in the list; of one that ends, that of its start.
+    other: u32
+    /// How many bytes of text without spaces stand before the end of this part, and how many of them are in links.
+    letters: u32
+    linked: u32
+    tag: HtmlTag
+    kind: HtmlKind
+    /// What its names say about it, if that was asked for.
+    clue: HtmlClue = .Nothing
+    /// What `html_content.blood` finds out: not part of what the page is about.
+    dropped: bool = false
+}
+
+/// From one byte of the file up to another.
+@derive(Copy)
+struct HtmlSpan { from: u64 = 0, to: u64 = 0 }
+
+struct HtmlPage {
+    parts: Vec<HtmlPart> = []
+    /// The place of the page's title.
+    title: HtmlSpan = HtmlSpan {}
+    /// The attributes of `<base>`.
+    base: HtmlSpan = HtmlSpan {}
+}
+
+/// An element that is open while the page is read.
+@derive(Copy)
+priv struct OpenHtml {
+    /// Its place in the list, which `is_gone` ones have none in.
+    part: u32
+    tag: HtmlTag
+    is_gone: bool
+}
+
+/// Goes on where the element around it ends.
+@inline
+priv fn OpenHtml.goes_on(o: OpenHtml) -> bool { o.tag.is_look() && o.part != std.u32.MAX }
+
+/// Offsets have 32 bits, and what is noted of each tag takes several times its bytes.
+priv const MOST_HTML_BYTES: u64 = 128 * 1024 * 1024
+priv const MOST_HTML_PARTS: u64 = 24_000_000
+/// As in browsers. Deeper elements do nothing, but their text counts.
+priv const MOST_HTML_DEPTH: u64 = 512
+/// How many tags there are, with some room.
+priv const HTML_TAG_KINDS: u64 = 96
+
+priv struct HtmlBuilder {
+    page: HtmlPage = HtmlPage {}
+    open: Vec<OpenHtml> = []
+    /// How many elements of each tag are open, so that an end without a start costs nothing.
+    counts: Vec<u32>
+    /// How many of the open ones hide what is in them.
+    gone: u64 = 0
+    links: u64 = 0
+    letters: u32 = 0
+    linked: u32 = 0
+}
+
+@inline
+priv fn tag_number(t: HtmlTag) -> u64 { std.EnumTag.tag(t) }
+
+/// One attribute: where its name and its value are.
+@derive(Copy)
+struct HtmlAttribute { from: u64, to: u64, value: u64, end: u64 }
+
+/// The next attribute from `at` on, before `to`. Values may be in quotes or not.
+fn next_html_attribute(s: [u8], mut at: u64, to: u64) -> Option<HtmlAttribute> {
+    let i = at
+    while i < to && (is_html_space(s[i]) || s[i] == '/') { i += 1 }
+    if i >= to {
+        at = to
+        return .None
+    }
+    let from = i
+    i += 1
+    while i < to && s[i] != '=' && s[i] != '/' && !is_html_space(s[i]) { i += 1 }
+    let name_to = i
+    while i < to && is_html_space(s[i]) { i += 1 }
+    if i >= to || s[i] != '=' {
+        at = i
+        return .Some(HtmlAttribute { from, to: name_to, value: name_to, end: name_to })
+    }
+    i += 1
+    while i < to && is_html_space(s[i]) { i += 1 }
+    if i < to && (s[i] == '"' || s[i] == '\'') {
+        let end = std.num.min(find_byte(s[..to], i + 1, s[i]), to)
+        at = std.num.min(end + 1, to)
+        return .Some(HtmlAttribute { from, to: name_to, value: i + 1, end })
+    }
+    let value = i
+    while i < to && !is_html_space(s[i]) { i += 1 }
+    at = i
+    .Some(HtmlAttribute { from, to: name_to, value, end: i })
+}
+
+@inline
+fn is_html_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 12 }
+
+/// Whether `s` is `lower`, in letters of any case.
+fn is_html_name(s: [u8], lower: [u8]) -> bool {
+    if s.len() != lower.len() { return false }
+    for i in 0..s.len() { if (if s[i] >= 'A' && s[i] <= 'Z' { s[i] | 0x20 } else { s[i] }) != lower[i] { return false } }
+    true
+}
+
+/// The value of an attribute as it stands in the file, or nothing. `from` and `to` are those of the element's part.
+fn html_attribute(s: [u8], p: HtmlPart, name: str) -> Option<[u8]> {
+    let at = p.from.to_u64()
+    let want: [u8] = name
+    while next_html_attribute(s, mut at, p.to.to_u64()) is .Some(a) { if is_html_name(s[a.from..a.to], want) { return .Some(s[a.value..a.end]) } }
+    .None
+}
+
+/// What the attributes of an element say about it.
+@derive(Copy)
+priv struct HtmlSeen {
+    /// The place of the tag's `>`, or the end of the file.
+    end: u64 = 0
+    hidden: bool = false
+    clue: HtmlClue = .Nothing
+}
+
+/// Looks at each attribute of the tag whose name ends at `at` once. A `>` in quotes doesn't end it, but quotes only count after `=`.
+priv fn HtmlWords.see(w: HtmlWords, s: [u8], at: u64, tag: HtmlTag, hidden: bool) -> HtmlSeen {
+    let seen = HtmlSeen {}
+    // Wikipedia hides its formulas from those who see their pictures
+    let shows = false
+    let is_note = false
+    let named_by_id = false
+    let i = at
+    while true {
+        while i < s.len() && (is_html_space(s[i]) || s[i] == '/') { i += 1 }
+        if i >= s.len() || s[i] == '>' { break }
+        let from = i
+        i += 1
+        while i < s.len() && s[i] != '=' && s[i] != '/' && s[i] != '>' && !is_html_space(s[i]) { i += 1 }
+        let to = i
+        while i < s.len() && is_html_space(s[i]) { i += 1 }
+        let (value, end) = (i, i)
+        if i < s.len() && s[i] == '=' {
+            i += 1
+            while i < s.len() && is_html_space(s[i]) { i += 1 }
+            value = i
+            end = s.len()
+            if i < s.len() && (s[i] == '"' || s[i] == '\'') { end = find_byte(s, i + 1, s[i]) }
+            // a quote that is never closed would take the rest of the page
+            if end < s.len() {
+                value = i + 1
+                i = end + 1
+            } else {
+                while i < s.len() && s[i] != '>' && !is_html_space(s[i]) { i += 1 }
+                end = i
+            }
+        }
+        let v = s[value..end]
+        let n = s[from..to]
+        match n.len() {
+            2 => if is_html_name(n, b"id") { named_by_id = w.is_named_by_id(tag, v) }
+            4 => if is_html_name(n, b"role") {
+                let clue = clue_of_role(v)
+                if clue == .Note { is_note = true } else { seen.clue = stronger(seen.clue, clue) }
+            }
+            5 => {
+                if is_html_name(n, b"class") {
+                    if v.starts_with(b"mwe-math-mathml") { shows = true }
+                    let clue = w.look_up(v, mut is_note)
+                    seen.clue = stronger(seen.clue, clue)
+                } else if is_html_name(n, b"style") && hides_by_style(v) { seen.hidden = true }
+            }
+            6 => if is_html_name(n, b"hidden") && !is_html_name(v, b"until-found") { seen.hidden = true }
+            8 => if is_html_name(n, b"itemprop") && is_html_name(v, b"articlebody") { seen.clue = HtmlClue.Main }
+            11 => if is_html_name(n, b"aria-hidden") && is_html_name(v, b"true") && tag != .Img { seen.hidden = true }
+            _ => {}
+        }
+    }
+    seen.end = i
+    if hidden || shows { seen.hidden = false }
+    if is_note && (tag == .Aside || seen.clue == .Nothing) { seen.clue = .Note }
+    if named_by_id && (seen.clue == .Nothing || seen.clue == .Vague) { seen.clue = .NamedById }
+    seen
+}
+
+/// Where the text of an element such as `script` ends: at the `<` of its end tag, or at the end of the file.
+priv fn raw_html_end(s: [u8], at: u64, name: [u8]) -> u64 {
+    let i = at
+    while i < s.len() {
+        i = find_byte(s, i, '<')
+        let after = i + 2 + name.len()
+        if after > s.len() { return s.len() }
+        if s[i + 1] == '/' && same_letters(s[i + 2..after], name) && (after == s.len() || s[after] == '>' || s[after] == '/' || is_html_space(s[after])) { return i }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn same_letters(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() { if a[i] | 0x20 != b[i] | 0x20 { return false } }
+    true
+}
+
+/// Where a comment or a declaration that starts at `at`, after its `<`, ends.
+priv fn html_comment_end(s: [u8], at: u64) -> u64 {
+    if !s[at..].starts_with(b"!--") { return std.num.min(find_byte(s, at, '>') + 1, s.len()) }
+    // <!--> and <!---> are whole comments
+    let i = at + 1
+    while i < s.len() {
+        i = find_byte(s, i, '-')
+        if i + 2 >= s.len() { break }
+        if s[i + 1] == '-' && s[i + 2] == '>' { return i + 3 }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn HtmlBuilder.push(mut b: HtmlBuilder, from: u64, to: u64, other: u32, tag: HtmlTag, kind: HtmlKind) {
+    b.page.parts.push(HtmlPart { from: from.to_u32(), to: to.to_u32(), other, letters: b.letters, linked: b.linked, tag, kind })
+}
+
+/// Ends the element at place `at` of those that are open, which goes from the list by the caller.
+priv fn HtmlBuilder.finish(mut b: HtmlBuilder, at: u64) {
+    let o = b.open[at]
+    b.counts[tag_number(o.tag)] -= 1
+    if o.is_gone {
+        b.gone -= 1
+        return
+    }
+    if o.part == std.u32.MAX { return }
+    if o.tag == .A { b.links -= 1 }
+    let end = b.page.parts.len().to_u32()
+    b.page.parts[o.part.to_u64()].other = end
+    b.push(0, 0, o.part, o.tag, .End)
+}
+
+/// Ends the open element at place `at` and those in it. With `keep_looks`, bold text and links in it stay open.
+priv fn HtmlBuilder.close_from(mut b: HtmlBuilder, at: u64, keep_looks: bool) {
+    let kept: u64 = 0
+    let n = b.open.len()
+    let i = n
+    while i > at {
+        i -= 1
+        // what hides its text ends with what it is in
+        if keep_looks && i > at && b.open[i].goes_on() { kept += 1 } else { b.finish(i) }
+    }
+    if kept == 0 {
+        b.open.truncate(at)
+        return
+    }
+    let to = at
+    for k in at + 1..n {
+        if b.open[k].goes_on() {
+            b.open[to] = b.open[k]
+            to += 1
+        }
+    }
+    b.open.truncate(to)
+}
+
+/// Nothing within a cell ends what is around the table.
+@inline
+priv fn is_html_wall(t: HtmlTag) -> bool { t == .Cell || t == .Head || t == .Table || t == .Caption }
+
+/// Ends the innermost `tag` that is open, unless one of `until` or a wall lies in between.
+priv fn HtmlBuilder.close_open(mut b: HtmlBuilder, tag: HtmlTag, until: [HtmlTag]) {
+    if b.counts[tag_number(tag)] == 0 { return }
+    let i = b.open.len()
+    while i > 0 {
+        i -= 1
+        let t = b.open[i].tag
+        if t == tag {
+            b.close_from(i, true)
+            return
+        }
+        if is_html_wall(t) || (until.any { u => u == t }) { return }
+    }
+}
+
+/// Ends rows, cells and groups of rows, back to the table they are in.
+priv fn HtmlBuilder.close_cells(mut b: HtmlBuilder, down_to: HtmlTag) {
+    let i = b.open.len()
+    let last: Option<u64> = .None
+    while i > 0 {
+        i -= 1
+        let t = b.open[i].tag
+        if t == .Table { break }
+        let ends = match t {
+            .Cell | .Head | .Caption => true
+            .Row => down_to != .Cell
+            .Rows => down_to == .Rows
+            _ => false
+        }
+        if ends { last = .Some(i) } else if t == .Row || t == .Rows { break }
+    }
+    if last is .Some(at) { b.close_from(at, false) }
+}
+
+/// Ends what the start of `tag` ends.
+priv fn HtmlBuilder.make_way(mut b: HtmlBuilder, tag: HtmlTag) {
+    match tag {
+        .Li => b.close_open(.Li, [.Ul, .Ol])
+        .Dt | .Dd => {
+            b.close_open(.Dt, [.Dl])
+            b.close_open(.Dd, [.Dl])
+        }
+        .Cell | .Head => b.close_cells(.Cell)
+        .Row => b.close_cells(.Row)
+        .Rows | .Caption => b.close_cells(.Rows)
+        .A => {
+            b.close_open(.A, [])
+            return
+        }
+        .Rt | .Rp => {
+            b.close_open(.Rt, [])
+            b.close_open(.Rp, [])
+        }
+        _ => {}
+    }
+    if !tag.is_block() { return }
+    b.close_open(.P, [])
+    if tag.heading() > 0 && !b.open.is_empty() && b.open[b.open.len() - 1].tag.heading() > 0 { b.close_from(b.open.len() - 1, true) }
+}
+
+priv fn HtmlBuilder.end_tag(mut b: HtmlBuilder, tag: HtmlTag) {
+    if tag.is_void() { return }
+    if tag.heading() > 0 {
+        // <h2>...</h3> is a heading too
+        let i = b.open.len()
+        while i > 0 {
+            i -= 1
+            let t = b.open[i].tag
+            if t.heading() > 0 {
+                b.close_from(i, true)
+                return
+            }
+            if t.is_block() { return }
+        }
+        return
+    }
+    if b.counts[tag_number(tag)] == 0 { return }
+    let i = b.open.len()
+    while i > 0 {
+        i -= 1
+        let t = b.open[i].tag
+        if t == tag {
+            if tag.is_look() {
+                // what lies in it goes on, as in <b><p></b>
+                b.finish(i)
+                for k in i + 1..b.open.len() { b.open[k - 1] = b.open[k] }
+                b.open.truncate(b.open.len() - 1)
+            } else { b.close_from(i, !is_html_wall(tag)) }
+            return
+        }
+        let passes = match tag {
+            .Table => t != .Table
+            .Row | .Rows => t != .Table
+            _ => !is_html_wall(t)
+        }
+        if !passes { return }
+    }
+}
+
+priv fn hides_by_style(v: [u8]) -> bool {
+    let i: u64 = 0
+    while i + 12 <= v.len() {
+        // display:none, visibility:hidden
+        if v[i] | 0x20 == 'd' && is_html_name(v[i..i + 7], b"display") && after_colon(v, i + 7, b"none") { return true }
+        if v[i] | 0x20 == 'v' && i + 10 < v.len() && is_html_name(v[i..i + 10], b"visibility") && after_colon(v, i + 10, b"hidden") { return true }
+        i += 1
+    }
+    false
+}
+
+priv fn after_colon(v: [u8], at: u64, want: [u8]) -> bool {
+    let i = at
+    while i < v.len() && (v[i] == ' ' || v[i] == ':') { i += 1 }
+    i + want.len() <= v.len() && is_html_name(v[i..i + want.len()], want)
+}
+
+priv fn HtmlBuilder.add_text(mut b: HtmlBuilder, s: [u8], from: u64, to: u64) {
+    if b.gone > 0 { return }
+    let n: u32 = 0
+    for c in s[from..to] { if c > ' ' { n += 1 } }
+    b.letters += n
+    if b.links > 0 { b.linked += n }
+    b.push(from, to, 0, .Other, .Text)
+}
+
+/// Takes the page `s` apart, which is UTF-8. With `hidden`, elements that the page hides count too.
+///
+/// Unless the page is wanted `whole`, the names of elements are looked at too.
+fn read_html_page(s: [u8], hidden: bool, whole: bool) -> HtmlPage fails { OfficeError } {
+    if s.len() > MOST_HTML_BYTES { fail .TooLarge("the page has more than ${MOST_HTML_BYTES >> 20} MB") }
+    let tags = HtmlTags.new()
+    let words = HtmlWords.new(whole)
+    let b = HtmlBuilder { counts: Vec.filled(HTML_TAG_KINDS, 0) }
+    b.page.parts.reserve(s.len() / 24)
+    let i: u64 = 0
+    let text: u64 = 0
+    while i < s.len() {
+        i = find_byte(s, i, '<')
+        if i + 1 >= s.len() { break }
+        let c = s[i + 1]
+        let ends = c == '/'
+        let from = if ends { i + 2 } else { i + 1 }
+        if c != '!' && c != '?' && (from >= s.len() || s[from] | 0x20 < 'a' || s[from] | 0x20 > 'z') {
+            // "a < b"
+            i += 1
+            continue
+        }
+        if i > text { b.add_text(s, text, i) }
+        if b.page.parts.len() > MOST_HTML_PARTS { fail .TooLarge("the page has more than $MOST_HTML_PARTS elements and texts") }
+        if c == '!' || c == '?' {
+            i = html_comment_end(s, i + 1)
+            text = i
+            continue
+        }
+        let k = from
+        while k < s.len() && s[k] != '>' && s[k] != '/' && !is_html_space(s[k]) { k += 1 }
+        let tag = tags.of(s[from..k])
+        let seen = if ends { HtmlSeen { end: find_byte(s, k, '>') } } else { words.see(s, k, tag, hidden) }
+        let end = seen.end
+        i = std.num.min(end + 1, s.len())
+        text = i
+        if ends {
+            if tag == .Br { b.push(0, 0, 0, .Br, .Start) } else { b.end_tag(tag) }
+            continue
+        }
+        let attributes_to = if end > k && s[end - 1] == '/' { end - 1 } else { end }
+        b.start_tag(s, s[from..k], tag, k, attributes_to, seen, mut i)
+        text = i
+    }
+    if s.len() > text { b.add_text(s, text, s.len()) }
+    b.close_from(0, false)
+    move b.page
+}
+
+/// An element starts. `i` is the place after its tag, which goes on past the text of a script and the like.
+priv fn HtmlBuilder.start_tag(mut b: HtmlBuilder, s: [u8], name: [u8], tag: HtmlTag, from: u64, to: u64, seen: HtmlSeen, mut i: u64) {
+    let raw = tag == .Script || tag == .Math || tag == .Title || tag == .RawUnseen || tag == .Pre && is_html_name(name, b"xmp")
+    if raw {
+        let end = raw_html_end(s, i, name)
+        let start = i
+        // its end tag is read next, and ends nothing
+        i = end
+        if tag == .Title {
+            // that of a picture in the page comes later
+            if b.page.title.to == 0 { b.page.title = HtmlSpan { from: start, to: end } }
+            return
+        }
+        if tag == .Script || tag == .Math {
+            // a formula is read later, in one go
+            if b.gone == 0 && (tag == .Math || has_tex(s, from, to)) {
+                let at = b.page.parts.len().to_u32()
+                b.letters += 1
+                b.push(from, to, at + 1, tag, .Start)
+                b.push(start, end, at, tag, .End)
+            }
+            return
+        }
+        if tag == .RawUnseen { return }
+    }
+    if tag == .Base {
+        if b.page.base.to == 0 { b.page.base = HtmlSpan { from, to } }
+        return
+    }
+    if tag == .Meta || tag == .Link || tag == .Html || tag == .Body || tag == .HeadPart { return }
+    b.make_way(tag)
+    if tag.is_void() {
+        if b.gone == 0 && !seen.hidden { b.push(from, to, b.page.parts.len().to_u32(), tag, .Start) }
+        return
+    }
+    let gone = tag == .Unseen || seen.hidden
+    // one that does nothing is only of interest if it hides something, or ends within what does
+    if tag == .Other && (b.gone == 0 && !gone || to < s.len() && s[to] == '/') { return }
+    if b.open.len() >= MOST_HTML_DEPTH { return }
+    let part = std.u32.MAX
+    if gone { b.gone += 1 } else if b.gone == 0 {
+        part = b.page.parts.len().to_u32()
+        if tag == .A { b.links += 1 }
+        b.push(from, to, 0, tag, .Start)
+        b.page.parts[part.to_u64()].clue = seen.clue
+    }
+    b.counts[tag_number(tag)] += 1
+    b.open.push(OpenHtml { part, tag, is_gone: gone })
+}
+
+/// Whether a script is a formula for MathJax.
+priv fn has_tex(s: [u8], from: u64, to: u64) -> bool {
+    if to - from < 13 { return false }
+    let at = from
+    while next_html_attribute(s, mut at, to) is .Some(a) { if is_html_name(s[a.from..a.to], b"type") { return s[a.value..a.end].starts_with(b"math/tex") } }
+    false
+}

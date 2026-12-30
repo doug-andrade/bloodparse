@@ -96,6 +96,7 @@ Write the title of a pull request as `type(part): what changed`. It becomes the 
 |---|---|
 | `pdf` | reading and drawing PDFs: `src/pdf`, `src/reader`, `src/render`, `src/text` |
 | `office` | Word, Excel and PowerPoint files, also through LibreOffice |
+| `html` | web pages: `src/html` |
 | `ocr` | all OCR engines, and which pages need them |
 | `tables` | finding and reading tables, with the table models |
 | `layout` | lines, columns, blocks and reading order |

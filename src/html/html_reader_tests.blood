@@ -1,0 +1,130 @@
+/// Small web pages made up here.
+namespace bloodparse;
+
+/// What a page gives with everything on it.
+priv fn html_of(page: str) -> str fails { OfficeError } { html_with(page, OfficeOptions {}, true)? }
+
+priv fn html_text_of(page: str) -> str fails { OfficeError } { html_with(page, OfficeOptions { markdown: false }, true)? }
+
+priv fn html_with(page: str, options: OfficeOptions, whole: bool) -> str fails { OfficeError } { read_html(std.bytes.of_str(page), options, whole)?.pages[0].content.trim().clone() }
+
+priv fn html_of_bytes(d: [u8]) -> str fails { OfficeError } { read_html(d, OfficeOptions {}, true)?.pages[0].content.trim().clone() }
+
+/// What the reader says when it refuses a page.
+priv fn refused_html(d: [u8]) -> str {
+    let _ = read_html(d, OfficeOptions {}, true) catch { e => return e.message() }
+    ""
+}
+
+test "headings and paragraphs of a page" {
+    assert html_of("<!doctype html><title>T</title><h1>A <b>b</b></h1><p>One\n  two&nbsp;three<p>four<br>five<br><br>six")? == "# A b\n\nOne two three\n\nfour  \nfive\n\nsix"
+    // signs that link to the heading they stand in
+    assert html_of("<h3 id=x>C<a href=\"#x\">¶</a></h3>text")? == "### C\n\ntext"
+    assert html_of("<h2>a</h3>b")? == "## a\n\nb"
+    // blocks in a heading stay on its line, but a whole text isn't a heading
+    assert html_of("<h2><div>pub fn a</div><div>where T: Copy</div></h2>x")? == "## pub fn a where T: Copy\n\nx"
+    assert html_of("<h2>a<ul><li>b</ul></h2>x")? == "a\n\n- b\n\nx"
+    assert html_of("<h2></h2><p> </p><div><div>x</div></div>")? == "x"
+}
+
+test "looks of text on a page" {
+    assert html_of("<b>bo</b>ld <i>it <b>both</b></i> <s>no</s> <code>a `b` c</code>")? == "**bo**ld *it* ***both*** ~~no~~ `` a `b` c ``"
+    assert html_of("x<sup>2</sup> H<sub>2</sub>O<sup><a href=#n>[1]</a></sup> <q>said</q>")? == "x<sup>2</sup> H<sub>2</sub>O[1] “said”"
+    // bold goes on after the block that it started in, and ends where it should
+    assert html_of("<p><b>a<p>b</b> c")? == "**a**\n\n**b** c"
+    assert html_of("<ruby>漢<rp>(</rp><rt>kan</rt><rp>)</rp></ruby>")? == "漢(kan)"
+}
+
+test "signs of Markdown on a page" {
+    assert html_of("<p>**x** &lt;b> _y_<p>1. y<p># z<p>- a")? == "\\*\\*x\\*\\* \\<b> \\_y\\_\n\n1\\. y\n\n\\# z\n\n\\- a"
+    assert html_text_of("<p>**x** &lt;b>")? == "**x** <b>"
+}
+
+test "lists of a page" {
+    assert html_of("<ul><li>a<li>b<ol start=3><li>c<p>c2</p><li value=9>d</ol><li>e</ul>")? == "- a\n- b\n  3. c\n\n     c2\n  9. d\n- e"
+    assert html_of("<ol type=a><li>x<li>y</ol><ol type=i reversed><li>x<li>y</ol>")? == "- a. x\n- b. y\n\n- ii. x\n- i. y"
+    assert html_of("<ul><li><input type=checkbox checked> done<li><input type=checkbox> open</ul>")? == "- [x] done\n- [ ] open"
+    assert html_of("<dl><dt>t<dd>d</dl>")? == "t\n\nd"
+    assert html_text_of("<ul><li>e<ol><li>f</ol></ul>")? == "• e\n  1. f"
+}
+
+test "quotes and code of a page" {
+    assert html_of("<blockquote><p>a<p>b<ul><li>c</ul></blockquote><hr>x")? == "> a\n>\n> b\n>\n> - c\n\n---\n\nx"
+    assert html_of("<pre class=\"language-python\"><code>if a &lt; b:\n\n    print(\"```\")</code></pre>")? == "````python\nif a < b:\n\n    print(\"```\")\n````"
+    assert html_of("<div class=\"highlight-rust\"><pre>\nx\ty\n</pre></div>")? == "```rust\nx\ty\n```"
+    assert html_of("<ul><li>i<pre>z\n  w</pre></ul>")? == "- i\n\n  ```\n  z\n    w\n  ```"
+    assert html_text_of("<pre>k\n  l</pre>")? == "k\n  l"
+}
+
+test "tables of a page" {
+    assert html_of("<table><caption>Cap</caption><thead><tr><th>a|b<th colspan=2>c</thead><tr><td rowspan=2>1<td>2<td>3<br>4<tr><td>5<td><ul><li>6<li>7</ul></table>")?
+        == "Cap\n\n| a\\|b | c |  |\n|---|---|---|\n| 1 | 2 | 3<br>4 |\n|  | 5 | - 6<br>- 7 |"
+    assert html_text_of("<table><tr><th>g<th>h<tr><td>i<td>jj</table>")? == "g\th\ni\tjj"
+    // tables that only place things
+    assert html_of("<table><tr><td><h1>Head</h1><td>side</table><table><tr><td>only</table>")? == "# Head\n\nside\n\nonly"
+    assert html_of("<table role=presentation><tr><td>a<td>b<tr><td>c<td>d</table>")? == "a b\n\nc d"
+}
+
+test "links of a page" {
+    let base = "<base href=\"https://x.org/a/b.html\">"
+    assert html_of("$base<a href=\"c.html?d=1&amp;e=2\">f</a> <a href=\"/r\">g</a> <a href=\"../up\">h</a> <a href=\"//y.org/z\">i</a> <a href=\"mailto:a@b.c\">j</a>")?
+        == "[f](https://x.org/a/c.html?d=1&e=2) [g](https://x.org/r) [h](https://x.org/up) [i](https://y.org/z) [j](mailto:a@b.c)"
+    assert html_of("<a href=c.html>rel</a> <a href=\"u v\">space</a> <a href=\"#p\">place</a> <a href=\" JavaScript:f()\">js</a> <a>none</a>")? == "[rel](c.html) [space](<u v>) place js none"
+    // one around blocks is on the first
+    assert html_of("a <a href=1><h2>H</h2><p>P</a>")? == "a\n\n## [H](1)\n\nP"
+    assert html_with("<a href=x>rel</a>", OfficeOptions { links: false }, true)? == "rel"
+    assert html_text_of("<a href=x>rel</a>")? == "rel"
+}
+
+test "pictures of a page" {
+    assert html_of("<img src=a.png><img alt=\"A [b]\" src=\"a b.png\">")? == "![A \\[b\\]](<a b.png>)"
+    assert html_of("<img alt=late src=\"data:image/gif;base64,xx\" data-src=real.jpg>")? == "![late](real.jpg)"
+    assert html_with("x <img alt=Pic src=y.png>", OfficeOptions { images: false }, true)? == "x"
+}
+
+test "what a page hides" {
+    let page = "<p>a<span hidden>b</span><b style=\"color:red; display : none\">c<i>d</i></b><i aria-hidden=true>e</i><script>f</script><style>g</style><template>h</template><!-- i --><noscript>j</noscript>"
+    assert html_of(page)? == "a"
+    assert html_with(page, OfficeOptions { hidden: true }, true)? == "ab**c*****d****e*"
+    assert html_of("<div hidden><div>x</div>y</div>z")? == "z"
+    // the end of the element around it ends what is hidden
+    assert html_of("<div><p hidden>x</div>z")? == "z"
+}
+
+test "formulas of a page" {
+    assert html_of("<p>Is <math><mfrac><mn>1</mn><mi>x</mi></mfrac></math> or <script type=\"math/tex\">a_1</script>.")? == "Is $$\\frac{1}{x}$$ or $$a_1$$."
+    assert html_of("<p>a<math display=block><msqrt><mi>y</mi></msqrt></math>b")? == "a\n\n$$$$\\sqrt{y}$$$$\n\nb"
+}
+
+test "broken pages" {
+    assert html_of("<p>a < b <3 &unknown; &copy &#8364; &#x110000; &notit;")? == "a < b <3 &unknown; © € � ¬it;"
+    // a quote that never ends takes only its own tag with it
+    assert html_of("<a href=\"q>r</a> s")? == "[r](q) s"
+    assert html_of("a<!-- b")? == "a"
+    assert html_of("a<!--> b")? == "a b"
+    assert html_of("a<script>b")? == "a"
+    assert html_of("</div></p></table>a</b>")? == "a"
+    assert html_of("a<div")? == "a"
+    assert html_of("")? == ""
+    assert html_of("<>&;<")? == "<>&;<"
+}
+
+test "character sets of pages" {
+    assert html_of_bytes([0xFF, 0xFE, '<', 0, 'p', 0, '>', 0, 0xE4, 0, 0x3D, 0xD8, 0, 0xDE])? == "ä😀"
+    assert html_of_bytes([0xFE, 0xFF, 0, 'a', 0xD8])? == "a"
+    assert html_of_bytes([0xEF, 0xBB, 0xBF, 'a'])? == "a"
+    assert html_of_bytes([0x80, 0xE4])? == "€ä"
+    let latin2 = std.bytes.of_str("<meta charset=iso-8859-2>")
+    latin2.push(0xB1)
+    assert html_of_bytes(latin2)? == "ą"
+    let japanese = std.bytes.of_str("<meta http-equiv=x content=\"text/html; charset=Shift_JIS\">")
+    japanese.push(0xB1)
+    assert refused_html(japanese) == "the page is in the character set shift_jis, which isn't supported: save it as UTF-8 first"
+}
+
+test "which bytes are a page" {
+    for page in ["<!DOCTYPE html>x", " \n<html lang=en>", "<!-- a --><!-- b -->\n<HTML>", "<?xml version='1.0'?><html xmlns='x'>", "<head><title>", "<body class=a>"] { assert looks_like_html(std.bytes.of_str(page)) }
+    for other in ["", "<", "<html", "text", "<htmlx>", "<svg>", "<!-- a", "<?xml version='1.0'?><svg>"] { assert !looks_like_html(std.bytes.of_str(other)) }
+    assert looks_like_html([0xFF, 0xFE, '<', 0, 'h', 0, 't', 0, 'm', 0, 'l', 0, '>', 0])
+    assert is_html("a/B.HTML") && is_html("b.htm") && is_html("c.xhtml") && !is_html("html") && !is_html("a.html.pdf")
+}

@@ -42,7 +42,7 @@ pub fn collect_files(dir: str, recursive: bool, extension: Option<str>) -> Batch
             }
             if ending is .Some(e) {
                 if !std.text.lower(path).ends_with(e) { continue }
-            } else if !is_supported_extension(path) { continue }
+            } else if !is_supported_extension(path) && !is_html(path) { continue }
             files.push(path)
         }
     }

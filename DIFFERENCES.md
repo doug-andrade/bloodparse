@@ -52,6 +52,8 @@ own reader, not from a PDF that LibreOffice made. A document is one page, with e
 Each sheet is a page with its name as the label, and each slide is one with its notes and comments. Hidden slides are left out. No table is cut at the edge of the paper, and no OCR or PDF is involved.
 `--office-reader libreoffice` gives what LiteParse gives. [docs/usage.md](docs/usage.md) has more.
 
+HTML files are read, which LiteParse refuses, and `batch-parse` picks them up too. [docs/usage.md](docs/usage.md#html-files) has more.
+
 LiteParse stops with a crash, which also ends a whole `batch-parse`, where bloodparse goes on:
 
 - a bookmark that leads to itself (its stack overflows, or it never ends);

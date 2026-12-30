@@ -1,0 +1,185 @@
+/// Writes the blocks of a web page as Markdown or plain text: paragraphs, headings, code, items of lists and tables, which may lie
+/// within quotes and items of other lists.
+namespace bloodparse;
+
+/// An item or a quote that is open: what its first line starts with, and what the lines below that start with.
+priv struct HtmlLevel {
+    first: str
+    rest: str
+    started: bool = false
+    is_item: bool = false
+}
+
+struct HtmlOut {
+    text: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// All of it comes into one cell of a table.
+    cell: bool = false
+    markdown: bool = true
+    levels: Vec<HtmlLevel> = []
+    /// The last thing written belongs to a list that goes on, so its next item follows without an empty line.
+    in_list: bool = false
+}
+
+/// What the lines of a block start with after its first.
+fn HtmlOut.indent(o: HtmlOut) -> str {
+    let s = ""
+    for l in o.levels { s.push(l.rest) }
+    s
+}
+
+/// Gets ready for a block: leaves an empty line where Markdown needs one, and writes the marks of items and quotes that start here.
+fn HtmlOut.begin(mut o: HtmlOut) fails { OfficeError } {
+    if o.cell {
+        if !o.text.is_empty() { o.text.push_byte('\n') }
+        for l in mut o.levels {
+            if !l.started { o.text.push_str(l.first) }
+            l.started = true
+        }
+        return
+    }
+    let new_item = false
+    let inside = false
+    for l in o.levels {
+        if l.is_item { inside = true }
+        if !l.started && l.is_item { new_item = true }
+    }
+    if !o.text.is_empty() && !(new_item && o.in_list) {
+        // a quote goes on over an empty line only with its sign
+        let blank = ""
+        for l in o.levels { if l.started { blank.push(l.rest) } }
+        o.text.push_str(std.text.trim_end(blank))
+        o.text.push_byte('\n')
+    }
+    o.in_list = inside
+    for l in mut o.levels {
+        o.text.push_str(if l.started { l.rest } else { l.first })
+        l.started = true
+    }
+    check_written(o.text.len())?
+}
+
+fn HtmlOut.open_quote(mut o: HtmlOut) {
+    let sign = if !o.markdown || o.cell { "" } else { "> " }
+    o.levels.push(HtmlLevel { first: sign.clone(), rest: sign })
+}
+
+/// An item starts, which `label` numbers, or nothing if it has a bullet.
+fn HtmlOut.open_item(mut o: HtmlOut, label: str) {
+    let first = if !label.is_empty() { "$label " } else if o.markdown { "- " } else { "• " }
+    // text below the first line starts below the text of that
+    let rest = if o.cell { "" } else { std.text.repeat(" ", if label.is_empty() { 2 } else { first.len() }) }
+    o.levels.push(HtmlLevel { first, rest, is_item: true })
+}
+
+/// The last quote or item ends.
+fn HtmlOut.close_level(mut o: HtmlOut) { o.levels.truncate(std.num.max(o.levels.len(), 1) - 1) }
+
+/// Writes `line` as a paragraph, or as a heading of level 1 to 6, and clears it.
+fn HtmlOut.write_line(mut o: HtmlOut, mut line: OfficeLine, links: [str], heading: u64) fails { OfficeError } {
+    if line.is_blank() {
+        line.clear()
+        return
+    }
+    o.begin()?
+    if !o.markdown {
+        let (a, b) = span_in_spaces(line.text, 0)
+        push_indented(mut o.text, line.text.view_of()[a..b], if o.cell { "" } else { o.indent() })
+    } else if line.ready_text() is .Some(at) {
+        // most paragraphs are plain text
+        if heading > 0 && !o.cell { o.text.push_str("${std.text.repeat("#", heading)} ") }
+        o.text.push_bytes(line.text.view_of()[at.0..at.1])
+    } else {
+        let text = std.bytes.Bytes.new()
+        line.push_markdown(mut text, links)?
+        if o.cell { o.text.push_bytes(text) } else if heading > 0 {
+            o.text.push_str("${std.text.repeat("#", heading)} ")
+            for c in text.view_of() { o.text.push_byte(if c == '\n' { ' ' } else { c }) }
+        } else { push_guarded_lines(mut o.text, text, o.indent()) }
+    }
+    if !o.cell { o.text.push_byte('\n') }
+    line.clear()
+}
+
+/// Adds text whose lines after the first start with `indent`.
+priv fn push_indented(mut out: std.bytes.Bytes, t: [u8], indent: str) {
+    let from: u64 = 0
+    while from < t.len() {
+        let to = find_byte(t, from, '\n')
+        if from > 0 { out.push_str(indent) }
+        out.push_bytes(t[from..to])
+        if to < t.len() { out.push_byte('\n') }
+        from = to + 1
+    }
+}
+
+/// Writes text that keeps its spaces and lines, with the name of its language if that is known.
+fn HtmlOut.write_code(mut o: HtmlOut, code: [u8], language: str) fails { OfficeError } {
+    let (a, b) = (0u64, code.len())
+    // empty lines around it
+    let i: u64 = 0
+    while i < b && is_html_space(code[i]) {
+        if code[i] == '\n' { a = i + 1 }
+        i += 1
+    }
+    while b > a && is_html_space(code[b - 1]) { b -= 1 }
+    if a >= b { return }
+    let t = code[a..b]
+    let lines: u64 = 0
+    let ticks: u64 = 0
+    let most: u64 = 0
+    for c in t {
+        if c == '\n' { lines += 1 }
+        ticks = if c == '`' { ticks + 1 } else { 0 }
+        most = std.num.max(most, ticks)
+    }
+    o.begin()?
+    if o.cell {
+        if !o.markdown {
+            o.text.push_bytes(t)
+            return
+        }
+        let first = true
+        for line in std.text.from_utf8_lossy(t).split("\n") {
+            if line.trim().is_empty() { continue }
+            if !first { o.text.push_byte('\n') }
+            first = false
+            o.text.push_str(code_span(line.trim()))
+        }
+        return
+    }
+    let indent = o.indent()
+    check_written(o.text.len() + t.len() + lines * indent.len())?
+    let fence = if o.markdown { std.text.repeat("`", std.num.max(most + 1, 3)) } else { "" }
+    if o.markdown { o.text.push_str("$fence$language\n$indent") }
+    push_indented(mut o.text, t, indent)
+    if o.markdown { o.text.push_str("\n$indent$fence") }
+    o.text.push_byte('\n')
+}
+
+/// Writes a line as it is, such as a formula.
+fn HtmlOut.write_ready(mut o: HtmlOut, text: str) fails { OfficeError } {
+    if o.cell && text.is_empty() { return }
+    o.begin()?
+    o.text.push_str(text)
+    if !o.cell { o.text.push_byte('\n') }
+}
+
+/// Writes a table as `push_office_table` does, within quotes and items too.
+fn HtmlOut.write_table(mut o: HtmlOut, cells: [OfficeCell], text: std.bytes.Bytes) fails { OfficeError } {
+    if cells.is_empty() { return }
+    let made = OfficeOut { cell: o.cell }
+    push_office_table(mut made, cells, text, o.markdown)
+    if made.text.is_empty() { return }
+    o.begin()?
+    if o.cell {
+        o.text.push_bytes(made.text)
+        return
+    }
+    let indent = o.indent()
+    if !indent.is_empty() {
+        let lines: u64 = 0
+        for c in made.text.view_of() { if c == '\n' { lines += 1 } }
+        check_written(o.text.len() + made.text.len() + lines * indent.len())?
+    }
+    push_indented(mut o.text, made.text, indent)
+}

@@ -1,0 +1,68 @@
+/// Small web pages made up here, with menus and the like around a text.
+namespace bloodparse;
+
+priv const SOME_PROSE: str = "Rivers carry sand and stones from the hills down to the sea, and leave them where the water slows. Over many years this makes new land, on which grass and later trees can grow, and in the end people build their houses there."
+
+/// The text of a page without what stands around it.
+priv fn content_of(body: str) -> str fails { OfficeError } { read_html(std.bytes.of_str("<html><head><title>Rivers - My site</title></head><body>$body</body></html>"), OfficeOptions {}, false)?.pages[0].content.trim().clone() }
+
+test "menus and footers stand around the text" {
+    let page = "<header><h1>My site</h1><a href=/>Home</a></header><nav>Menu</nav><div class=\"wrap has-sidebar\"><main><h1>Rivers</h1><p>$SOME_PROSE</p><p>$SOME_PROSE</p></main><aside>Other news</aside></div><footer>Imprint</footer>"
+    assert content_of(page)? == "# Rivers\n\n$SOME_PROSE\n\n$SOME_PROSE"
+    let read = read_html(std.bytes.of_str(page), OfficeOptions {}, false)?
+    assert read.notes.len() == 1 && read.notes[0].contains("--keep-headers-footers")
+    let all = read_html(std.bytes.of_str(page), OfficeOptions {}, true)?
+    assert all.notes.is_empty()
+    for part in ["My site", "Home", "Menu", "Rivers", "Other news", "Imprint"] { assert all.pages[0].content.contains(part) }
+}
+
+test "names say what stands around the text" {
+    for name in ["sidebar", "site-nav", "siteFooter", "cookie-banner", "related_posts", "commentlist", "td-social", "advertising"] {
+        assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><div class=\"x $name\">Gone</div>")? == "# Rivers\n\n$SOME_PROSE"
+        assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><div id=\"$name\">Gone</div>")? == "# Rivers\n\n$SOME_PROSE"
+    }
+    // words that only look like it, and names about something else
+    for name in ["navy", "tag-cookies", "has-sidebar", "no-comments", "header-text", "cookies-and-how-to-set-them"] {
+        assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><div id=\"$name\">Stays</div>")? == "# Rivers\n\n$SOME_PROSE\n\nStays"
+    }
+    // the chapters of a handbook have their titles as ids
+    assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><section id=cookies>One</section><div id=comments><section>Two</section></div>")? == "# Rivers\n\n$SOME_PROSE\n\nOne\n\nTwo"
+}
+
+test "notes in the text stay" {
+    assert content_of("<article><h1>Rivers</h1><p>$SOME_PROSE</p><aside>A note</aside><aside class=\"note related\">Another</aside></article>")? == "# Rivers\n\n$SOME_PROSE\n\nA note\n\nAnother"
+    assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><aside role=note>A note</aside><aside>Gone</aside>")? == "# Rivers\n\n$SOME_PROSE\n\nA note"
+}
+
+test "the parts of code have names of their own" {
+    assert content_of("<h1>Rivers</h1><p>$SOME_PROSE</p><pre>a <span class=comment># b</span></pre>")? == "# Rivers\n\n$SOME_PROSE\n\n```\na # b\n```"
+}
+
+test "a wrong name empties no page" {
+    let texts = "<p>$SOME_PROSE</p><p>$SOME_PROSE</p>"
+    assert content_of("<h1>Rivers</h1><div class=sidebar>$texts</div>")? == "# Rivers\n\n$SOME_PROSE\n\n$SOME_PROSE"
+    // most of it is in small parts with such names
+    let parts = std.text.repeat("<div class=widget><p>$SOME_PROSE</p></div>", 12)
+    assert content_of("<h1>Rivers</h1><p>First</p>$parts")?.len() > SOME_PROSE.len() * 12
+    // a page with little text has no part that is the page's text
+    assert content_of("<div class=a>One</div><div class=b>Two</div><nav>Gone</nav>")? == "# Rivers - My site\n\nOne\n\nTwo"
+}
+
+test "the smallest element with nearly all of the text" {
+    let texts = "<p>$SOME_PROSE</p><p>$SOME_PROSE</p><p>$SOME_PROSE</p>"
+    let plain = "$SOME_PROSE\n\n$SOME_PROSE\n\n$SOME_PROSE"
+    assert content_of("<div>Shop now</div><div class=text><h1>Rivers</h1>$texts</div><div>Press</div>")? == "# Rivers\n\n$plain"
+    // the first lines of an article belong to it, and so do its other sections
+    assert content_of("<article><h1>Rivers</h1><p>In short: they carry sand.</p><div>$texts</div></article>")? == "# Rivers\n\nIn short: they carry sand.\n\n$plain"
+    assert content_of("<div><section><h1>Rivers</h1>$texts</section><section><p>Last words</p></section></div>")? == "# Rivers\n\n$plain\n\nLast words"
+}
+
+test "the heading of a page" {
+    let text = "<div><p>$SOME_PROSE</p><p>$SOME_PROSE</p></div>"
+    let plain = "$SOME_PROSE\n\n$SOME_PROSE"
+    // it stands above, next to the name of the site
+    assert content_of("<header><h1>My shop</h1><h1>Rivers</h1></header>$text")? == "# Rivers\n\n$plain"
+    // no heading at all, or one that says the same
+    assert content_of(text)? == "# Rivers - My site\n\n$plain"
+    assert content_of("<h2>Rivers</h2>$text")? == "## Rivers\n\n$plain"
+}

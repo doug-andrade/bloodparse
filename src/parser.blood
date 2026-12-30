@@ -61,7 +61,7 @@ priv fn ocr_server(c: LiteParseConfig) -> Option<OcrServer> {
 /// of a file that is none.
 pub fn parse_file(path: str, config: LiteParseConfig) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
-    if !is_pdf(path) { check_input(path)? }
+    if !is_pdf(path) && !is_html(path) { check_input(path)? }
     check_ported(config)?
     parse_file_with(path, config, configured_table_model(config), OcrServerHealth.new())?
 }
@@ -71,6 +71,7 @@ pub fn parse_file(path: str, config: LiteParseConfig) -> ParseResult needs { Pdf
 pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
     if is_pdf(path) { return parse_input(.File(path.clone()), config, net, health)? }
+    if is_html(path) { return parse_html(read_office_file(path)?, config)? }
     check_input(path)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
@@ -83,6 +84,7 @@ pub fn parse_data(data: [u8], config: LiteParseConfig) -> ParseResult needs { Pd
     check_output_config(config)?
     let name = name_of_data(data)
     if is_pdf(name) { return parse_bytes(data, config)? }
+    if is_html(name) { return parse_html(data, config)? }
     check_input(name)?
     check_ported(config)?
     parse_data_with(data, config, configured_table_model(config))?
@@ -93,6 +95,7 @@ pub fn parse_data_with(data: [u8], config: LiteParseConfig, net: Option<TableNet
     check_output_config(config)?
     let name = name_of_data(data)
     if is_pdf(name) { return parse_input(.Bytes(data), config, net, OcrServerHealth.new())? }
+    if is_html(name) { return parse_html(data, config)? }
     check_input(name)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?

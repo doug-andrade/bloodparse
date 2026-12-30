@@ -11,6 +11,8 @@ struct TextLook {
     script: u8 = 0
     /// Markdown already, such as a formula.
     ready: bool = false
+    /// Of a program, in which every sign stands for itself.
+    code: bool = false
     /// The number of its link, or 0.
     link: u32 = 0
 }
@@ -53,7 +55,7 @@ fn OfficeLine.mark(mut l: OfficeLine, look: TextLook) {
             if !is_xml_space(t[i]) { blank = false }
             i += 1
         }
-        if !look.ready && !l.pieces[n - 1].look.ready && (blank || l.pieces[n - 1].look == look) {
+        if !look.ready && !l.pieces[n - 1].look.ready && (blank && !l.pieces[n - 1].look.code || l.pieces[n - 1].look == look) {
             l.pieces[n - 1].to = to
             return
         }
@@ -158,6 +160,13 @@ priv fn push_piece(mut out: std.bytes.Bytes, t: [u8], start: u64, end: u64, look
     let (a, b) = (start, end)
     while a < b && is_xml_space(t[a]) { a += 1 }
     while b > a && is_xml_space(t[b - 1]) { b -= 1 }
+    if look.code && a < b {
+        push_inline(mut out, t[start..a], dollars)
+        let marks = emphasis_marks(look.bold, look.italic)
+        out.push_str("${if look.strike { "~~" } else { "" }}$marks${code_span(std.text.from_utf8_lossy(t[a..b]).replace("\n", " "))}$marks${if look.strike { "~~" } else { "" }}")
+        push_inline(mut out, t[b..end], dollars)
+        return
+    }
     let marks = if look.script != 0 { "" } else { emphasis_marks(look.bold, look.italic) }
     if !marks.is_empty() {
         // Markdown doesn't end bold text between a sign and a letter, as in "**a:**b", nor start it there

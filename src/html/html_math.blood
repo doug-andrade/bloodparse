@@ -1,0 +1,139 @@
+/// Formulas of web pages (MathML) as LaTeX, or as one line of plain text. Most pages keep the LaTeX that the formula was made from.
+namespace bloodparse;
+
+priv const MOST_MATHML_DEPTH: u64 = 60
+
+/// The formula with the attributes of `p` and the content `t`.
+fn read_mathml(s: [u8], p: HtmlPart, t: [u8], latex: bool) -> str {
+    if html_attribute(s, p, "alttext") is .Some(v) { if v.len() < MOST_ADDRESS && latex { return bare_tex(html_value(v)) } }
+    let x = XmlScan {}
+    if latex {
+        while x.next_element(t) {
+            if !x.is(t, "annotation") || !(x.attribute(t, "encoding") ?? "").ends_with(b"tex") { continue }
+            if x.next(t) == .Text { return bare_tex(html_value(t[x.from..x.to])) }
+        }
+    }
+    let y = XmlScan {}
+    mathml_row(t, mut y, latex, 0).trim().clone()
+}
+
+/// Wikipedia puts its formulas in `{\displaystyle ...}`.
+priv fn bare_tex(tex: str) -> str {
+    let t = tex.trim().clone()
+    if t.starts_with("{\\displaystyle") && t.ends_with("}") { t[14..t.len() - 1].trim().clone() }
+    else if t.starts_with("\\displaystyle ") { t[14..].trim().clone() } else { t }
+}
+
+/// The elements up to the end of the one that is open, one after the other.
+priv fn mathml_row(t: [u8], mut x: XmlScan, latex: bool, depth: u64) -> str {
+    let out = ""
+    while true {
+        match x.next(t) {
+            .Start => push_math(mut out, mathml_element(t, mut x, latex, depth))
+            .Text => push_math(mut out, mathml_text(t, x))
+            .End => break
+            .Done => break
+        }
+    }
+    out
+}
+
+priv fn mathml_text(t: [u8], x: XmlScan) -> str { html_value(t[x.from..x.to]) }
+
+/// The elements of the one that is open, each by itself.
+priv fn mathml_parts(t: [u8], mut x: XmlScan, latex: bool, depth: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    while true {
+        match x.next(t) {
+            .Start => out.push(mathml_element(t, mut x, latex, depth))
+            .Text => {}
+            .End => break
+            .Done => break
+        }
+    }
+    while out.len() < 3 { out.push("") }
+    out
+}
+
+/// In braces, unless it is one sign.
+priv fn braced(s: str, latex: bool) -> str { if s.len() == 1 { s.clone() } else if latex { "{$s}" } else { "($s)" } }
+
+priv fn mathml_element(t: [u8], mut x: XmlScan, latex: bool, depth: u64) -> str {
+    if depth > MOST_MATHML_DEPTH {
+        x.skip(t)
+        return ""
+    }
+    let name = std.text.from_utf8_lossy(t[x.from..x.to])
+    let deeper = depth + 1
+    match name {
+        "annotation" | "annotation-xml" | "mphantom" => {
+            x.skip(t)
+            ""
+        }
+        "mspace" => {
+            x.skip(t)
+            " "
+        }
+        "mtext" => {
+            let words = mathml_row(t, mut x, latex, deeper)
+            if latex && !words.trim().is_empty() { "\\text{$words}" } else { words }
+        }
+        "mfrac" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            if latex { "\\frac{${p[0]}}{${p[1]}}" } else { "${braced(p[0], false)}/${braced(p[1], false)}" }
+        }
+        "msqrt" => {
+            let inside = mathml_row(t, mut x, latex, deeper)
+            if latex { "\\sqrt{$inside}" } else { "√($inside)" }
+        }
+        "mroot" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            if latex { "\\sqrt[${p[1]}]{${p[0]}}" } else { "${braced(p[0], false)}^(1/${p[1]})" }
+        }
+        "msup" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            "${p[0]}^${braced(p[1], latex)}"
+        }
+        "msub" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            "${p[0]}_${braced(p[1], latex)}"
+        }
+        "msubsup" | "munderover" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            "${p[0]}_${braced(p[1], latex)}^${braced(p[2], latex)}"
+        }
+        "munder" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            "${p[0]}_${braced(p[1], latex)}"
+        }
+        "mover" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            if !latex { return "${p[0]}${p[1]}" }
+            match p[1] {
+                "¯" | "‾" | "―" => "\\overline{${p[0]}}"
+                "^" | "ˆ" => "\\hat{${p[0]}}"
+                "→" | "⃗" => "\\vec{${p[0]}}"
+                "~" | "˜" => "\\tilde{${p[0]}}"
+                "˙" => "\\dot{${p[0]}}"
+                _ => "\\overset{${p[1]}}{${p[0]}}"
+            }
+        }
+        "mtable" => {
+            let rows: Vec<str> = []
+            for r in mathml_parts(t, mut x, latex, deeper) { if !r.is_empty() { rows.push(r.clone()) } }
+            if latex { "\\begin{matrix}${std.text.join(rows, " \\\\ ")}\\end{matrix}" } else { std.text.join(rows, "; ") }
+        }
+        "mtr" => {
+            let cells: Vec<str> = []
+            for c in mathml_parts(t, mut x, latex, deeper) { if !c.is_empty() { cells.push(c.clone()) } }
+            std.text.join(cells, if latex { " & " } else { ", " })
+        }
+        "mfenced" => {
+            let p = mathml_parts(t, mut x, latex, deeper)
+            let inside: Vec<str> = []
+            for one in p { if !one.is_empty() { inside.push(one.clone()) } }
+            "(${std.text.join(inside, ",")})"
+        }
+        _ => mathml_row(t, mut x, latex, deeper)
+    }
+}
