@@ -147,9 +147,7 @@ priv fn convert_office_file(path: str, dir: str, password: Option<str>, mut guar
     // What LibreOffice leaves when it is stopped goes with the directory
     command.env = .Some(env_with_temp_dir("$dir/tmp"))
     let made: Result<Vec<u8>, ParseError> = try {
-        let _ = run_command(command, CONVERSION_TIMEOUT_MS) { pid =>
-            let _: Option<()> = try guard.write_all(std.bytes.of_str("$pid\n"))
-        }?
+        let _ = run_guarded(command, mut guard)?
         read_pdf_in("$dir/out")?
     }
     match made {
@@ -181,9 +179,7 @@ priv fn open_with_password(program: str, path: str, dir: str, password: str, mut
     let command = std.sys.command(program)
     command.args = ["-env:UserInstallation=${file_url(profile)}", "--headless", "--invisible", "macro:///Standard.Module1.Convert"]
     command.env = .Some(env_with_temp_dir("$dir/tmp"))
-    let _ = run_command(command, CONVERSION_TIMEOUT_MS) { pid =>
-        let _: Option<()> = try guard.write_all(std.bytes.of_str("$pid\n"))
-    }?
+    let _ = run_guarded(command, mut guard)?
     let pdf: Option<Vec<u8>> = try read_pdf_in("$dir/out2")
     let .Some(data) = pdf else { fail .Conversion("LibreOffice can't open the file with this password, or not with this kind of protection") }
     data
@@ -268,12 +264,30 @@ priv fn office_args(path: str, out_dir: str, profile: str) -> Vec<str> {
     args
 }
 
+/// Runs LibreOffice as `run_command` does, and tells `guard` its process group before. A shell waits for a line before it
+/// becomes LibreOffice. If bp ends sooner, the shell reads nothing and ends too, so none runs that `guard` wasn't told of.
+priv fn run_guarded(command: std.sys.Command, mut guard: std.sys.IoChild) -> str needs { std.sys.Process } fails { ParseError } {
+    let waiting = std.sys.command("/bin/sh")
+    waiting.args = ["-c", "read -r go && exec \"$$0\" \"$$@\" </dev/null", command.program.clone()]
+    for arg in command.args { waiting.args.push(arg.clone()) }
+    waiting.env = command.env.clone()
+    let child = try { start(waiting, true)? } catch { e => fail ParseError.from_io(e) }
+    let _: Option<()> = try guard.write_all(std.bytes.of_str("${child.pid()}\n"))
+    let _: Option<()> = try child.write_all(std.bytes.of_str("go\n"))
+    output_of(move child, CONVERSION_TIMEOUT_MS)?
+}
+
 /// Runs a program without input and gives what it wrote. It is stopped, with all it started, after `timeout_ms`.
-/// `started` is given its process group.
-priv fn run_command(command: std.sys.Command, timeout_ms: u64, started: |u32|) -> str needs { std.sys.Process } fails { ParseError } {
-    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
-    let child = try { std.sys.spawn_io(command, options)? } catch { e => fail ParseError.from_io(e) }
-    started(child.pid())
+priv fn run_command(command: std.sys.Command, timeout_ms: u64) -> str needs { std.sys.Process } fails { ParseError } {
+    let child = try { start(command, false)? } catch { e => fail ParseError.from_io(e) }
+    output_of(move child, timeout_ms)?
+}
+
+priv fn start(command: std.sys.Command, has_input: bool) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: if has_input { .Pipe } else { .Null }, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true })?
+}
+
+priv fn output_of(move child: std.sys.IoChild, timeout_ms: u64) -> str needs { std.sys.Process } fails { ParseError } {
     let ended = try { child.wait_within(timeout_ms * 1000000)? } catch { e => {
         child.abort()
         fail ParseError.from_io(e)
@@ -303,7 +317,7 @@ fn find_libre_office() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     for name in ["libreoffice", "soffice"] {
         let command = std.sys.command("which")
         command.args = [name.clone()]
-        let found: Option<str> = try run_command(command, WHICH_TIMEOUT_MS) { _ => }
+        let found: Option<str> = try run_command(command, WHICH_TIMEOUT_MS)
         if found.is_some() { return .Some(name.clone()) }
     }
     for path in ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "/Applications/LibreOffice.app/Contents/MacOS/libreoffice"] {

@@ -14,6 +14,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+- LibreOffice no longer runs on by itself when bloodparse is stopped in the moment it starts it, which happened now and then on a
+  busy machine
 
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
