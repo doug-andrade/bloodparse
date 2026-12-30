@@ -496,6 +496,8 @@ fn RtfReader.push_character(mut r: RtfReader, c: u32) fails { OfficeError } {
             if r.now.deleted { return }
             r.look_as_now()?
             push_escaped(mut r.text, c)
+            // the text is only added to what was written when it ends, and a small file can have a lot of it
+            check_written(r.written + r.text.len())?
         }
         .Math => if r.now.math_text { push_escaped(mut r.text, c) }
         .Skip | .Lists | .Overrides => {}

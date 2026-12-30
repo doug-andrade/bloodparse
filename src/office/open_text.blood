@@ -523,8 +523,6 @@ priv fn OpenText.read_part(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
     if x.is(s, "s") {
         // more spaces than that have no meaning
         let count = std.num.min(x.number_of(s, "c") ?? 1, 1000)
-        // the text of a paragraph is counted when it ends, and these take little room in the file
-        r.w.grow(count)?
         for _ in 0..count { r.w.push_character(' ')? }
         r.space = false
         x.skip(s)
@@ -554,8 +552,6 @@ priv fn OpenText.read_part(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
     if x.is(s, "frame") { return r.read_frame(s, mut x, mut z, d)? }
     if x.is(s, "control") {
         let what = r.controls.get_cloned(x.text_of(s, "control")) ?? ""
-        // any number of places may show the same field
-        r.w.grow(what.len())?
         for c in to_chars(what) { r.w.push_character(c)? }
         x.skip(s)
         return

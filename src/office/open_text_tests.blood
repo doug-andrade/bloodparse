@@ -95,8 +95,8 @@ test "OpenDocument texts that LibreOffice must read, and harmful ones" {
     let rows = "<table:table><table:table-row table:number-rows-repeated='100000'><table:table-cell><text:p>${"<text:number/>".repeat(1000)}</text:p></table:table-cell></table:table-row></table:table>"
     assert text_of_open("", rows).contains("repeated too often")
     // a long value of a form's field that is shown again and again
-    let form = "<office:forms><form:form><form:text form:id='c' form:value='${"v".repeat(1 << 20)}'/></form:form></office:forms>"
-    assert text_of_open("", "$form<text:p>${"<draw:control draw:control='c'/>".repeat(300)}</text:p>").contains("more than 256 MB")
+    let form = "<office:forms><form:form><form:text form:id='c' form:value='${"&quot;".repeat(1 << 20)}'/></form:form></office:forms>"
+    assert text_of_open("", "$form<text:p>${"<draw:control draw:control='c'/>".repeat(50)}</text:p>").contains("more than 256 MB")
     // boxes within each other
     assert text_of_open("", "${"<text:p>a<draw:frame><draw:text-box>".repeat(60)}${"</draw:text-box></draw:frame></text:p>".repeat(60)}").contains("a")
 }
