@@ -3,6 +3,12 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Speed
+- PDFs of more than 8 MB that are mostly pictures, such as papers with photos, are read by bloodparse's own reader too, with the same
+  output
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
