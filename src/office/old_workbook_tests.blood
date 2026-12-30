@@ -1,0 +1,241 @@
+/// Small workbooks of the old kind, made up here record by record.
+namespace bloodparse;
+
+priv struct MadeBook {
+    /// The records of the whole book, and those of its only sheet.
+    book: std.bytes.Bytes = std.bytes.Bytes.new()
+    sheet: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn push_record(mut out: std.bytes.Bytes, kind: u16, data: [u8]) {
+    out.push_u16_le(kind)
+    out.push_u16_le(data.len().to_u16())
+    out.push_bytes(data)
+}
+
+/// Row, column and style of a cell, then what is in it.
+priv fn cell_record(row: u16, column: u16, style: u16, value: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for v in [row, column, style] { out.push_u16_le(v) }
+    out.push_bytes(value)
+    out
+}
+
+/// A formula with its result.
+priv fn formula_record(row: u16, column: u16, value: [u8], flags: u8, tokens: [u8]) -> std.bytes.Bytes {
+    let c = cell_record(row, column, 0, value)
+    c.push_bytes([flags, 0, 0, 0, 0, 0, tokens.len().to_u8(), 0])
+    c.push_bytes(tokens)
+    c
+}
+
+/// A cell with one letter.
+priv fn letter_record(row: u16, column: u16, letter: u8) -> std.bytes.Bytes { cell_record(row, column, 0, [1, 0, 0, letter]) }
+
+/// The stream of a workbook with one sheet called "Old".
+priv fn MadeBook.stream(m: MadeBook) -> Vec<u8> {
+    let start = b"\x00\x06\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+    let out = std.bytes.Bytes.new()
+    push_record(mut out, 0x809, start)
+    out.push_bytes(m.book)
+    let at = out.len() + 4 + 11 + 4
+    push_record(mut out, 0x85, [(at % 256).to_u8(), (at / 256).to_u8(), 0, 0, 0, 0, 3, 0, 'O', 'l', 'd'])
+    push_record(mut out, 0x0A, [])
+    push_record(mut out, 0x809, b"\x00\x06\x10\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    out.push_bytes(m.sheet)
+    push_record(mut out, 0x0A, [])
+    out.into_vec()
+}
+
+/// A compound file with one stream, whose sectors are in the file from last to first if it is `backwards`.
+priv fn made_compound(name: str, stream: [u8], backwards: bool) -> Vec<u8> {
+    let small = stream.len() < 4096
+    let count = (stream.len() + 511) / 512
+    let free: u32 = 0xFFFF_FFFF
+    let last: u32 = 0xFFFF_FFFE
+    // sector 0 is the table, 1 the directory, 2 the table of small sectors, and then comes the stream
+    let next: Vec<u32> = [0xFFFF_FFFD, last, last]
+    for i in 0..count {
+        let place = i.to_u32() + 3
+        next.push(if backwards { if i == 0 { last } else { place - 1 } } else { if i + 1 == count { last } else { place + 1 } })
+    }
+    while next.len() < 128 { next.push(free) }
+    let first = if backwards { count.to_u32() + 2 } else { 3 }
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
+    out.resize(24, 0)
+    for v in [0x3Eu16, 3, 0xFFFE, 9, 6] { out.push_u16_le(v) }
+    out.resize(44, 0)
+    for v in [1u32, 1, 0, 4096, if small { 2u32 } else { last }, 1, last, 0, 0] { out.push_u32_le(v) }
+    while out.len() < 512 { out.push_u32_le(free) }
+    for v in next { out.push_u32_le(v) }
+    for entry in [("Root Entry", 5u8), (name.clone(), 2u8)] {
+        let from = out.len()
+        for b in std.bytes.of_str(entry.0) { out.push_u16_le(b.to_u16()) }
+        out.resize(from + 64, 0)
+        out.push_u16_le((entry.0.len() * 2 + 2).to_u16())
+        out.push_byte(entry.1)
+        out.push_byte(1)
+        out.push_u32_le(free)
+        out.push_u32_le(free)
+        out.push_u32_le(if entry.1 == 5 { 1 } else { free })
+        out.resize(from + 116, 0)
+        let root = entry.1 == 5
+        out.push_u32_le(if root && !small { last } else if !root && small { 0 } else { first })
+        out.push_u32_le(if root { if small { (count * 512).to_u32() } else { 0 } } else { stream.len().to_u32() })
+        out.push_u32_le(0)
+    }
+    out.resize(512 * 3, 0)
+    for i in 0..128u64 { out.push_u32_le(if (i + 1) * 64 < stream.len() { i.to_u32() + 1 } else { last }) }
+    for k in 0..count {
+        let i = if backwards { count - 1 - k } else { k }
+        out.push_bytes(stream[i * 512..std.num.min(stream.len(), i * 512 + 512)])
+        out.resize(512 * (5 + k), 0)
+    }
+    out.into_vec()
+}
+
+priv fn read_old(d: [u8], options: OfficeOptions) -> str {
+    match (try read_office(d, options)) {
+        .Ok(r) => r.pages[0].content.clone()
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+priv fn MadeBook.read(m: MadeBook) -> str { read_old(made_compound("Workbook", m.stream(), false), OfficeOptions {}) }
+
+/// The styles General, 0.00%, a date and one with a unit.
+priv fn made_styles() -> MadeBook {
+    let m = MadeBook {}
+    push_record(mut m.book, 0x41E, b"\xA4\x00\x07\x00\x000.0\" m\"")
+    for f in [0u8, 10, 14, 0xA4] { push_record(mut m.book, 0xE0, [0, 0, f, 0]) }
+    m
+}
+
+test "cells of an old workbook" {
+    let m = made_styles()
+    // "Name", "Ünï" in two bytes, one with parts that look different, and one that goes on twice in other records
+    push_record(mut m.book, 0xFC, b"\x04\x00\x00\x00\x04\x00\x00\x00\x04\x00\x00Name\x03\x00\x01\xDC\x00n\x00\xEF\x00\x02\x00\x08\x01\x00ab\x00\x00\x00\x00\x04\x00\x01\x3D\xD8")
+    push_record(mut m.book, 0x3C, b"\x01\x00\xDE|\x00")
+    push_record(mut m.book, 0x3C, b"\x00z")
+    for i in 0..4u8 { push_record(mut m.sheet, 0xFD, cell_record(0, i.to_u16(), 0, [i, 0, 0, 0])) }
+    // 0.125 as a percentage, 45000 as a date, 12.5 of a unit, and -3 hundredths
+    push_record(mut m.sheet, 0x203, cell_record(1, 0, 1, b"\x00\x00\x00\x00\x00\x00\xC0\x3F"))
+    push_record(mut m.sheet, 0x27E, cell_record(1, 1, 2, b"\x22\xBF\x02\x00"))
+    push_record(mut m.sheet, 0xBD, cell_record(1, 2, 3, b"\x00\x00\x29\x40\x00\x00\xF7\xFF\xFF\xFF\x03\x00"))
+    assert m.read() == "## Old\n\n| Name | Ünï | ab | 😀\\|z |\n|---|---|---|---|\n| 12.50% | 2023-03-15 | 12.5 m | -0.03 |\n"
+}
+
+test "formulas of an old workbook" {
+    let m = made_styles()
+    let rest = b"\x00\x00\x00\x00\x00\x00\x00\x00"
+    // 1.5, text in the next record but one, TRUE, an error, and an empty text
+    push_record(mut m.sheet, 0x06, formula_record(0, 0, b"\x00\x00\x00\x00\x00\x00\xF8\x3F", 0, []))
+    push_record(mut m.sheet, 0x06, formula_record(0, 1, b"\x00\x00\x00\x00\x00\x00\xFF\xFF", 0, b"\x17\x03\x00a:b\x17\x01\x00x\x42\x02\x67\x01"))
+    push_record(mut m.sheet, 0x4BC, rest)
+    push_record(mut m.sheet, 0x207, b"\x02\x00\x00hi")
+    push_record(mut m.sheet, 0x06, formula_record(1, 0, b"\x01\x00\x01\x00\x00\x00\xFF\xFF", 0, []))
+    push_record(mut m.sheet, 0x06, formula_record(1, 1, b"\x02\x00\x07\x00\x00\x00\xFF\xFF", 0, []))
+    push_record(mut m.sheet, 0x06, formula_record(2, 0, b"\x03\x00\x00\x00\x00\x00\xFF\xFF", 0, []))
+    assert m.read() == "## Old\n\n| 1.5 | [hi](a:b) |\n|---|---|\n| TRUE | #DIV/0! |\n"
+    // 0 is a result like any other, unless it is still to be worked out
+    push_record(mut m.sheet, 0x06, formula_record(3, 0, rest, 1, []))
+    push_record(mut m.sheet, 0x06, formula_record(3, 1, rest, 3, []))
+    assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(d) && d.unsaved == 1
+    // LibreOffice doesn't ask for it
+    push_record(mut m.book, 0x5C, b"\x04\x00\x00Calc    ")
+    assert (try read_office(made_compound("Workbook", m.stream(), false), OfficeOptions {})) is .Ok(calc) && calc.unsaved == 2 && calc.pages[0].content.ends_with("\n\n| =? | =? |\n|---|---|\n")
+}
+
+test "hidden places, links, shapes and comments of an old workbook" {
+    let m = made_styles()
+    push_record(mut m.sheet, 0x7D, b"\x02\x00\x02\x00\x00\x00\x00\x00\x01\x00\x00\x00")
+    push_record(mut m.sheet, 0x208, b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00")
+    push_record(mut m.sheet, 0x204, letter_record(0, 0, 'a'))
+    push_record(mut m.sheet, 0x204, letter_record(0, 1, 'b'))
+    push_record(mut m.sheet, 0x204, letter_record(0, 2, 'c'))
+    push_record(mut m.sheet, 0x204, letter_record(1, 0, 'd'))
+    push_record(mut m.sheet, 0x204, letter_record(2, 0, 'e'))
+    let link = std.bytes.Bytes.new()
+    link.push_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00")
+    link.resize(24, 0)
+    link.push_bytes(b"\x02\x00\x00\x00\x03\x00\x00\x00\xE0\xC9\xEA\x79\xF9\xBA\xCE\x11\x8C\x82\x00\xAA\x00\x4B\xA9\x0B\x08\x00\x00\x00h\x00:\x00x\x00\x00\x00")
+    push_record(mut m.sheet, 0x1B8, link)
+    // a text box, and a comment on B1 that starts with its author
+    push_record(mut m.sheet, 0x5D, b"\x15\x00\x12\x00\x06\x00\x01\x00")
+    push_record(mut m.sheet, 0x1B6, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00")
+    push_record(mut m.sheet, 0x3C, b"\x00box")
+    push_record(mut m.sheet, 0x5D, b"\x15\x00\x12\x00\x19\x00\x02\x00")
+    push_record(mut m.sheet, 0x1B6, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00")
+    push_record(mut m.sheet, 0x3C, b"\x00Al:\nno")
+    push_record(mut m.sheet, 0x1C, b"\x00\x00\x01\x00\x00\x00\x02\x00\x02\x00\x00Al")
+    // a chart with its title, whose own cells aren't those of the sheet
+    push_record(mut m.sheet, 0x809, b"\x00\x06\x20\x00")
+    push_record(mut m.sheet, 0x204, letter_record(5, 0, 'z'))
+    push_record(mut m.sheet, 0x1025, [])
+    push_record(mut m.sheet, 0x100D, b"\x00\x00\x03\x00Sum")
+    push_record(mut m.sheet, 0x1027, b"\x01\x00\x00\x00\x00\x00")
+    push_record(mut m.sheet, 0x0A, [])
+    let d = made_compound("Workbook", m.stream(), false)
+    assert read_old(d, OfficeOptions {}) == "## Old\n\n| [a](h:x) | b |\n|---|---|\n| e |  |\n\nbox\n\n*Chart: Sum*\n\n- Comment on B1 by Al: no\n"
+    assert read_old(d, OfficeOptions { hidden: true, links: false }).starts_with("## Old\n\n| a | b | c |\n|---|---|---|\n| d |  |  |\n| e |  |  |\n")
+    assert read_old(d, OfficeOptions { markdown: false }) == "Old\n\na\tb\ne\n\nbox\nChart: Sum\n\nComment on B1 by Al: no\n"
+    assert (try read_office(d, OfficeOptions {})) is .Ok(r) && r.notes == ["2 cells in hidden rows or columns were left out (--include-hidden shows them)"]
+}
+
+test "sectors of a compound file in any order" {
+    let m = made_styles()
+    for i in 0..400u16 { push_record(mut m.sheet, 0x27E, cell_record(i, 0, 0, [(i % 60 * 4 + 2).to_u8(), 0, 0, 0])) }
+    let long = m.stream()
+    assert long.len() > 4096
+    let want = read_old(made_compound("Workbook", long, false), OfficeOptions { markdown: false })
+    assert want.starts_with("Old\n\n0\n1\n2\n") && want.ends_with("38\n39\n")
+    assert read_old(made_compound("WORKBOOK", long, true), OfficeOptions { markdown: false }) == want
+    // a small one is kept another way
+    let few = made_styles()
+    for i in 0..60u16 { push_record(mut few.sheet, 0x27E, cell_record(i, 0, 0, [(i * 4 + 2).to_u8(), 0, 0, 0])) }
+    for backwards in [false, true] {
+        let got = read_old(made_compound("Workbook", few.stream(), backwards), OfficeOptions { markdown: false })
+        assert got.starts_with("Old\n\n0\n1\n2\n") && got.ends_with("58\n59\n")
+    }
+}
+
+test "what isn't read of old files" {
+    let m = made_styles()
+    let stream = m.stream()
+    assert read_old(made_compound("Book", stream, false), OfficeOptions {}) == "error: the file has no workbook of Excel 97 to 2003"
+    assert read_old(made_compound("EncryptedPackage", stream, false), OfficeOptions {}) == "error: the file is protected by a password"
+    push_record(mut m.book, 0x2F, b"\x00\x00")
+    assert m.read() == "error: the file is protected by a password"
+    let older = stream.clone()
+    older[5] = 5
+    assert read_old(made_compound("Workbook", older, false), OfficeOptions {}) == "error: the workbook is of an older kind"
+    // cut short anywhere, it is an error or a shorter text, but never a crash
+    let whole = made_compound("Workbook", stream, false)
+    for to in 8..whole.len() { if to % 7 == 0 { let _ = read_old(whole[..to], OfficeOptions {}) } }
+    for to in 4..stream.len() - 1 { assert read_old(made_compound("Workbook", stream[..to], false), OfficeOptions {}).starts_with("error: ") }
+    // a chain of sectors that never ends
+    let ring = made_compound("Workbook", stream, false)
+    ring[512 + 4] = 1
+    ring[512 + 5] = 0
+    ring[512 + 6] = 0
+    ring[512 + 7] = 0
+    assert read_old(ring, OfficeOptions {}) == "error: the file is damaged"
+    assert reads_directly("a.xls", LiteParseConfig { output_format: .Text }) catch { _ => false }
+}
+
+test "an old file can't ask for much more than it holds" {
+    // a small stream that claims to be long, and that small ones may be
+    let whole = made_compound("Workbook", made_styles().stream(), false)
+    for i in 0..4u64 {
+        whole[56 + i] = 0xFF
+        whole[512 * 2 + 128 + 120 + i] = 0xF0
+    }
+    assert read_old(whole, OfficeOptions {}).starts_with("error: ")
+    // two sheets in one place
+    let m = made_styles()
+    for i in 0..100u16 { push_record(mut m.sheet, 0x204, letter_record(i, 0, 'a')) }
+    let at = 20 + m.book.len() + 13 + 19
+    push_record(mut m.book, 0x85, [(at % 256).to_u8(), (at / 256).to_u8(), 0, 0, 0, 0, 1, 0, 'x'])
+    assert m.read() == "error: the sheets of the workbook lie over each other"
+}
