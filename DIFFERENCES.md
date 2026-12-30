@@ -47,7 +47,7 @@ before. [docs/usage.md](docs/usage.md#damaged-files) has more.
 A document with more pages, sheets or slides than `--max-pages`, 1,000 by default, gives such a warning too, where LiteParse leaves out
 the rest and says nothing. The pages that are read are the same, and a limit below 1,000 gives no warning.
 
-Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.ods`, `.pptx`, `.pptm`) and of RTF files come from bloodparse's
+Markdown and text of Word, Excel and PowerPoint files (`.docx`, `.docm`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.odt`, `.ods`, `.pptx`, `.pptm`) and of RTF files come from bloodparse's
 own reader, not from a PDF that LibreOffice made. A document is one page, with each header and footer once, and its notes and comments at the end.
 Each sheet is a page with its name as the label, and each slide is one with its notes and comments. Hidden slides are left out. No table is cut at the edge of the paper, and no OCR or PDF is involved.
 `--office-reader libreoffice` gives what LiteParse gives. [docs/usage.md](docs/usage.md) has more.

@@ -8,6 +8,8 @@ priv const TEXT_TYPE: [u8] = b"application/vnd.oasis.opendocument.text"
 priv const MOST_OPEN_DEPTH: u64 = 150
 /// How often cells and rows of tables may be repeated, all together.
 priv const MOST_REPEATED_CELLS: u64 = 100_000
+/// How many bytes may be read again for that.
+priv const MOST_REPEATED_BYTES: u64 = 256 << 20
 
 /// What a style of paragraphs or text says.
 priv struct OpenLook {
@@ -69,6 +71,9 @@ priv struct OpenText {
     depth: u64 = 0
     boxes: u64 = 0
     repeated: u64 = 0
+    /// How many bytes were read again for it.
+    again: u64 = 0
+    page_places: std.BTreeMap<str, u64> = std.BTreeMap.new()
     comments: u64 = 0
     ranges: std.BTreeMap<str, u64> = std.BTreeMap.new()
     /// What the elements of forms have, by their ids.
@@ -213,8 +218,11 @@ priv fn OpenText.read_text_look(mut r: OpenText, s: [u8], x: XmlScan) -> RtfRun 
         let name = x.text_of(s, "font-name")
         let k: u64 = 0
         while k < r.w.fonts.len() && r.w.fonts[k].name != name { k += 1 }
-        if k == r.w.fonts.len() { r.w.fonts.push(RtfFont { page: 1252, signs: true, name }) }
-        out.signs = .Some(k.to_u32())
+        // no real file has as many
+        if k < 100 {
+            if k == r.w.fonts.len() { r.w.fonts.push(RtfFont { page: 1252, signs: true, name }) }
+            out.signs = .Some(k.to_u32())
+        }
     }
     out
 }
@@ -295,6 +303,7 @@ priv fn OpenText.read_pages(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: Zip
             .End => {
                 if !inside { return }
                 inside = false
+                r.page_places.insert(page.name.clone(), r.pages.len())
                 r.pages.push(std.mem.replace(mut page, OpenPage { name: "", next: "", stories: [] }))
             }
             .Start => {
@@ -324,12 +333,10 @@ priv fn OpenText.end_pages(mut r: OpenText) fails { OfficeError } {
     r.w.end_text()?
     if !r.w.story.line.is_empty() { r.w.end_paragraph(0)? }
     let name = std.mem.replace(mut r.page, "")
-    let k: u64 = 0
-    while k < r.pages.len() && r.pages[k].name != name { k += 1 }
-    if k == r.pages.len() {
-        if !name.is_empty() || k == 0 { return }
-        k = 0
-    }
+    // text that names no page style has the first one
+    if r.pages.is_empty() { return }
+    let place = if name.is_empty() { Option.Some(0u64) } else { r.page_places.get_cloned(name) }
+    let .Some(k) = place else { return }
     let (stories, next) = (std.mem.replace(mut r.pages[k].stories, []), r.pages[k].next.clone())
     r.w.title_page = false
     // a page style that another one follows is that of a first page
@@ -342,11 +349,9 @@ priv fn OpenText.end_pages(mut r: OpenText) fails { OfficeError } {
         }
     } else { r.place_headers(stories)? }
     if first {
-        for i in 0..r.pages.len() {
-            if r.pages[i].name != next { continue }
+        if r.page_places.get_cloned(next) is .Some(i) {
             let others = std.mem.replace(mut r.pages[i].stories, [])
             r.place_headers(others)?
-            break
         }
         r.w.title_page = true
     }
@@ -517,7 +522,9 @@ priv fn OpenText.read_part(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
     }
     if x.is(s, "s") {
         // more spaces than that have no meaning
-        for _ in 0..std.num.min(x.number_of(s, "c") ?? 1, 1000) { r.w.push_character(' ')? }
+        let count = std.num.min(x.number_of(s, "c") ?? 1, 1000)
+        if count > 100 { r.w.grow(count)? }
+        for _ in 0..count { r.w.push_character(' ')? }
         r.space = false
         x.skip(s)
         return
@@ -548,6 +555,11 @@ priv fn OpenText.read_part(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
         let what = r.controls.get_cloned(x.text_of(s, "control")) ?? ""
         for c in to_chars(what) { r.w.push_character(c)? }
         x.skip(s)
+        return
+    }
+    if x.is(s, "fieldmark") || x.is(s, "fieldmark-start") {
+        for c in to_chars(read_old_form(s, mut x)) { r.w.push_character(c)? }
+        r.space = false
         return
     }
     if is_open_shape(s, x) { return r.read_shape(s, mut x, mut z, d)? }
@@ -650,6 +662,32 @@ priv fn OpenText.read_comment(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: Z
     story.comment = .Some(id)
     r.w.author = author
     r.w.place_story(.Comment, story)?
+}
+
+/// What a box or list of a form in the older kind of Word shows. Other fields have their text after them.
+priv fn read_old_form(s: [u8], mut x: XmlScan) -> str {
+    let kind = x.attribute(s, "type") ?? b""
+    let (is_box, is_list) = (kind.ends_with(b".FORMCHECKBOX"), kind.ends_with(b".FORMDROPDOWN"))
+    let (ticked, chosen) = (false, 0u64)
+    let choices: Vec<str> = []
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                if !x.is(s, "param") { continue }
+                let name = x.attribute(s, "name") ?? b""
+                if name == b"Checkbox_Checked" { ticked = x.is_on(s, "value") }
+                else if name == b"Dropdown_Selected" { chosen = x.number_of(s, "value") ?? 0 }
+                else if is_list && name == b"Dropdown_ListEntry" { choices.push(x.text_of(s, "value")) }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => break
+        }
+    }
+    if is_box { return if ticked { "☒" } else { "☐" } }
+    if chosen < choices.len() { choices[chosen].clone() } else { "" }
 }
 
 /// Remembers what the boxes and fields of forms have.
@@ -911,7 +949,8 @@ priv fn OpenText.read_rows(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipP
                     let count = x.number_of(s, "number-rows-repeated") ?? 1
                     r.repeat(count)?
                     let end = x
-                    for _ in 0..count {
+                    for k in 0..count {
+                        if k > 0 { r.read_again(end.at - x.at)? }
                         end = x
                         r.read_row(s, mut end, mut z, d, mut spans)?
                     }
@@ -929,6 +968,11 @@ priv fn OpenText.repeat(mut r: OpenText, count: u64) fails { OfficeError } {
     if count > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
     if count > 1 { r.repeated += count }
     if r.repeated > MOST_REPEATED_CELLS { fail .Unreadable("the cells or rows of a table are repeated too often") }
+}
+
+priv fn OpenText.read_again(mut r: OpenText, bytes: u64) fails { OfficeError } {
+    r.again += bytes
+    if r.again > MOST_REPEATED_BYTES { fail .Unreadable("the cells or rows of a table are repeated too often") }
 }
 
 priv fn OpenText.read_row(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPackage, d: [u8], mut spans: Vec<OpenSpan>) fails { OfficeError } {
@@ -967,7 +1011,10 @@ priv fn OpenText.read_row(mut r: OpenText, s: [u8], mut x: XmlScan, mut z: ZipPa
                         column += 1
                         continue
                     }
-                    if k > 0 { x = start }
+                    if k > 0 {
+                        r.read_again(x.at - start.at)?
+                        x = start
+                    }
                     r.read_blocks(s, mut x, mut z, d)?
                     r.start_paragraph()
                     r.w.end_cell(depth)?
