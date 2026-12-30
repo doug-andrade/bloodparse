@@ -65,7 +65,8 @@ priv struct PptText {
     numbers: Vec<Option<PptNumber>> = []
 }
 
-priv struct PptMaster { behind: u64 = 0, levels: std.BTreeMap<u64, Vec<PptLevel>> = std.BTreeMap.new() }
+/// `footer` says whether it has a place for the text at the foot of slides.
+priv struct PptMaster { behind: u64 = 0, footer: bool = false, levels: std.BTreeMap<u64, Vec<PptLevel>> = std.BTreeMap.new() }
 
 @derive(Copy)
 priv struct PptSlide { reference: u64, id: u64, texts: u64, end: u64 }
@@ -266,7 +267,7 @@ priv fn PptReader.read_links(mut r: PptReader, d: [u8], p: PptRecord) fails { Of
         }
         // some have only a name, which is the address
         if to.is_empty() && place.is_empty() && !name.contains(" ") {
-            if name.contains("://") { to = name } else if name.starts_with("www.") { to = "http://$name" } else if name.contains("@") { to = "mailto:$name" }
+            if name.contains("://") { to = name } else if name.starts_with("www.") { to = "http://$name" } else if name.starts_with("mailto:") { to = name } else if name.contains("@") { to = "mailto:$name" }
         }
         // without an address, it leads to another slide
         if !to.is_empty() { r.links.insert(id, if place.is_empty() || to.contains("#") { to } else { "$to#$place" }) }
@@ -281,8 +282,21 @@ priv fn PptReader.read_master(mut r: PptReader, d: [u8], s: PptSlide) fails { Of
         if e.kind == 0xFA3 { out.levels.insert(e.number, read_ppt_levels(d, e)) }
         // a master for titles has another one behind it
         else if e.kind == 0x3EF && e.to - e.at >= 16 { out.behind = le32(d, e.at + 12) }
+        else if e.kind == 0x40C { out.footer = has_footer_place(d, e, 0)? }
     }
     r.masters.insert(s.id, out)
+}
+
+/// Whether one of the shapes in this record is the place for a footer.
+priv fn has_footer_place(d: [u8], p: PptRecord, depth: u64) -> bool fails { OfficeError } {
+    if depth > MOST_PPT_DEPTH { return false }
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        if e.kind == 0xBC3 && e.to - e.at >= 5 && d[e.at + 4] == 9 { return true }
+        // drawings, groups, shapes and what the program keeps about them
+        if (e.kind == 0xF002 || e.kind == 0xF003 || e.kind == 0xF004 || e.kind == 0xF011) && has_footer_place(d, e, depth + 1)? { return true }
+    }
+    false
 }
 
 /// Reads what a master says about the levels of a kind of text.
@@ -496,7 +510,7 @@ priv fn PptReader.read_slide(mut r: PptReader, d: [u8], s: PptSlide, footers: Op
         else if e.kind == 0xFD9 { foot = .Some(e) }
         else if e.kind == 0x1388 { if ppt_addition(d, e, "___PPT10")? is .Some(a) { r.read_comments(d, a, mut comments)? } }
     }
-    r.footer = if foot is .Some(f) { ppt_footer(d, f)? } else { "" }
+    r.footer = if foot is .Some(f) && r.has_footer() { ppt_footer(d, f)? } else { "" }
     r.put("<sld show=\"${if hidden { "0" } else { "1" }}\"><cSld><spTree>")?
     if drawing is .Some(w) { r.read_drawing(d, w)? }
     if !r.footer.is_empty() { r.put("<sp><nvSpPr><nvPr><ph type=\"ftr\"/></nvPr></nvSpPr><spPr><xfrm><off x=\"0\" y=\"1000000000\"/><ext cx=\"0\" cy=\"0\"/></xfrm></spPr><txBody><p><r><t>${as_xml(r.footer)}</t></r></p></txBody></sp>")? }
@@ -749,6 +763,8 @@ priv fn PptReader.write_table(mut r: PptReader, d: [u8], from: u64, to: u64, tab
     true
 }
 
+priv fn PptReader.has_footer(r: PptReader) -> bool { if r.masters.get_view(r.master) is .Some(m) { m.footer } else { false } }
+
 /// Whether paragraphs of this kind of text and level have a bullet, as the master of the slide says.
 priv fn PptReader.has_bullet(r: PptReader, kind: u64, level: u64) -> bool {
     let id = r.master
@@ -840,6 +856,8 @@ priv fn PptReader.write_text(mut r: PptReader, d: [u8], t: PptText, link: u64) f
                 r.end_run(mut text, letters, before, if linked is .Some(q) { Option.Some(q.1) } else if link != 0 { Option.Some(link) } else { .None })?
                 before = l
             }
+            // the text is only added to what was written when its look changes, and a few bytes can stand for the footer
+            check_written(r.written + text.len())?
             i += 1
             if c == 13 { break }
             if signs.get_cloned(i - 1) is .Some(kind) {

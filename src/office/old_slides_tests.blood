@@ -35,11 +35,11 @@ priv fn ppt_slide(notes: u64, shapes: Vec<Vec<u8>>, more: Vec<Vec<u8>>) -> Vec<u
     ppt_group(0x3EE, 0, [ppt_record(0x3EF, 0, false, made32([0, 0, 0, 7, notes, 0])), ppt_drawn(shapes), one_after_another(more)])
 }
 
-/// A file with these slides, each with the texts of its outline.
+/// A file with these slides, whose master has a place for a footer, each with the texts of its outline.
 priv fn ppt_file(slides: Vec<(Vec<u8>, Vec<u8>)>, notes: Vec<u8>, more: Vec<Vec<u8>>) -> Vec<u8> {
     // the levels of the master: the first has a bullet, and the second says nothing
     let levels = one_after_another([made16([2]), made32([1]), made16([1]), made32([0]), made32([0]), made32([0])])
-    let parts: Vec<Vec<u8>> = [ppt_group(0x3F8, 0, [ppt_record(0xFA3, 1, false, levels)]), notes.clone()]
+    let parts: Vec<Vec<u8>> = [ppt_group(0x3F8, 0, [ppt_record(0xFA3, 1, false, levels), ppt_drawn([ppt_box(0, 9, no_change())])]), notes.clone()]
     let list: Vec<Vec<u8>> = []
     for i in 0..slides.len() {
         parts.push(slides[i].0.clone())
@@ -96,7 +96,20 @@ test "bold, links, signs and the number in an old slide" {
     let link = ppt_group(0x409, 0, [ppt_group(0xFD7, 0, [ppt_record(0xFD3, 0, false, made32([5])), ppt_words(0xFBA, 1, "http://x.org/")])])
     let click = [ppt_group(0xFF2, 0, [ppt_record(0xFF3, 0, false, made32([0, 5, 4, 0]))]), ppt_record(0xFDF, 0, false, made32([2, 4]))]
     let slide = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a bc d", [click[0].clone(), click[1].clone()]))], [])
-    assert ppt_pages(ppt_file([(slide, no_change())], no_change(), [link]), OfficeOptions {}) == "## Slide 1\n\na [bc](http://x.org/) d\n"
+    assert ppt_pages(ppt_file([(slide.clone(), no_change())], no_change(), [link]), OfficeOptions {}) == "## Slide 1\n\na [bc](http://x.org/) d\n"
+    // a link that has only a name
+    link = ppt_group(0x409, 0, [ppt_group(0xFD7, 0, [ppt_record(0xFD3, 0, false, made32([5])), ppt_words(0xFBA, 0, "mailto:a@b.c")])])
+    assert ppt_pages(ppt_file([(slide, no_change())], no_change(), [link]), OfficeOptions {}).contains("[bc](mailto:a@b.c)")
+}
+
+test "footers of old slides" {
+    let slide = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a", []))], [])
+    let short = ppt_group(0xFD9, 3, [ppt_record(0xFDA, 0, false, made16([0, 0x20])), ppt_words(0xFBA, 2, "foot")])
+    assert ppt_pages(ppt_file([(slide, no_change())], no_change(), [short.clone()]), OfficeOptions {}) == "## Slide 1\n\na\n\nfoot\n"
+    // a character that stands for it, and a slide without one
+    let named = ppt_slide(0, [ppt_box(0, 0, ppt_said(4, "a *", [ppt_record(0xFFA, 0, false, made32([2]))]))], [])
+    assert ppt_pages(ppt_file([(named.clone(), no_change())], no_change(), [short]), OfficeOptions {}) == "## Slide 1\n\na foot\n\nfoot\n"
+    assert ppt_pages(ppt_file([(named, no_change())], no_change(), []), OfficeOptions {}) == "## Slide 1\n\na\n"
 }
 
 test "outlines, notes and hidden old slides" {
