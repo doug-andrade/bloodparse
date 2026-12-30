@@ -1,0 +1,214 @@
+/// Marks that stand on page after page, such as a logo or a note in the margin that is a picture: LiteParse has each such page
+/// read as a whole for them, every time. Once OCR read two pages whose marks are the same and found nothing in any, further pages
+/// with those same marks are left out. See DIFFERENCES.md.
+///
+/// All marks of a page have to be the same, pixel for pixel, at the same places of a picture with the same size and resolution, and
+/// all that the engine sees on any of the pages besides lines and boxes. That is after the page's own text was painted over, also
+/// where it lies on a mark. So what the engine could read there is the same each time. Whether
+/// a page is left out never depends on how fast others are read: a page waits for the ones that it depends on.
+namespace bloodparse;
+
+/// A part of a page's picture, in pixels.
+@derive(Copy, Eq, Hash, Show)
+struct PixelBox { left: u32, top: u32, width: u32, height: u32 }
+
+/// How a mark looks.
+@derive(Copy, Eq, Hash)
+struct MarkPicture { place: PixelBox, pixels: (u64, u64) }
+
+/// All marks of a page, with the size of its picture and the bits of its resolution.
+@derive(Eq, Hash)
+struct PageMarks { width: u32, height: u32, dpi: u32, marks: Vec<MarkPicture> }
+
+/// Whether a page that was sent had text in its marks. `.None` until it is read.
+@derive(Copy)
+priv struct MarkReading { order: u64, had_text: Option<bool> = .None }
+
+/// The marks on the pages that were sent to OCR so far.
+@derive(Default)
+struct SeenMarks {
+    /// The first `READINGS_NEEDED` pages with the same marks.
+    priv pages: Map<PageMarks, Vec<MarkReading>> = Map.new()
+    /// On how many pages there was a mark at a place.
+    priv places: Map<PixelBox, u64> = Map.new()
+    /// How many pages had their marks drawn apart and were read all the same, since the last that was left out.
+    priv in_vain: u64 = 0
+    /// The marks of the pages that are being read, by the pages' places among those sent.
+    priv being_read: Map<u64, PageMarks> = Map.new()
+    /// The next page can't be judged before another one is read.
+    waits: bool = false
+}
+
+@derive(Copy)
+enum MarksHold {
+    /// OCR found nothing in any of them.
+    Empty
+    MayHaveText
+    /// A page that has to be known for that is still being read.
+    NotKnownYet
+}
+
+/// On so many pages OCR has to find nothing in the marks: the lines and boxes of a page can keep it from finding text.
+priv const READINGS_NEEDED: u64 = 2
+/// After so many pages whose marks were drawn apart in vain, no more marks of the document are looked at.
+priv const MOST_IN_VAIN: u64 = 3
+/// A page with more marks, once those close to each other are joined, isn't looked at, nor one where they take a larger share.
+priv const MOST_MARKS: u64 = 12
+priv const LARGEST_SHARE: f32 = 0.25
+/// Marks and boxes this close to each other, in points, are one.
+priv const MARK_GAP: f32 = 4.0
+/// How far a mark may be drawn beyond its box.
+priv const MARK_PAD: f32 = 1.5
+
+/// Adds a mark that is shown at `b`, joined with those near it. False if there are too many.
+fn add_mark(mut marks: Vec<RectF>, b: RectF, g: PageGeometry) -> bool {
+    if !b.left.is_finite() || !b.right.is_finite() || !b.top.is_finite() || !b.bottom.is_finite() { return false }
+    if b.right < 0.0 || b.left > g.width || b.bottom < 0.0 || b.top > g.height { return true }
+    let all = RectF { left: b.left.max(0.0), top: b.top.max(0.0), right: b.right.min(g.width), bottom: b.bottom.min(g.height) }
+    // each turn but the last takes one away
+    while true {
+        let near = false
+        let left: Vec<RectF> = []
+        for m in marks {
+            if marks_are_near(m, all) {
+                all = box_of_both(m, all)
+                near = true
+            } else { left.push(m) }
+        }
+        marks = move left
+        if !near { break }
+    }
+    marks.push(all)
+    let area: f32 = 0.0
+    for m in marks { area += m.width() * m.tall() }
+    marks.len() <= MOST_MARKS && area <= g.width * g.height * LARGEST_SHARE
+}
+
+priv fn marks_are_near(a: RectF, b: RectF) -> bool {
+    a.left - b.right <= MARK_GAP && b.left - a.right <= MARK_GAP && a.top - b.bottom <= MARK_GAP && b.top - a.bottom <= MARK_GAP
+}
+
+/// Moves the boxes that belong to a mark, such as what it stands on or a bar beside it, from `boxes` to the marks. Long lines
+/// don't. False if the marks get too many or too large.
+fn take_in_boxes(mut marks: Vec<RectF>, mut boxes: Vec<RectF>, g: PageGeometry) -> bool {
+    // a box can bring the mark near others
+    for _ in 0..MOST_MARKS {
+        let left: Vec<RectF> = []
+        let all: Vec<RectF> = []
+        for b in boxes { if belongs_to_mark(marks, b) { all.push(b) } else { left.push(b) } }
+        if all.is_empty() { return true }
+        for b in all { if !add_mark(mut marks, b, g) { return false } }
+        boxes = move left
+    }
+    false
+}
+
+priv fn belongs_to_mark(marks: [RectF], b: RectF) -> bool {
+    let is_line = b.width().min(b.tall()) < 2.0 && b.width().max(b.tall()) > 72.0
+    !is_line && marks.any { m => marks_are_near(m, b) }
+}
+
+/// Where the marks are in the picture that `ocr_pixels` gives.
+fn pixel_boxes(page: PageH, marks: [RectF], options: OcrPixelOptions) -> Vec<PixelBox> needs { Pdfium } {
+    let g = read_geometry(page)
+    let (width, height) = picture_size(page, ocr_dpi(page, options.dpi))
+    let out: Vec<PixelBox> = []
+    if width <= 0 || height <= 0 || g.width <= 0.0 || g.height <= 0.0 { return out }
+    let (sx, sy) = (width.to_f32() / g.width, height.to_f32() / g.height)
+    for m in marks {
+        let left = ((m.left - MARK_PAD) * sx).floor().max(0.0).to_u32()
+        let top = ((m.top - MARK_PAD) * sy).floor().max(0.0).to_u32()
+        let right = std.num.min(((m.right + MARK_PAD) * sx).ceil().max(0.0).to_u32(), width.to_u32())
+        let bottom = std.num.min(((m.bottom + MARK_PAD) * sy).ceil().max(0.0).to_u32(), height.to_u32())
+        if left < right && top < bottom { out.push(PixelBox { left, top, width: right - left, height: bottom - top }) }
+    }
+    out
+}
+
+/// Draws only the marks of a page, with `painted` in white.
+fn pictures_of_marks(page: PageH, places: [PixelBox], painted: [PixelBox], options: OcrPixelOptions) -> PageMarks needs { Pdfium } fails { ParseError } {
+    let dpi = ocr_dpi(page, options.dpi)
+    let (width, height) = picture_size(page, dpi)
+    let marks: Vec<MarkPicture> = []
+    for p in places {
+        let part = ocr_pixels_of_part(page, p, options)?
+        let row = p.width.to_u64() * (if options.grayscale { 1 } else { 3 })
+        for b in painted {
+            let (left, top) = (std.num.max(b.left, p.left), std.num.max(b.top, p.top))
+            let (right, bottom) = (std.num.min(b.left + b.width, p.left + p.width), std.num.min(b.top + b.height, p.top + p.height))
+            if left < right && top < bottom { paint_white(mut part, p.width, if options.grayscale { 1 } else { 3 }, PixelBox { left: left - p.left, top: top - p.top, width: right - left, height: bottom - top }) }
+        }
+        marks.push(MarkPicture { place: p, pixels: hash_of(part, 0, row, p.height, row) })
+    }
+    PageMarks { width: width.to_u32(), height: height.to_u32(), dpi: dpi.to_bits(), marks }
+}
+
+/// The same marks, cut out of the picture of the whole page, whose text was painted over. `.None` if there are none.
+fn cut_marks(image: OcrPixels, places: [PixelBox]) -> Option<PageMarks> {
+    let channels: u64 = if image.grayscale { 1 } else { 3 }
+    let row = image.width.to_u64() * channels
+    let out: Vec<MarkPicture> = []
+    for p in places {
+        if p.left + p.width > image.width || p.top + p.height > image.height { return .None }
+        let from = p.top.to_u64() * row + p.left.to_u64() * channels
+        out.push(MarkPicture { place: p, pixels: hash_of(image.data, from, row, p.height, p.width.to_u64() * channels) })
+    }
+    if out.is_empty() { .None } else { .Some(PageMarks { width: image.width, height: image.height, dpi: image.dpi.to_bits(), marks: out }) }
+}
+
+/// Of `rows` rows of `used` bytes, the first at `from` and each `row` bytes after the one before. Nothing is copied.
+priv fn hash_of(data: [u8], from: u64, row: u64, rows: u32, used: u64) -> (u64, u64) {
+    let (a, b) = (0u64, 1u64)
+    for y in 0..rows.to_u64() {
+        let at = from + y * row
+        a = std.hash.xxh64(data[at..at + used], a)
+        b = std.hash.xxh64(data[at..at + used], b)
+    }
+    (a, b)
+}
+
+/// Whether marks of further pages may still be worth a look.
+fn SeenMarks.looks_at_marks(s: SeenMarks) -> bool { s.in_vain < MOST_IN_VAIN }
+
+/// Whether enough pages had marks at all of these places, so that drawing them may be worth it.
+fn SeenMarks.has_places(s: SeenMarks, places: [PixelBox]) -> bool {
+    !places.is_empty() && places.all { p => (s.places.lookup(p) ?? 0) >= READINGS_NEEDED }
+}
+
+/// Notes whether a page whose marks were drawn apart was left out.
+fn SeenMarks.drew(mut s: SeenMarks, left_out: bool) { s.in_vain = if left_out { 0 } else { s.in_vain + 1 } }
+
+fn SeenMarks.look_up(s: SeenMarks, marks: PageMarks) -> MarksHold {
+    let .Some(readings) = s.pages.get_view(marks) else { return .MayHaveText }
+    if readings.len() < READINGS_NEEDED || (readings.any { r => r.had_text == .Some(true) }) { return .MayHaveText }
+    if (readings.any { r => r.had_text.is_none() }) { .NotKnownYet } else { .Empty }
+}
+
+/// Notes the marks of a page that is sent as number `order`.
+fn SeenMarks.add(mut s: SeenMarks, order: u64, marks: PageMarks) {
+    for m in marks.marks { s.places.insert(m.place, (s.places.lookup(m.place) ?? 0) + 1) }
+    let readings: Vec<MarkReading> = s.pages.lookup(marks) ?? []
+    if readings.len() >= READINGS_NEEDED { return }
+    readings.push(MarkReading { order })
+    s.pages.insert(marks.clone(), move readings)
+    s.being_read.insert(order, marks.clone())
+}
+
+/// Notes what OCR found on the page that was sent as number `order`. A failure counts as text.
+fn SeenMarks.record(mut s: SeenMarks, order: u64, read: Result<Vec<OcrResult>, OcrFailure>) {
+    s.waits = false
+    let .Some(marks) = s.being_read.lookup(order) else { return }
+    let _ = s.being_read.shift_remove(order)
+    let had_text = match read {
+        .Ok(results) => results.any { r => marks.marks.any { m => touches(r.bbox, m.place) } }
+        .Err(_) => true
+    }
+    let readings: Vec<MarkReading> = s.pages.lookup(marks) ?? []
+    for r in mut readings { if r.order == order { r.had_text = .Some(had_text) } }
+    s.pages.insert(marks, move readings)
+}
+
+priv fn touches(b: [f32; 4], p: PixelBox) -> bool {
+    let (left, top) = (p.left.to_f32(), p.top.to_f32())
+    b[2] >= left && b[0] <= left + p.width.to_f32() && b[3] >= top && b[1] <= top + p.height.to_f32()
+}

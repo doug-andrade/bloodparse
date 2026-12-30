@@ -86,6 +86,8 @@ struct OcrPage {
     options: OcrOptions
     /// Text that may stay, in place of what `outcome` says.
     clear: Option<ClearText> = .None
+    /// The marks on it, such as a logo.
+    marks: Option<PageMarks> = .None
 }
 
 /// Has the engine read the pages that `next` gives, at most `workers` at once. `next` answers `.None` after the last
@@ -94,13 +96,16 @@ struct OcrPage {
 /// doesn't stop the others.
 /// Before each wait for an answer, `next` is called with false: it must give no page then, but can use the time.
 /// Inlined, as Blood otherwise refuses a `next` that uses PDFium: it can't tell that no task runs it.
+/// `next` also gets the marks of the pages read before, to leave out others that have only those. It may set `waits` and give no
+/// page, if it can't tell before one of the pages that are being read is done.
 @inline
-fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
+fn run_ocr_with_marks(workers: u64, next: (bool, mut SeenMarks) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
     let jobs: std.sync.Channel<OcrJob> = std.sync.Channel.unbounded<OcrJob>()
     defer { jobs.release() }
     let finished: std.sync.Channel<OcrAnswer> = std.sync.Channel.unbounded<OcrAnswer>()
     defer { finished.release() }
     let outcomes: Vec<PageOcrOutcome> = []
+    let seen = SeenMarks {}
     let failure: Option<ParseError> = .None
     scope {
         let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -108,11 +113,11 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
         let more = true
         while true {
             while finished.try_recv() is .Ok(a) {
-                record_answer(mut outcomes, move a)
+                record_answer(mut outcomes, mut seen, move a)
                 running -= 1
             }
-            let can_send = more && running < workers
-            let found = match move next(can_send) {
+            let can_send = more && running < workers && !seen.waits
+            let found = match move next(can_send, mut seen) {
                 .Ok(p) => p
                 .Err(e) => {
                     failure = .Some(e)
@@ -122,14 +127,15 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
             if !can_send {
                 if running == 0 { break }
                 let answer: Option<OcrAnswer> = try finished.recv()
-                if answer is .Some(a) { record_answer(mut outcomes, move a) }
+                if answer is .Some(a) { record_answer(mut outcomes, mut seen, move a) }
                 running -= 1
                 continue
             }
             let .Some(page) = found else {
-                more = false
+                more = seen.waits
                 continue
             }
+            if page.marks is .Some(m) { seen.add(outcomes.len(), m) }
             let _ = jobs.send(OcrJob { order: outcomes.len(), image: page.image, options: page.options, clear: page.clear })
             outcomes.push(page.outcome)
             running += 1
@@ -146,7 +152,8 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
     outcomes
 }
 
-priv fn record_answer(mut outcomes: Vec<PageOcrOutcome>, move a: OcrAnswer) {
+priv fn record_answer(mut outcomes: Vec<PageOcrOutcome>, mut seen: SeenMarks, move a: OcrAnswer) {
+    seen.record(a.order, a.read)
     if a.kept {
         outcomes[a.order].has_native_text = true
         outcomes[a.order].replace_native = false
@@ -193,9 +200,9 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
     let most = std.tasks.Tasks.carrier_limit() / (2 + config.ocr_hedge_delays_ms.len())
     let workers = std.num.max(std.num.min(config.ocr_workers(std.tasks.Tasks.width()), most), 1u64)
     let at: u64 = 0
-    run_ocr(workers) { can_send =>
+    run_ocr_with_marks(workers) { can_send, seen =>
         if can_send {
-            try next_ocr_page(input, pages, mut at, flattened, known, config, options)
+            try next_unseen_page(input, pages, mut at, flattened, known, config, options, mut seen)
         } else { try add_passed_pictures(input, pages, at, config, mut inputs) }
     }?
 }
@@ -215,6 +222,25 @@ priv fn add_passed_pictures(input: PdfInput, pages: [Page], at: u64, config: Lit
 /// The next page from `pages[at]` on that needs OCR. Opens the document anew each time, so that no page's streams
 /// stay in memory while the engine works.
 fn next_ocr_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
+    let seen = SeenMarks {}
+    next_unseen_page(input, pages, mut at, flattened, known, config, options, mut seen)?
+}
+
+/// The same without pages that show nothing new but marks of `seen`, in which OCR found nothing. `.None` with `seen.waits` set
+/// if that can't be told yet.
+priv fn next_unseen_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions, mut seen: SeenMarks) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
+    while true {
+        let found = next_page_nearby(input, pages, mut at, flattened, known, config, options, mut seen)?
+        if found.is_some() || seen.waits || at >= pages.len() { return found }
+    }
+    .None
+}
+
+/// After so many pages that were looked at and left out, the document is opened anew, as PDFium keeps some of each.
+priv const MOST_LEFT_OUT: u64 = 16
+
+/// The same, but `.None` too after `MOST_LEFT_OUT` pages.
+priv fn next_page_nearby(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32>, known: Map<u64, PageComplexity>, config: LiteParseConfig, options: OcrRunOptions, mut seen: SeenMarks) -> Option<OcrPage> needs { Pdfium, PageDrawing, std.sys.Stdio } fails { ParseError } {
     while at < pages.len() && is_known_as_plain(known, pages[at]) { at += 1 }
     if at >= pages.len() { return .None }
     // PDFium keeps pointing at the bytes until the document is closed
@@ -226,18 +252,26 @@ fn next_ocr_page(input: PdfInput, pages: [Page], mut at: u64, flattened: Set<u32
     // closed before the document
     defer { if form is .Some(f) { f.close() } }
     if form is .Some(f) { f.run_document_actions() }
-    while at < pages.len() {
+    let looked_at: u64 = 0
+    while at < pages.len() && looked_at < MOST_LEFT_OUT {
         let page = pages[at]
         at += 1
         if is_known_as_plain(known, page) { continue }
+        looked_at += 1
         let flatten = !options.render_form_fields && flattened.contains(page.page_number.to_u32())
         // its text stays as it is, and `parse_pages` warns
         if PageDrawing.trouble(page.page_number).is_some() { continue }
         PageDrawing.begins(page.page_number)
-        let drawn = try page_for_ocr(doc, page, flatten, known, form, options)
+        let drawn = try page_for_ocr(doc, page, flatten, known, form, options, mut seen)
         PageDrawing.ends()
         match move drawn {
-            .Ok(p) => if p.is_some() { return p }
+            .Ok(p) => {
+                if p.is_some() { return p }
+                if seen.waits {
+                    at -= 1
+                    return .None
+                }
+            }
             .Err(e) => {
                 if !options.continue_on_page_error { fail e }
                 std.sys.Stdio.eprintln("[ocr] render failed for page ${page.page_number}: ${e.message()} — keeping native text without OCR (continue_on_page_error)")
@@ -340,16 +374,39 @@ fn any_needs_ocr(doc: Doc, pages: [Page], known: Map<u64, PageComplexity>) -> bo
 }
 
 /// The page's picture, or `.None` if the page doesn't need OCR or has nothing that `options` want read.
-priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageComplexity>, form: Option<FormEnvironment>, options: OcrRunOptions) -> Option<OcrPage> needs { Pdfium } fails { ParseError } {
+priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageComplexity>, form: Option<FormEnvironment>, options: OcrRunOptions, mut seen: SeenMarks) -> Option<OcrPage> needs { Pdfium } fails { ParseError } {
     let handle = load_for_ocr(doc, page, flatten)?
     defer Pdfium.close_page(handle)
     let keep = options.keep_good_text
     let need = if known.get_view(page.page_number) is .Some(stats) { ocr_need(stats, page, keep) } else { ocr_need(complexity_of(handle, page), page, keep) }
     let OcrNeed { has_native_text, replace_native, looks_clear, alone } = need?
-    if options.only_unread && has_nothing_to_read(doc, handle, page)? { return .None }
-    let image = ocr_pixels(handle, form, OcrPixelOptions { dpi: options.dpi, grayscale: options.grayscale, clean_scans: options.clean_scans })?
+    let drawing = OcrPixelOptions { dpi: options.dpi, grayscale: options.grayscale, clean_scans: options.clean_scans }
+    let painted = has_native_text && !replace_native && garbled_scope(page) is .None
+    let places: Vec<PixelBox> = []
+    if options.only_unread && unread_marks(doc, handle, page, seen.looks_at_marks())? is .Some(unread) {
+        if unread.marks.is_empty() { return .None }
+        // the marks have to be all that the engine sees besides lines and boxes
+        if form.is_none() && !replace_native && (painted || page.text_items.is_empty()) { places = pixel_boxes(handle, unread.marks, drawing) }
+        if seen.has_places(places) {
+            let (width, height) = picture_size(handle, ocr_dpi(handle, options.dpi))
+            match seen.look_up(pictures_of_marks(handle, places, painted_boxes(page, width.to_u32(), height.to_u32()), drawing)?) {
+                .Empty => {
+                    let left_out = !unread.may_be_painted || !has_painted_boxes(doc, page)?
+                    seen.drew(left_out)
+                    if left_out { return .None }
+                }
+                .NotKnownYet => {
+                    seen.waits = true
+                    return .None
+                }
+                .MayHaveText => { seen.drew(false) }
+            }
+        }
+    }
+    let image = ocr_pixels(handle, form, drawing)?
     // The merge drops what the engine reads where it keeps the page's own text, so the engine needn't see that text.
-    if has_native_text && !replace_native && garbled_scope(page) is .None { mask_native_text(mut image, page) }
+    if painted { mask_native_text(mut image, page) }
+    let marks = cut_marks(image, places)
     let covered = replace_native && text_is_covered(page.text_items, image, page.page_width, page.page_height)
     let clear: Option<ClearText> = .None
     if looks_clear && !covered && !leaves_out_text(page, image) && sample_of(page) is .Some(sample) {
@@ -366,15 +423,22 @@ priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageCo
         outcome: PageOcrOutcome { page_number: page.page_number, dpi: image.dpi, has_native_text, replace_native, covered }
         image
         clear
+        marks
     })
 }
 
 /// Paints the page's own text white, but for text the merge doesn't trust. Slanted text stays, as its box covers far
 /// more than the text.
 priv fn mask_native_text(mut image: OcrPixels, page: Page) {
-    if page.page_width <= 0.0 || page.page_height <= 0.0 { return }
-    let (w, h) = (image.width.to_u64(), image.height.to_u64())
     let channels: u64 = if image.grayscale { 1 } else { 3 }
+    for b in painted_boxes(page, image.width, image.height) { paint_white(mut image.data, image.width, channels, b) }
+}
+
+/// Where the page's own text is painted over in a picture of this size.
+fn painted_boxes(page: Page, width: u32, height: u32) -> Vec<PixelBox> {
+    let out: Vec<PixelBox> = []
+    if page.page_width <= 0.0 || page.page_height <= 0.0 { return out }
+    let (w, h) = (width.to_u64(), height.to_u64())
     let (sx, sy) = (w.to_f32() / page.page_width, h.to_f32() / page.page_height)
     for it in page.text_items {
         if is_unusable_native(it) || is_oblique(it) || is_blank(it.text) { continue }
@@ -382,10 +446,16 @@ priv fn mask_native_text(mut image: OcrPixels, page: Page) {
         let y0 = pixel(((it.y - MASK_MARGIN) * sy).floor())
         let x1 = std.num.min(pixel(((it.x + it.width + MASK_MARGIN) * sx).ceil()), w)
         let y1 = std.num.min(pixel(((it.y + it.height + MASK_MARGIN) * sy).ceil()), h)
-        if x0 >= x1 { continue }
-        for y in y0..std.num.max(y0, y1) {
-            for i in (y * w + x0) * channels..(y * w + x1) * channels { image.data[i] = 255 }
-        }
+        if x0 < x1 && y0 < y1 { out.push(PixelBox { left: x0.to_u32(), top: y0.to_u32(), width: (x1 - x0).to_u32(), height: (y1 - y0).to_u32() }) }
+    }
+    out
+}
+
+/// Makes a box of a picture white that is `width` pixels wide, with `channels` bytes a pixel.
+fn paint_white(mut data: Vec<u8>, width: u32, channels: u64, b: PixelBox) {
+    let row = width.to_u64()
+    for y in b.top.to_u64()..(b.top + b.height).to_u64() {
+        for i in (y * row + b.left.to_u64()) * channels..(y * row + (b.left + b.width).to_u64()) * channels { data[i] = 255 }
     }
 }
 

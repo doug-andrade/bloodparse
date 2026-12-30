@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
+### Speed
+- A PDF with the same logo, or note in the margin that is a picture, on page after page isn't read by the built-in OCR for it on each:
+  NIST SP 800-53 with its 492 pages takes under a third of the time. Few files gain
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

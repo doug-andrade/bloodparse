@@ -134,14 +134,18 @@ fn into_luma(move b: PageBitmap) -> Vec<u8> {
     data.slice(0, n)
 }
 
+/// How many pixels wide and high `render_page` draws a page.
+fn picture_size(page: PageH, dpi: f32) -> (i32, i32) needs { Pdfium } {
+    let scale = dpi / 72.0 * page_user_unit(page)
+    ((Pdfium.width(page) * scale).round().to_i32(), (Pdfium.height(page) * scale).round().to_i32())
+}
+
 /// Draws the page on white, with its annotations, and with its form fields as `form` fills them
 /// in. Without a form PDFium draws only the appearance the file gives each field.
 pub fn render_page(page: PageH, dpi: f32, form: Option<FormEnvironment>) -> PageBitmap needs { Pdfium } fails { ParseError } {
     if form is .Some(f) { f.open_page(page) }
     defer { if form is .Some(f) { f.close_page(page) } }
-    let scale = dpi / 72.0 * page_user_unit(page)
-    let width = (Pdfium.width(page) * scale).round().to_i32()
-    let height = (Pdfium.height(page) * scale).round().to_i32()
+    let (width, height) = picture_size(page, dpi)
     let .Some(bitmap) = Pdfium.create_bitmap(width, height, FORMAT_BGRA, .None, 0) else { fail .Pdf(.OperationFailed) }
     defer Pdfium.close_bitmap(bitmap)
     let _ = Pdfium.fill_bitmap(bitmap, 0, 0, width, height, 0xFFFFFFFF)
@@ -151,15 +155,28 @@ pub fn render_page(page: PageH, dpi: f32, form: Option<FormEnvironment>) -> Page
     pixels
 }
 
-/// Renders the page for OCR, at a lower resolution than asked for where it would get too large.
-pub fn ocr_pixels(page: PageH, form: Option<FormEnvironment>, options: OcrPixelOptions) -> OcrPixels needs { Pdfium } fails { ParseError } {
+/// `dpi`, or as much of it as a page rendered for OCR may have.
+fn ocr_dpi(page: PageH, dpi: f32) -> f32 needs { Pdfium } {
     let g = read_geometry(page)
     let long_edge = g.width.max(g.height)
-    let (used, grayscale) = (options.dpi, options.grayscale)
-    if long_edge > 0.0 {
-        let most = MAX_OCR_LONG_EDGE * 72.0 / long_edge
-        if used > most { used = most }
-    }
+    if long_edge > 0.0 { dpi.min(MAX_OCR_LONG_EDGE * 72.0 / long_edge) } else { dpi }
+}
+
+/// What `ocr_pixels` gives for a part of the page, without specks taken off. The part lies on the page.
+fn ocr_pixels_of_part(page: PageH, part: PixelBox, options: OcrPixelOptions) -> Vec<u8> needs { Pdfium } fails { ParseError } {
+    let (width, height) = picture_size(page, ocr_dpi(page, options.dpi))
+    let (w, h) = (part.width.to_i32(), part.height.to_i32())
+    let .Some(bitmap) = Pdfium.create_bitmap(w, h, FORMAT_BGRA, .None, 0) else { fail .Pdf(.OperationFailed) }
+    defer Pdfium.close_bitmap(bitmap)
+    let _ = Pdfium.fill_bitmap(bitmap, 0, 0, w, h, 0xFFFFFFFF)
+    Pdfium.render(bitmap, page, -part.left.to_i32(), -part.top.to_i32(), width, height, 0, RENDER_FLAGS)
+    let .Some(pixels) = read_bitmap(bitmap) else { fail .Pdf(.OperationFailed) }
+    if options.grayscale { into_luma(move pixels) } else { into_rgb(move pixels) }
+}
+
+/// Renders the page for OCR, at a lower resolution than asked for where it would get too large.
+pub fn ocr_pixels(page: PageH, form: Option<FormEnvironment>, options: OcrPixelOptions) -> OcrPixels needs { Pdfium } fails { ParseError } {
+    let (used, grayscale) = (ocr_dpi(page, options.dpi), options.grayscale)
     let pixels = render_page(page, used, form)?
     let (width, height) = (pixels.width, pixels.height)
     let data = if grayscale { into_luma(move pixels) } else { into_rgb(move pixels) }
