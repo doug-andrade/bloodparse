@@ -311,4 +311,6 @@ pub extern service Pdfium {
 
     /// The C library's, which PDFium uses. See system_angle.blood.
     fn atan2(y: f32, x: f32) -> f32 = "atan2f";
+    /// From now on large blocks of memory go back to the system as soon as they are freed (native/heap.c).
+    fn return_large_blocks() = "bloodparse_return_large_blocks";
 }

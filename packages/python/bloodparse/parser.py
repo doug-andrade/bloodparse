@@ -301,10 +301,11 @@ class BloodParse:
             FileNotFoundError: If the file doesn't exist.
         """
         document = _document(file_data)
+        request = {"op": "parse", "text_items_apart": True}
         if self._pool is not None:
-            answer, files = self._pool.request({"op": "parse"}, document)
+            answer, files = self._pool.request(request, document)
         else:
-            answer, files = self._request({"op": "parse"}, document)
+            answer, files = self._request(request, document)
         return parse_result(answer, files)
 
     def _request(
@@ -393,7 +394,7 @@ class BloodParse:
         # then the engine stops when it is collected.
         with engine:
             while True:
-                batch, files = engine.request({"op": "next"})
+                batch, files = engine.request({"op": "next", "text_items_apart": True})
                 if batch is None:
                     return
                 yield ParseBatch(

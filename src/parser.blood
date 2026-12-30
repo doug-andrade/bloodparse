@@ -146,7 +146,15 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
     let config = config.with_installed_engine()
     let outside: Option<OutsideOcr> = .None
     if ocr_server(config) is .Some(s) {
-        return provide { OcrEngine.Server(s.clone(), health) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+        // else the threads that send pictures would keep the room of several each
+        Pdfium.return_large_blocks()
+        let server = s.clone()
+        // The table model's pictures are drawn between those for OCR, so more at once would change them. Duplicate requests are
+        // many at once already. And every request holds a thread.
+        if config.num_workers == AS_MANY_WORKERS_AS_FIT && net.is_none() && config.ocr_hedge_delays_ms.is_empty() && std.tasks.Tasks.carrier_limit() >= 2 * MOST_REQUESTS_AT_ONCE {
+            server.grows_from = .Some(config.ocr_workers(std.tasks.Tasks.width()))
+        }
+        return provide { OcrEngine.Server(move server, health) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
     }
     if config.ocr_enabled && config.effective_ocr_backend() == .OcriaNano {
         // missing models are an error also if no page needs them, but one in the options comes first

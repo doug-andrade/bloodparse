@@ -31,6 +31,10 @@ To test while you change them, run `scripts/build_packages.sh engine` once for e
 what an answer holds. A call starts one, which takes about 10 ms, and ends it. A pool keeps some running, and kills one
 whose parse takes too long.
 
+The text items of a page come beside the rest of the answer, and both packages make objects of them only when somebody
+asks for `text_items` or `textItems`: with the box of every word they are over four fifths of an answer in Markdown. A
+caller sees no difference (`_TextItems` in `types.py`, `addTextItems` in `convert.ts`).
+
 The program ends when nobody can read its answers any more, however its caller ended and also in the middle of a parse
 (`program/caller_watch.blood`). A LibreOffice that it had started for an Office file is stopped a few seconds later.
 
