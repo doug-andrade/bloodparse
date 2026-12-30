@@ -15,8 +15,8 @@ pub enum OcrReader {
     Tesseract(str)
     /// The folder with the models.
     Nano(str)
-    /// The address.
-    Server(str)
+    /// The address, and the headers, which may choose a model.
+    Server(str, Vec<HttpHeader>)
 }
 
 @derive(std.Json)
@@ -102,9 +102,14 @@ priv fn cache_name(reader: OcrReader, image: OcrPixels, options: OcrOptions) -> 
                 add_sample(mut h, std.path.join(dir, n))?
             }
         }
-        .Server(url) => {
+        .Server(url, headers) => {
             add_text(mut h, "server")
             add_text(mut h, url)
+            add_text(mut h, "${headers.len()}")
+            for sent in headers {
+                add_text(mut h, sent.name)
+                add_text(mut h, sent.value)
+            }
         }
     }
     add_text(mut h, options.language)
@@ -176,7 +181,17 @@ priv fn keep_readings(dir: str, name: Option<str>, read: Vec<OcrResult>, warned:
     let .Some(n) = name else { return }
     let body = std.json.encode(read.map { r => CachedReading { reading: OcrResultJson.from_result(r), line: r.line } })
     // whole or not at all, also with several programs at once
-    if (try std.sys.Fs.write_atomic(std.path.join(dir, n), std.bytes.of_str("${sum_of(body)}\n$body"))) is .Err(e) {
+    if (try write_private(std.path.join(dir, n), std.bytes.of_str("${sum_of(body)}\n$body"))) is .Err(e) {
         if !quiet && !warned.swap(true, .SeqCst) { std.sys.Stdio.eprintln("$LOG_PREFIX warning: can't keep what OCR read in $dir: ${e.kind.message()}") }
     }
+}
+
+/// Writes a file that only its owner may read, also in a folder that others may look into.
+priv fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(path, 0o600)?
+    if (try f.write_all(bytes)) is .Err(e) {
+        f.abort()
+        fail e
+    }
+    f.commit()?
 }

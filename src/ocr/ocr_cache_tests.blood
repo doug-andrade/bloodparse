@@ -50,9 +50,9 @@ test "a picture is read once, and all that was read comes back" {
     let options = OcrOptions { language: "eng", dpi: 150.0 }
     provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
         make_cache_dir("/a/b")?
-        let first = provide { OcrEngine.Cached("/a/b", .Server("http://x/1"), true) } { read_last(grey(9), options)? }
+        let first = provide { OcrEngine.Cached("/a/b", .Server("http://x/1", []), true) } { read_last(grey(9), options)? }
         // as another run of the program does
-        provide { OcrEngine.Cached("/a/b", .Server("http://x/1"), true) } {
+        provide { OcrEngine.Cached("/a/b", .Server("http://x/1", []), true) } {
             assert read_last(grey(9), options)? == first
             assert readings_text(OcrEngine.recognize(grey(9), options)?) == first
         }
@@ -81,15 +81,19 @@ test "what can change the reading makes another file" {
             OcrOptions { language: "eng", dpi: 150.0, staying: StayingText { boxes: [[1.0, 2.0, 3.0, 4.0]], letters: 5, reach: .Some(2.0) } }
         ]
         for _ in 0..2u64 {
-            provide { OcrEngine.Cached("/a", .Server("http://x/1"), true) } {
+            provide { OcrEngine.Cached("/a", .Server("http://x/1", []), true) } {
                 let _ = read_last(grey(9), plain)?
                 for o in others { let _ = read_last(grey(9), o)? }
                 let _ = read_last(grey(8), plain)?
                 let _ = read_last(OcrPixels { data: grey(9).data, width: 2, height: 3, grayscale: true, dpi: 150.0 }, plain)?
             }
-            provide { OcrEngine.Cached("/a", .Server("http://x/2"), true) } { let _ = read_last(grey(9), plain)? }
+            provide { OcrEngine.Cached("/a", .Server("http://x/2", []), true) } { let _ = read_last(grey(9), plain)? }
+            // a server may choose its model by a header
+            for value in ["one", "two"] {
+                provide { OcrEngine.Cached("/a", .Server("http://x/1", [HttpHeader { name: "X-Model", value: value.clone() }]), true) } { let _ = read_last(grey(9), plain)? }
+            }
         }
-        assert times_asked(asked) == others.len() + 4
+        assert times_asked(asked) == others.len() + 6
     }
 }
 
@@ -99,7 +103,7 @@ test "a file that is damaged is read anew and replaced, and a failure isn't kept
     let options = OcrOptions { language: "eng", dpi: 150.0 }
     provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Asking(asked.share()) } {
         make_cache_dir("/a")?
-        provide { OcrEngine.Cached("/a", .Server("u"), true) } {
+        provide { OcrEngine.Cached("/a", .Server("u", []), true) } {
             assert (try read_last(grey(9), options)).is_err()
             assert std.sys.Fs.list("/a")?.is_empty()
             std.sync.Shared.with_mutex<Asked, ()>(asked, |mut a: Asked| { a.fails = false })
@@ -144,10 +148,10 @@ test "a folder that can't be written to costs a single warning" {
     defer { std.sync.Shared.release_mutex(move asked) }
     let options = OcrOptions { language: "eng", dpi: 150.0 }
     provide { std.sys.MemFs, std.sys.Stdio.Capture, OcrEngine.Asking(asked.share()) } {
-        provide { OcrEngine.Cached("/gone", .Server("u"), false) } { for i in 0..3u8 { let _ = read_last(grey(i), options)? } }
+        provide { OcrEngine.Cached("/gone", .Server("u", []), false) } { for i in 0..3u8 { let _ = read_last(grey(i), options)? } }
         assert std.sys.Stdio.Capture.stderr_text()?.split("\n").len() == 2
         std.sys.Stdio.Capture.clear_stderr()
-        provide { OcrEngine.Cached("/gone", .Server("u"), true) } { let _ = read_last(grey(5), options)? }
+        provide { OcrEngine.Cached("/gone", .Server("u", []), true) } { let _ = read_last(grey(5), options)? }
         assert std.sys.Stdio.Capture.stderr_text()? == ""
         std.sys.Fs.write("/file", [])?
         assert (try make_cache_dir("/file")).is_err()
@@ -156,4 +160,15 @@ test "a folder that can't be written to costs a single warning" {
 
 test "a new version of the program doesn't take what an old one read" {
     provide { std.sys.SystemFs } { assert std.sys.Fs.read_text("package.blood")?.contains("version: \"$CACHE_VERSION\"") }
+}
+
+test "only the owner may read what is kept, also in a folder that is open to others" {
+    provide { std.sys.SystemFs, std.sys.SystemProcess } {
+        let dir = "/tmp/bloodparse-cache-test-${std.sys.Process.pid()}"
+        std.sys.Fs.create_dir_mode(dir, 0o755)?
+        defer { let _ = try std.sys.Fs.remove_tree(dir) }
+        write_private("$dir/a", b"text")?
+        write_private("$dir/a", b"more")?
+        assert std.sys.Fs.read_text("$dir/a")? == "more" && std.sys.Fs.stat("$dir/a")?.mode & 0o777 == 0o600
+    }
 }
