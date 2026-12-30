@@ -229,6 +229,11 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       0.8 s instead of 1.3 s, the Llama 2 paper about 15% less, most others the same
 - [x] A smaller module for the browser: HarfBuzz, which PDFium uses only to leave letters out of fonts it saves, isn't linked in, as nothing asks
       for that. 13.5 MB went to 11.9, and with Brotli 4.31 to 3.91
+- [x] Four slow spots on pages with thousands of lines and boxes, found by timing 4,218 real PDFs, with the output unchanged: white borders are
+      looked up only if they may be rules, crowded lines are joined into figures spot by spot, two halves of a cut table are ruled out
+      sooner, and filled cells are gone over once. In processor time to Markdown, arXiv 2506.02303v1 went from 22.3 to 11.6 s,
+      2607.28494v2 from 6.9 to 3.3 s and a map of Brooklyn from 1.64 to 0.96 s. PDFium also loads the text of a scanned page
+      once in place of twice (10 to 15% less on long scans)
 - [x] Finding what is underlined, struck through or linked compares only what is at the same height. Topographic maps, with
       thousands of drawn lines and texts on a page, took 3.4, 3.5 and 4.9 seconds of processor time and take 1.0, 1.0 and
       2.0; two with fewer lines gained about a third. Ordinary documents take as long as before

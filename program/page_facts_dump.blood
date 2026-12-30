@@ -300,7 +300,9 @@ priv fn drawn_facts_differ(mut t: FactsTally, mut r: OwnWorker, doc: Doc, page: 
     start = std.sys.Clock.now()
     let images = own_image_refs(p, v, letters.counts(), i + 1)
     middle = std.sys.Clock.now()
-    let their_images = page_image_refs(ListedPage.of(page), v.geometry, i + 1)
+    let text: Option<TextH> = .None
+    let their_images = page_image_refs(ListedPage.of(page), v.geometry, i + 1, mut text)
+    if text is .Some(loaded) { Pdfium.close_text(loaded) }
     t.spend("images", middle - start, std.sys.Clock.now() - middle)
     t.compare("images", i + 1, .Ok(std.json.encode(images)), std.json.encode(their_images))
     let turns = provide { SystemAngle.Of(system_angle_way()) } { try own_upright_turns(p, letters) }
