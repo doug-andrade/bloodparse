@@ -430,6 +430,14 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] Text, also from right to left, with the fonts in the file, those that PDFium has itself and those of the machine, links,
         bookmarks, tags, lines, places of pictures, colours with a profile, encrypted files, and whether a page needs OCR
   - [x] Two pages at once, or one with `--num-workers 1`, from 8 pages on
+  - [x] Long manuals and standards of 8 to 32 MB (`is_light_file`), which went to PDFium before to save memory. Without OCR, in
+        processor time and peak memory: the Intel manual (5,364 pages) as text 9.1 s and 373 MB before, 4.0 s and 331 MB after, as Markdown
+        20.6 to 14.1 s and 929 to 811 MB; ISO 32000 as text 1.7 to 0.7 s and 81 to 77 MB. Of 55 files of 8 to 48 MB, 8 real ones and 2 made-up
+        ones go to our reader now, with 1.9 to 3.0 times less processor time as text, with less memory in every format, and the others stay with PDFium.
+        Fewer than one page for each 40,000 bytes asked for, such as one page of a manual, stays with it too
+  - [ ] Files over 32 MB, and large ones with many pictures, without more memory than PDFium takes. A document of 1,131 pages and 47.6 MB would take
+        1.2 s of processor time in place of 3.9 as text, but 139 MB in place of 119, as our reader holds the whole file. For papers with
+        pictures it would be enough to leave the pictures out
   - [ ] Vertical text, ready-made maps for Chinese, Japanese and Korean
   - [ ] Form fields, annotations and the other extras, image files
   - [ ] Pictures of pages, for OCR and screenshots

@@ -159,8 +159,9 @@ give something else, that is a bug, so please report it. `--pdf-reader blood` re
 
 Some things still need PDFium: the pictures for OCR, screenshots and table models, and the options for form fields,
 annotations, image files and most other extras. With `auto`, PDFium does all that. `blood` refuses it, but for the pictures for OCR, which
-PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium, or of more than 256 MB if
-their bytes are in memory anyway, as when they come from stdin. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
+PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium,
+but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
+counts for the pages that are asked for: one page of a manual is PDFium's. Bytes that are in memory anyway, as when they come from stdin, go to our reader up to 256 MB. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
 with very many characters or lines take more, up to 18 MB in our tests. The packages also ask PDFium for the number of pages and the bookmarks before they read in batches, and it
 looks for what a damaged file has lost, with each setting. An installed table model and `LITEPARSE_FONT_DB_DIR` need PDFium for every page. Among the pages that go to PDFium are those with filled-in form fields and with vertical text.
 

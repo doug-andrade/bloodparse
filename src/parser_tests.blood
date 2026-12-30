@@ -670,3 +670,59 @@ test "our own reader says what it can't do when no other may" {
         assert "error: ${error_of(b"%PDF-1.7\nnothing", only)}".starts_with(OWN_READER_REFUSES)
     }
 }
+
+/// A file of `count` pages with `pad` bytes of nothing in each.
+priv fn padded_pages(count: u64, pad: u64) -> Vec<u8> {
+    let blank = " ".repeat(pad)
+    let kids: Vec<str> = []
+    let pages: Vec<str> = []
+    for i in 0..count {
+        kids.push("${4 + 2 * i} 0 R")
+        pages.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + 2 * i} 0 R >>")
+        pages.push(stream_of("BT /F1 12 Tf 72 700 Td (Words of page ${i + 1}) Tj ET$blank"))
+    }
+    let objects: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [${std.text.join(kids, " ")}] /Count $count >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    objects.append_move(pages)
+    pdf_of(objects)
+}
+
+/// The first is a manual, the second a file with large drawings. The third looks like the first and has few pages, but much else.
+test "of large files only those with many small pages go to our own reader, with the same result" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, GlyphShapes.Unknown, PageDrawing.Unwatched } {
+        let dir = std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("bloodparse")?)
+        let (light, heavy, odd) = (std.path.join(dir, "light.pdf"), std.path.join(dir, "heavy.pdf"), std.path.join(dir, "odd.pdf"))
+        std.sys.Fs.write(light, padded_pages(300, 30_000))?
+        std.sys.Fs.write(heavy, padded_pages(3, 3_000_000))?
+        let objects: Vec<str> = [
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [4 0 R] /Count 1 >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"
+            stream_of("BT /F1 12 Tf 72 700 Td (Words of page 3) Tj ET")
+        ]
+        for _ in 0..900 { objects.push("(${"x".repeat(10_000)})") }
+        std.sys.Fs.write(odd, pdf_of(objects))?
+        let c = plain()
+        let few: Set<u32> = Set.new()
+        for n in 1u32..100 { let _ = few.insert(n) }
+        let all: Option<Set<u32>> = .None
+        for (path, targets, most, is_own) in [
+            (light.clone(), all.clone(), 1000u64, true), (light.clone(), all.clone(), 100, false), (light.clone(), .Some(few.clone()), 1000, false)
+            (heavy.clone(), all.clone(), 1000, false), (odd.clone(), all.clone(), 1000, false)
+        ] {
+            let open = OpenDocument {}
+            let own = own_parts(.File(path.clone()), false, c, false, targets, most, mut open)?
+            assert "$path $most ${own.is_some()} ${open.own.is_some()}" == "$path $most $is_own $is_own"
+            if own is .Some(o) { assert o.pages.len() == 300 && o.left.is_empty() }
+        }
+        for path in [light, heavy, odd] {
+            let results: Vec<str> = []
+            for reader in [PdfReader.Pdfium, PdfReader.Auto] {
+                let of = LiteParseConfig { pdf_reader: reader, include_complexity: true, ..plain() }
+                let signals = document_complexity(.File(path.clone()), LiteParseConfig { quiet: true, pdf_reader: reader })?
+                results.push("${format_json(parse_file(path, of)?, true)}${format_complexity(signals, false)}")
+            }
+            assert results[0].contains("Words of page 3")
+            assert results[0] == results[1]
+        }
+        std.sys.Fs.remove_tree(dir)?
+    }
+}

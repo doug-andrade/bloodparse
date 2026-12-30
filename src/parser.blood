@@ -576,9 +576,12 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
         return .None
     }
     let most = if is_only { MOST_OWN_BYTES } else if input is .File(_) { MOST_SHARED_FILE_BYTES } else { MOST_SHARED_BYTES }
+    // of a large file, how many pages at most are asked for
+    let asked: Option<u64> = .None
     if input.len() > most {
         if is_only { fail .Other("bloodparse's own PDF reader can't read this file: it is larger than 1 GB") }
-        return .None
+        asked = .Some(std.num.min(if targets is .Some(t) { t.len() } else { std.u64.MAX }, max_pages))
+        if asked is .Some(n) && open.own.is_none() && !is_light_file(input, n) { return .None }
     }
     if repaired {
         if is_only { fail .Other("bloodparse's own PDF reader can't read this file: ${Refusal.Damaged.message()}") }
@@ -597,6 +600,10 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
     }
     match open.own {
         .Some(.Ok(f)) => {
+            if asked is .Some(n) && !has_light_pages(input.len(), std.num.min(n, f.page_count())) {
+                open.own = .None
+                return .None
+            }
             let parts = provide { SystemAngle.Of(system_angle_way()) } { f.read_parts(input, config, targets, max_pages, is_only) }
             if is_only && !parts.left.is_empty() {
                 let (number, why) = parts.left[0]

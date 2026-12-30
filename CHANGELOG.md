@@ -27,6 +27,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Speed
 - Less memory with the built-in OCR on Linux: 10% over 70 real PDFs, and up to 20% for a paper of 15 pages, for 3% more processor time
 
+### Speed
+- Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
+  5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 
