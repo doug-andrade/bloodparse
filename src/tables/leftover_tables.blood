@@ -460,7 +460,7 @@ priv fn may_join(page: NumberPage, known: Vec<bool>) -> bool {
 }
 
 /// The tables among the words of `page` that aren't `gone`. The boxes `taken` have tables already.
-priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), items: Vec<TextItem>, least_columns: u64, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = []) -> Vec<NumberTable> {
+priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), least_columns: u64, most_cost: f32 = std.f32.INFINITY, known: Vec<bool> = []) -> Vec<NumberTable> {
     let has_lines = rules.0.count { r => r.to - r.from > 60.0 } > 1
     if !has_lines && !may_have_more(page, gone, least_columns) { return [] }
     let own: Vec<u64> = []
@@ -477,7 +477,8 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     for above in rules.0 {
         if above.to - above.from < 10.0 * high || forms.len() >= MOST_FORMS { continue }
         let .Some(r) = empty_form(rules.0, lines, above, high) else { continue }
-        if table_of_reading(state, r, items, true) is .Some(t) && !(forms.any { f => f.words.contains(r.words[0]) }) { forms.push(found_table(t, r)) }
+        // lines under and through words are marked later, with those of all tables
+        if table_of_reading(state, r, [], true) is .Some(t) && !(forms.any { f => f.words.contains(r.words[0]) }) { forms.push(found_table(t, r)) }
     }
     let left = line_stretches(lines, high, taken)
     left.reverse()
@@ -527,7 +528,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             }
         }
         if r.cost > most_cost * r.lines.to_f32() { continue }
-        let .Some(t) = table_of_reading(state, r, items, true) else { continue }
+        let .Some(t) = table_of_reading(state, r, [], true) else { continue }
         let .Table { header, rows } = t.block else { continue }
         if !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
             if cuts_text(state, r) { has_text_columns = true }
@@ -569,7 +570,7 @@ priv fn join_with_text(mut found: Vec<NumberTable>, page: ParsedPage, part: Numb
     let owner: Vec<Option<u64>> = Vec.filled(state_words, .None)
     for k in 0..found.len() { for w in found[k].words { owner[w] = .Some(k) } }
     if !may_join(part, owner.map { o => o.is_some() }) { return }
-    let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, page.text_items, 3, MOST_JOINED_COST, owner.map { o => o.is_some() })
+    let more = leftover_tables(part, Vec.filled(state_words, false), [], rules, 3, MOST_JOINED_COST, owner.map { o => o.is_some() })
     let keep = Vec.filled(found.len(), true)
     let add: Vec<NumberTable> = []
     for t in more {
@@ -626,12 +627,12 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
     let boxes: Vec<RectF> = []
     for t in found { note_table(t, mut gone, mut boxes) }
     if parts.len() > 1 && !(parts[0].gutter is .Some(g) && g.is_twin) {
-        let more = leftover_tables(whole_page(parts[0]), gone, boxes, rules, page.text_items, 3)
+        let more = leftover_tables(whole_page(parts[0]), gone, boxes, rules, 3)
         for t in more { note_table(t, mut gone, mut boxes) }
         found.append_move(more)
     }
     for part in parts {
-        let more = leftover_tables(part, gone, boxes, rules, page.text_items, 2)
+        let more = leftover_tables(part, gone, boxes, rules, 2)
         for t in more { note_table(t, mut gone, mut boxes) }
         found.append_move(more)
     }

@@ -179,3 +179,13 @@ test "the marks of a list at the end are no column" {
     rows[1][1].text = "yes"
     assert !is_other_text(rows, 2, 0.5)
 }
+
+test "a struck word in a cell is marked once" {
+    let lines: Vec<ProjectedLine> = []
+    for k in 0..4u64 { lines.push(line_with_spans([(["red", "green", "blue", "white"][k].clone(), 50.0), (["oak", "elm", "ash", "yew"][k].clone(), 200.0), (["north", "south", "east", "west"][k].clone(), 350.0)], 100.0 + k.to_f32() * 14.0, 10.0)) }
+    let page = page_of(lines.clone())
+    for l in lines { page.text_items.append_cloned(l.spans) }
+    page.text_items[4].strike = true
+    let text = render_blocks(blocks_of_page(page, BlockOptions {}), [])
+    assert text.contains("| green | ~~elm~~ | south |")
+}

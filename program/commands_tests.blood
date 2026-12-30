@@ -144,3 +144,8 @@ test "help is a command, and the version belongs to the program" {
     assert usage_code(["parse", "a.pdf", "-V"]) == 2
     assert usage_code([]) == 2
 }
+
+test "the old way to find tables" {
+    assert !parse_config([])?.old_tables && !batch_config([])?.old_tables
+    assert parse_config(["--old-tables"])?.old_tables && batch_config(["--old-tables"])?.old_tables
+}

@@ -5,8 +5,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
-### Added
-- `--new-tables`, a new way to find tables that is being tried out. It is off unless asked for
+### Changed
+- Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
+  `--old-tables`, and `old_tables` or `oldTables` in the packages, brings back the tables of 0.1. A later version will drop it
 
 ## 0.1.2 - 2026-12-30
 
