@@ -3,7 +3,7 @@
 What each kind of file needs, what can go wrong, and the options beyond the everyday ones. To install the program and run it
 for the first time, see the [README](../README.md#quick-start).
 
-[Office files](#office-files) · [Pictures](#pictures) · [OCR](#ocr) · [Several files at once](#several-files-at-once) · [More options](#more-options) · [On a Mac](#on-a-mac)
+[Office files](#office-files) · [HTML files](#html-files) · [Pictures](#pictures) · [OCR](#ocr) · [Several files at once](#several-files-at-once) · [More options](#more-options) · [On a Mac](#on-a-mac)
 
 The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password`, `--continue-on-page-error`,
 `-o FILE` and more (`./bp parse --help`).
@@ -56,6 +56,16 @@ LibreOffice makes a PDF of an OpenDocument, RTF, CSV or older Word, Excel or Pow
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.
+
+## HTML files
+Web pages saved as `.html`, `.htm` or `.xhtml`, or given on stdin, are read as one page, for Markdown and text. Headings, lists, tables,
+links, code, quotes and formulas (MathML) are kept. bloodparse doesn't fetch web addresses, pictures or anything else that a page names, and runs no scripts,
+so a page that is filled by a script gives little.
+
+Menus, banners, side columns and footers are left out, with a note on stderr. This can go wrong: `--keep-headers-footers` keeps
+everything, and `--include-hidden` also reads what the page hides. JSON has the text of the page, but no places of words, and options that need places
+or pages of a PDF are refused. Pages in older Chinese, Japanese or Korean charsets are refused too: save them as UTF-8. The
+package for the browser doesn't read HTML.
 
 ## Pictures
 PNG, JPEG, GIF, BMP, TIFF, WebP and SVG files are read too, as a PDF of one page: the text comes from OCR, so

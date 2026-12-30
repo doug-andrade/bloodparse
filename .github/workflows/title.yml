@@ -13,7 +13,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           types='feat|fix|perf|refactor|test|docs|ci|chore'
-          parts='pdf|office|ocr|tables|layout|markdown|cli|python|node|wasm|packages'
+          parts='pdf|office|html|ocr|tables|layout|markdown|cli|python|node|wasm|packages'
           style="^($types)(\(($parts)\))?: [^ ](.*[^ .])?$"
           if [[ $TITLE =~ $style || $TITLE == 'Revert "'* || $TITLE == 'Reapply "'* ]]; then exit; fi
           echo "::error::Write the title as 'type(part): what changed', such as 'fix(ocr): keep accents in French scans'"

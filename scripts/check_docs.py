@@ -82,7 +82,7 @@ if (size := (ROOT / "AGENTS.md").stat().st_size) > 8192:
 
 for f in files:
     # these have no secret, so whoever makes a file could choose names that all collide, and reading it would take minutes
-    if f.startswith("src/office/") and re.search(r"(?<!BTree)\b(?:Ordered)?(?:Map|Set)(?:<|\.new)", (ROOT / f).read_text()):
+    if f.startswith(("src/office/", "src/html/")) and re.search(r"(?<!BTree)\b(?:Ordered)?(?:Map|Set)(?:<|\.new)", (ROOT / f).read_text()):
         problems.append(f"{f}: uses Map or Set for what a file names. Take std.BTreeMap or std.BTreeSet")
 
 print("\n".join(problems) or f"{len(docs)} documents: every link and file name leads somewhere")

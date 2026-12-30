@@ -1,0 +1,135 @@
+/// The elements of HTML that the reader of web pages tells apart, and what each does to the text around it.
+namespace bloodparse;
+
+@derive(Copy, Eq, std.EnumTag)
+enum HtmlTag {
+    /// Any other, which does nothing by itself.
+    Other
+    A, Abbr, B, I, Strike, Code, Var, Sub, Sup, Quote, Br, Img, Span, Rt, Rp, Math, Label, Input, Button
+    P, Div, Section, Article, Main, Header, Footer, Nav, Aside, Address, Blockquote, Pre, Hr
+    H1, H2, H3, H4, H5, H6
+    Ul, Ol, Li, Dl, Dt, Dd
+    Table, Caption, Rows, Row, Cell, Head
+    Figure, Figcaption, Details, Summary, Form, Body, Html, HeadPart
+    Script, Title, Meta, Base, Link
+    /// Never shows text of its own, such as `template`, and may hold other elements.
+    Unseen
+    /// The same, but all up to its end is text, whatever stands there.
+    RawUnseen
+}
+
+/// Their names. Those that mean the same to us share a tag.
+priv const HTML_TAG_NAMES: [(str, HtmlTag); 112] = [
+    ("a", .A), ("abbr", .Abbr), ("b", .B), ("strong", .B), ("i", .I), ("em", .I), ("cite", .I), ("dfn", .I), ("var", .Var)
+    ("s", .Strike), ("strike", .Strike), ("del", .Strike), ("code", .Code), ("kbd", .Code), ("samp", .Code), ("tt", .Code)
+    ("sub", .Sub), ("sup", .Sup), ("q", .Quote), ("br", .Br), ("img", .Img), ("span", .Span), ("font", .Span), ("rt", .Rt), ("rp", .Rp)
+    ("math", .Math), ("label", .Label), ("input", .Input), ("button", .Button)
+    ("p", .P), ("div", .Div), ("section", .Section), ("article", .Article), ("main", .Main), ("header", .Header), ("footer", .Footer)
+    ("nav", .Nav), ("aside", .Aside), ("address", .Address), ("blockquote", .Blockquote), ("pre", .Pre), ("listing", .Pre), ("hr", .Hr)
+    ("h1", .H1), ("h2", .H2), ("h3", .H3), ("h4", .H4), ("h5", .H5), ("h6", .H6)
+    ("ul", .Ul), ("menu", .Ul), ("dir", .Ul), ("ol", .Ol), ("li", .Li), ("dl", .Dl), ("dt", .Dt), ("dd", .Dd)
+    ("table", .Table), ("caption", .Caption), ("thead", .Rows), ("tbody", .Rows), ("tfoot", .Rows), ("tr", .Row), ("td", .Cell), ("th", .Head)
+    ("figure", .Figure), ("figcaption", .Figcaption), ("details", .Details), ("summary", .Summary), ("form", .Form)
+    ("fieldset", .Div), ("legend", .Div), ("center", .Div), ("hgroup", .Div), ("dialog", .Div), ("search", .Nav), ("body", .Body), ("html", .Html)
+    ("head", .HeadPart), ("script", .Script), ("title", .Title), ("meta", .Meta), ("base", .Base), ("link", .Link)
+    ("template", .Unseen), ("noscript", .Unseen), ("svg", .Unseen), ("canvas", .Unseen), ("object", .Unseen), ("video", .Unseen)
+    ("audio", .Unseen), ("select", .Unseen), ("datalist", .Unseen), ("progress", .Unseen), ("meter", .Unseen), ("map", .Unseen)
+    ("applet", .Unseen), ("frameset", .Unseen), ("colgroup", .Unseen)
+    ("style", .RawUnseen), ("textarea", .RawUnseen), ("iframe", .RawUnseen), ("noembed", .RawUnseen), ("noframes", .RawUnseen)
+    ("xmp", .Pre), ("wbr", .Link), ("col", .Link), ("embed", .Link), ("source", .Link), ("track", .Link), ("param", .Link), ("area", .Link)
+]
+
+/// Room for each name twice over, so that a name that isn't there is known by a look or two.
+priv const HTML_TAG_SLOTS: u64 = 512
+
+/// Finds the tag of a name.
+struct HtmlTags {
+    keys: Vec<u64>
+    tags: Vec<HtmlTag>
+}
+
+/// The letters and digits of a name as one number, 0 if it is none of ours: 12 of them fit, 5 bits each.
+@inline
+priv fn html_name_key(name: [u8]) -> u64 {
+    if name.len() > 12 { return 0 }
+    let key: u64 = 0
+    for c in name {
+        // the digits of h1 to h6 take what the letters leave
+        let v = if c >= '1' && c <= '5' { c - '1' + 27 } else if c == '6' { 0u8 } else {
+            let l = c | 0x20
+            if l < 'a' || l > 'z' { return 0 }
+            l - 'a' + 1
+        }
+        key = key * 32 + v.to_u64()
+    }
+    key
+}
+
+@inline
+priv fn html_key_slot(key: u64) -> u64 { key.wrapping_mul(0x9E3779B97F4A7C15) >> 55 }
+
+fn HtmlTags.new() -> HtmlTags {
+    let t = HtmlTags { keys: Vec.filled(HTML_TAG_SLOTS, 0), tags: Vec.filled(HTML_TAG_SLOTS, HtmlTag.Other) }
+    for (name, tag) in HTML_TAG_NAMES {
+        let key = html_name_key(name)
+        let slot = html_key_slot(key)
+        while t.keys[slot] != 0 { slot = (slot + 1) % HTML_TAG_SLOTS }
+        t.keys[slot] = key
+        t.tags[slot] = tag
+    }
+    t
+}
+
+@inline
+fn HtmlTags.of(t: HtmlTags, name: [u8]) -> HtmlTag {
+    let key = html_name_key(name)
+    if key == 0 { return .Other }
+    let slot = html_key_slot(key)
+    while t.keys[slot] != 0 {
+        if t.keys[slot] == key { return t.tags[slot] }
+        slot = (slot + 1) % HTML_TAG_SLOTS
+    }
+    .Other
+}
+
+/// Has no end tag and holds nothing.
+@inline
+fn HtmlTag.is_void(t: HtmlTag) -> bool {
+    match t {
+        .Br | .Img | .Hr | .Input | .Meta | .Base | .Link => true
+        _ => false
+    }
+}
+
+/// Only changes how text looks. Browsers let such an element go on where the block around it ends before it does.
+@inline
+fn HtmlTag.is_look(t: HtmlTag) -> bool {
+    match t {
+        .A | .B | .I | .Strike | .Code => true
+        _ => false
+    }
+}
+
+/// Text in it is apart from what comes before and after.
+@inline
+fn HtmlTag.is_block(t: HtmlTag) -> bool {
+    match t {
+        .Other | .A | .Abbr | .B | .I | .Strike | .Code | .Var | .Sub | .Sup | .Quote | .Br | .Img | .Span | .Rt | .Rp | .Math | .Label | .Input
+        | .Button | .Script | .Title | .Meta | .Base | .Link | .Unseen | .RawUnseen => false
+        _ => true
+    }
+}
+
+/// 1 to 6 for a heading, or 0.
+@inline
+fn HtmlTag.heading(t: HtmlTag) -> u64 {
+    match t {
+        .H1 => 1
+        .H2 => 2
+        .H3 => 3
+        .H4 => 4
+        .H5 => 5
+        .H6 => 6
+        _ => 0
+    }
+}

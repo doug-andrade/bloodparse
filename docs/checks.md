@@ -81,6 +81,7 @@ reader and PDFium took for each part.
 | `collect_release.sh`, `make_bottle.py`, `test_install.sh` | Bring the packages of both systems together with `install.sh`, the Homebrew formula and its bottle for Macs, and install them on clean Linux systems, old and new. [releasing.md](releasing.md) has all steps |
 | `test_blood_package.sh` | Builds and tests `packages/blood/sample`, a project that depends on this one through Git |
 | `build_wasm.sh`, `check_wasm_browser.mjs` | Build `packages/wasm` (needs clang, lld and llvm, and `scripts/setup.sh` or its short form `scripts/setup.sh --wasm` first), and try it in Chromium. `node --test packages/wasm/package.test.mjs` tests it |
+| `gen_html_letters.py` | Writes `src/html/html_letters.blood`: the characters that HTML has names for, and older charsets |
 | `check_docs.py` | Finds links and names of files in the docs that lead nowhere, files the docs don't mention, options in the agent skill (`skills/bloodparse/SKILL.md`) that the program doesn't have, and `Map` or `Set` in the Office reader |
 
 `blood test` leaves out one test on a Mac, as macOS allows no file names that aren't UTF-8.

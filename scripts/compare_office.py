@@ -257,7 +257,7 @@ def main():
         sys.exit(__doc__)
     saved = json.loads(gzip.decompress(SAVED.read_bytes()))
     assert len(saved["cases"]) == len(CASES)
-    bad = words = 0
+    bad = words = pages = 0
     for case, want, got in zip(CASES, map(without_password, saved["cases"]), pool.map(lambda c: run(ROOT / "bp", *c), CASES)):
         if want != got:
             bad += 1
@@ -267,10 +267,13 @@ def main():
     for (data, want), got in zip(types, pool.map(lambda t: taken_for(ROOT / "bp", bytes.fromhex(t[0])), types)):
         if want != got and other_words(want, got):
             words += 1
+        elif want.endswith("unsupported file format: .html") and not got:
+            pages += 1
         elif want != got:
             bad += 1
             print(f"DIFFERS: {bytes.fromhex(data)[:80]}\n  LiteParse: {want[:200]}\n  bp: {got[:200]}")
-    print(f"{len(CASES) + len(types) - bad - words} of {len(CASES) + len(types)} equal, {words} damaged pictures refused in other words")
+    print(f"{len(CASES) + len(types) - bad - words - pages} of {len(CASES) + len(types)} equal, {words} damaged pictures refused in other words, "
+          f"{pages} web pages read that LiteParse refuses")
     for stop, wrong in zip(STOPS, pool.map(lambda s: stopped(*s), STOPS)):
         if wrong:
             bad += 1

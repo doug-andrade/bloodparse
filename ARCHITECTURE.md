@@ -26,6 +26,7 @@ two files have the same name, and this page names them without their folder.
 | `src/table_model` | Finds tables with a learned model |
 | `src/markdown` | Turns pages into blocks, and those into Markdown |
 | `src/office` | Reads Office files without a PDF |
+| `src/html` | Reads HTML files |
 | `src/output` | Text, JSON, layout blocks, and the files of `batch-parse` |
 | `src/render` | Pictures of pages |
 
@@ -156,6 +157,17 @@ PDF if the file can't be read. These files have no pages and no places in points
 
 None of this needs PDFium, files or other services: it goes from bytes to text.
 
+## HTML files
+A web page is read from its bytes to Markdown or text, as one page without places. Nothing that it names is fetched, no script runs
+and no other program is asked. `html_direct.blood` tells what a web page is and refuses options that need places.
+
+1. `html_text.blood` finds the charset and decodes characters, with the table `html_letters.blood`. `html_page.blood` makes one flat
+   list of parts, in which each start knows its end. `html_tags.blood` says what each element is. There is no tree.
+2. `html_content.blood` leaves out menus, banners and footers, by element, role and name, and finds the smallest element with nearly
+   all of the text. If too little text is left, it tries again with fewer names.
+3. `html_reader.blood` walks through the parts once and writes them with the writer of the Office reader. `html_blocks.blood` has
+   lists and tables, and `html_math.blood` turns MathML into LaTeX.
+
 ## Where to look
 
 | For | Files |
@@ -179,6 +191,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Right-to-left text | `bidi.blood`, `run_order.blood`, `actual_text.blood`, `visual_order.blood` |
 | Annotations, forms, images, metadata | `page_extras.blood`, `annotations.blood`, `form_fields.blood`, `images.blood`, `vector_graphics.blood`, `structure_tree.blood`, `document_metadata.blood` |
 | Office files read directly | `word_*.blood`, `slide*.blood`, `chart_data.blood`, `office_math.blood`, `workbook.blood`, `sheet_*.blood`, `number_format.blood`, with `office_*.blood` and `zip_package.blood` |
+| HTML files | `html_*.blood` |
 | Pictures of pages | `page_render.blood`, `screenshots.blood`, `solid_rects.blood`, `despeckle.blood`, `png.blood` |
 | Damaged files | `damage.blood`, `pdf_scan.blood`, `pdf_rescue.blood`, `lost_fonts.blood` |
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |

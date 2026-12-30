@@ -1,0 +1,49 @@
+/// Tells web pages from other files, and makes a parse of what our reader finds in one. A page has no places in points, so whatever
+/// needs those is refused. No other program is asked: LibreOffice would fetch the pictures that a page names.
+namespace bloodparse;
+
+/// Whether the file with this name is a web page.
+pub fn is_html(path: str) -> bool {
+    let ext = file_extension(path)
+    ext == "html" || ext == "htm" || ext == "xhtml"
+}
+
+/// Whether bytes that come without a name are a web page: whether they start with one of its outer elements, after spaces,
+/// comments and what XML puts first.
+fn looks_like_html(d: [u8]) -> bool {
+    if d.starts_with([0xFF, 0xFE]) || d.starts_with([0xFE, 0xFF]) { return looks_like_html(html_from_utf16(d[..std.num.min(d.len(), 4096)])) }
+    let i: u64 = if d.starts_with([0xEF, 0xBB, 0xBF]) { 3 } else { 0 }
+    let to = std.num.min(d.len(), 4096)
+    while i < to {
+        if is_html_space(d[i]) {
+            i += 1
+            continue
+        }
+        if d[i] != '<' { return false }
+        let rest = d[i..to]
+        for start in ["<!doctype html", "<html", "<head", "<body"] {
+            let b: [u8] = start
+            if rest.len() > b.len() && is_html_name(rest[..b.len()], b) && (rest[b.len()] == '>' || is_html_space(rest[b.len()])) { return true }
+        }
+        if !rest.starts_with(b"<!--") && !rest.starts_with(b"<?xml") { return false }
+        i = html_comment_end(d, i + 1)
+    }
+    false
+}
+
+/// Parses a web page from its bytes.
+fn parse_html(data: [u8], c: LiteParseConfig) -> ParseResult needs { std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let start = std.sys.Clock.now()
+    // JSON has the text of the page, and no items with places
+    let of_text = c.clone()
+    if c.output_format == .Json { of_text.output_format = .Text }
+    let need = of_text.needs_pages()
+    if !need.is_empty() { fail .Config("$need needs places on pages, which an HTML file doesn't have") }
+    let options = OfficeOptions { markdown: c.output_format == .Markdown, links: c.extract_links, images: c.image_mode != .Off, hidden: c.include_hidden_cells }
+    let document = try { read_html(data, options, c.keep_headers_footers)? } catch { e => fail .Conversion(e.message()) }
+    if !c.quiet {
+        for n in document.notes { std.sys.Stdio.eprintln("$LOG_PREFIX note: $n") }
+        std.sys.Stdio.eprintln("$LOG_PREFIX total: ${millis(std.sys.Clock.now() - start)}ms")
+    }
+    office_result(move document, options, c.pages_unused)
+}

@@ -77,7 +77,12 @@ priv fn read_picture_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Par
 }
 
 /// A made-up name for a file that came without one, with the extension its bytes speak for.
-pub fn name_of_data(data: [u8]) -> str { "input.${guess_extension(data) ?? "bin"}" }
+pub fn name_of_data(data: [u8]) -> str {
+    let ext = guess_extension(data) ?? "bin"
+    // LiteParse knows a page only by a few of its first letters
+    if (ext == "txt" || ext == "xml" || ext == "bin") && looks_like_html(data) { ext = "html" }
+    "input.$ext"
+}
 
 /// A PDF made from the bytes of another file, which `name_of_data` gave `name`.
 pub fn convert_data(data: [u8], name: str, password: Option<str>, linked_pictures: bool) -> Vec<u8> needs { Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ParseError } {

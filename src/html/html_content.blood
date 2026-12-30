@@ -1,0 +1,481 @@
+/// Finds what a web page is about, and drops what stands around it on every page of a site: menus, footers, side columns, buttons to
+/// share, notes on cookies, lists of other articles.
+///
+/// Three things tell them apart: the element (`nav`, `footer`), the names that its maker gave it (`class="sidebar"`), and how
+/// much of the page's prose is in it. Whatever holds much of that stays, however it is called, so a page is never emptied by a
+/// wrong name. Then the smallest element that still has nearly all of the rest is the page's text.
+namespace bloodparse;
+
+/// What of a page to read.
+struct HtmlArea {
+    from: u64
+    to: u64
+    /// The place of the page's heading, if it stands outside.
+    title: Option<u64> = .None
+    /// It has no heading, so the title that browsers show takes its place.
+    needs_title: bool = false
+    /// Something with text was dropped.
+    left_out: bool = false
+}
+
+/// How much of the prose an element may hold, in percent, and still be dropped: by its tag or role, by its name, and by a name that
+/// often means something else.
+priv const MOST_SURE: u64 = 40
+priv const MOST_NAMED: u64 = 30
+priv const MOST_VAGUE: u64 = 8
+/// How much of all text outside of links it may hold.
+priv const MOST_TEXT: u64 = 50
+/// How much of the prose may stand before the page's text, and how much of it in an `article` or `main` around that.
+priv const MOST_BEFORE: u64 = 10
+priv const MOST_LEAD: u64 = 1
+priv const MOST_AFTER: u64 = 3
+/// How much of the prose, and of all text outside of links, the page's text has at least.
+priv const LEAST_PROSE: u64 = 80
+priv const LEAST_TEXT: u64 = 65
+/// Letters of a text outside a paragraph from which on it is prose.
+priv const HTML_PROSE: u32 = 50
+/// How much of it has to be left after dropping.
+priv const LEAST_KEPT: u64 = 25
+/// A page with less prose is an index, a form or the like, which has no one place with its text.
+priv const LEAST_LETTERS: u64 = 250
+
+/// A title with more bytes is none.
+priv const MOST_HTML_TITLE: u64 = 1000
+
+/// What the names and the role of an element say about it.
+@derive(Copy, Eq)
+enum HtmlClue {
+    Nothing
+    /// It belongs to the text, though it may look like something else.
+    Note
+    Vague
+    /// Only its id says so, which may come from a heading.
+    NamedById
+    Named
+    Sure
+    /// It is the page's main part.
+    Main
+}
+
+priv const NAMED_FURNITURE: [str; 74] = [
+    "nav", "navbar", "subnav", "topnav", "sidenav", "menu", "submenu", "menue", "footer", "colophon", "gdpr", "consent", "signup"
+    "login", "register", "share", "sharing", "shariff", "sharedaddy", "social", "yarpp", "teaser", "teasers", "carousel", "respond"
+    "disqus", "reply", "trackback", "pingback", "ad", "ads", "promo", "popup", "popin", "modal", "overlay", "flyout", "dropdown"
+    "toolbar", "widget", "textwidget", "pagination", "pager", "tags", "copyright", "editsection", "noprint", "navbox", "catlinks"
+    "outbrain", "taboola", "jetpack", "trending", "popular", "rating", "ratings", "polls", "sitemap", "bio", "masthead", "skip"
+    "affiliate", "credit", "credits", "likes", "captcha", "vote", "navi", "aawp", "gravatar", "sitebar", "taglist", "saboxplugin", "gadget"
+]
+
+/// What longer names start with, in the languages that pages in the wild are often written in.
+priv const FURNITURE_STEMS: [str; 17] = [
+    "advert", "breadcrumb", "comment", "cookie", "disclaimer", "disclosure", "donat", "kommentar", "navig", "newsletter", "recirc", "recommend"
+    "relacionad", "related", "sidebar", "sponsor", "subscri"
+]
+
+/// The first letters of these, by which they are looked up.
+priv const STEM_LETTERS: u64 = 5
+
+priv const VAGUE_FURNITURE: [str; 13] = [
+    "meta", "links", "linklist", "recent", "prev", "previous", "next", "buttons", "button", "btn"
+    "cta", "secondary", "banner"
+]
+
+/// Boxes with a note that belongs to the text, which some pages make an `aside`.
+priv const HTML_NOTES: [str; 12] = ["note", "tip", "callout", "admonition", "warning", "caution", "important", "danger", "info", "footnote", "footnotes", "example"]
+
+priv const SURE_ROLES: [str; 7] = ["navigation", "banner", "contentinfo", "complementary", "search", "dialog", "alertdialog"]
+
+priv const NAMES_OF_OTHERS: [str; 7] = ["has", "no", "not", "with", "without", "hide", "using"]
+priv const NAMES_OF_TOPICS: [str; 3] = ["tag", "category", "topic"]
+
+priv const CLUE_SLOTS: u64 = 512
+
+/// What a word in a name says.
+@derive(Copy, Eq)
+priv enum HtmlWord { Unknown, Note, Vague, Named, Other, Topic, Stem }
+
+/// Finds what the words in names say.
+struct HtmlWords {
+    keys: Vec<u64> = []
+    words: Vec<HtmlWord> = []
+}
+
+/// The first 12 letters of a word as one number, 5 bits each.
+priv fn html_word_key(word: [u8]) -> u64 {
+    let key: u64 = 0
+    for c in word[..std.num.min(word.len(), 12)] { key = key * 32 + ((c | 0x20) - 'a' + 1).to_u64() }
+    key
+}
+
+@inline
+priv fn html_word_slot(key: u64) -> u64 { key.wrapping_mul(0x9E3779B97F4A7C15) >> 55 }
+
+/// With `none`, it finds nothing.
+fn HtmlWords.new(none: bool) -> HtmlWords {
+    if none { return HtmlWords {} }
+    let w = HtmlWords { keys: Vec.filled(CLUE_SLOTS, 0), words: Vec.filled(CLUE_SLOTS, HtmlWord.Unknown) }
+    for x in NAMED_FURNITURE { w.add(x, .Named) }
+    for x in VAGUE_FURNITURE { w.add(x, .Vague) }
+    for x in HTML_NOTES { w.add(x, .Note) }
+    for x in NAMES_OF_OTHERS { w.add(x, .Other) }
+    for x in NAMES_OF_TOPICS { w.add(x, .Topic) }
+    for x in FURNITURE_STEMS { w.add(x[..STEM_LETTERS], .Stem) }
+    w
+}
+
+priv fn HtmlWords.add(mut w: HtmlWords, name: str, word: HtmlWord) {
+    let key = html_word_key(name)
+    let slot = html_word_slot(key)
+    while w.keys[slot] != 0 {
+        if w.keys[slot] == key { return }
+        slot = (slot + 1) % CLUE_SLOTS
+    }
+    w.keys[slot] = key
+    w.words[slot] = word
+}
+
+@inline
+priv fn HtmlWords.find(w: HtmlWords, key: u64) -> HtmlWord {
+    let slot = html_word_slot(key)
+    while w.keys[slot] != 0 {
+        if w.keys[slot] == key { return w.words[slot] }
+        slot = (slot + 1) % CLUE_SLOTS
+    }
+    HtmlWord.Unknown
+}
+
+priv fn HtmlWords.of(w: HtmlWords, word: [u8]) -> HtmlWord {
+    let found = w.find(html_word_key(word))
+    if found != .Unknown && found != .Stem || word.len() < STEM_LETTERS { return found }
+    if found == .Stem || w.find(html_word_key(word[..STEM_LETTERS])) == .Stem {
+        for x in FURNITURE_STEMS { if word.len() >= x.len() && is_html_name(word[..x.len()], x) { return HtmlWord.Named } }
+    }
+    HtmlWord.Unknown
+}
+
+/// The strongest clue in a list of names, whose words end at signs and before capitals: `site-nav`, `siteNav`.
+fn HtmlWords.look_up(w: HtmlWords, names: [u8], mut is_note: bool) -> HtmlClue {
+    let best = HtmlClue.Nothing
+    if w.keys.is_empty() { return best }
+    let i: u64 = 0
+    // a name such as "has-sidebar" is about something else, and "tag-cookies" about what the page is about
+    let skips = false
+    let starts = true
+    while i < names.len() {
+        if !is_name_letter(names[i]) {
+            if is_html_space(names[i]) {
+                skips = false
+                starts = true
+            }
+            i += 1
+            continue
+        }
+        let to = i + 1
+        while to < names.len() && is_name_letter(names[to]) && !(names[to] < 'a' && names[to - 1] >= 'a') { to += 1 }
+        let word = if skips || to == i + 1 { HtmlWord.Unknown } else { w.of(names[i..to]) }
+        i = to
+        match word {
+            .Other => skips = true
+            .Topic => if starts && i < names.len() && names[i] == '-' { skips = true }
+            .Note => is_note = true
+            .Named => best = .Named
+            .Vague => if best == .Nothing { best = .Vague }
+            _ => {}
+        }
+        starts = false
+    }
+    best
+}
+
+@inline
+priv fn is_name_letter(c: u8) -> bool { c | 0x20 >= 'a' && c | 0x20 <= 'z' }
+
+/// Whether the id of an element calls it furniture. Sections, headings and the like have their titles as ids, which may be about
+/// cookies.
+fn HtmlWords.is_named_by_id(w: HtmlWords, tag: HtmlTag, id: [u8]) -> bool {
+    if tag != .Div && tag != .Ul && tag != .Table && tag != .Cell && tag != .Aside && tag != .Form || is_heading_id(id) { return false }
+    let is_note = false
+    w.look_up(id, mut is_note) == .Named
+}
+
+fn clue_of_role(role: [u8]) -> HtmlClue {
+    for r in SURE_ROLES { if is_html_name(role, r) { return HtmlClue.Sure } }
+    if is_html_name(role, b"main") { HtmlClue.Main } else if is_html_name(role, b"note") { HtmlClue.Note } else { HtmlClue.Nothing }
+}
+
+priv fn strength(c: HtmlClue) -> u64 {
+    match c {
+        .Nothing | .Note => 0
+        .Vague => 1
+        .NamedById => 2
+        .Named => 3
+        .Sure => 4
+        .Main => 5
+    }
+}
+
+fn stronger(a: HtmlClue, b: HtmlClue) -> HtmlClue { if strength(b) > strength(a) { b } else { a } }
+
+/// How sure it is that the element at `i` stands around the text of a page. `inside` means that it is within an article or the like.
+priv fn furniture_clue(page: HtmlPage, i: u64, inside: bool) -> HtmlClue {
+    let p = page.parts[i]
+    let of_names = if p.clue == .NamedById { if starts_with_section(page, i) { HtmlClue.Nothing } else { HtmlClue.Named } } else { p.clue }
+    if of_names == .Note { return of_names }
+    let of_tag = match p.tag {
+        .Nav | .Footer => HtmlClue.Sure
+        // in an article it may as well be a note
+        .Aside => if inside { HtmlClue.Nothing } else { HtmlClue.Sure }
+        .Form => HtmlClue.Named
+        _ => HtmlClue.Nothing
+    }
+    stronger(of_tag, of_names)
+}
+
+/// Whether an id is made from a heading, as in handbooks: "cookies-and-how-to-set-them", "field.content-language".
+priv fn is_heading_id(id: [u8]) -> bool {
+    let words: u64 = 1
+    for c in id {
+        if c == '.' { return true }
+        if c == '-' || c == '_' { words += 1 }
+    }
+    words > 3
+}
+
+/// Whether an element of this kind can hold parts of a page.
+priv fn holds_parts(t: HtmlTag) -> bool {
+    match t {
+        .Div | .Section | .Article | .Main | .Cell | .Table | .Form | .Figure => true
+        _ => false
+    }
+}
+
+/// The letters outside of links up to a part.
+@inline
+priv fn unlinked_to(page: HtmlPage, i: u64) -> u32 { page.parts[i].letters - page.parts[i].linked }
+
+/// Marks what doesn't belong to the text of the page, and finds where that is.
+fn find_html_content(s: [u8], mut page: HtmlPage) -> HtmlArea {
+    let n = page.parts.len()
+    if n == 0 { return HtmlArea { from: 0, to: 0 } }
+    let prose = count_prose(page)
+    let left = HtmlLeft {}
+    // names mislead on some pages: when most of the prose would go, only go by what is sure, and if it still does, by nothing
+    for least in [HtmlClue.Vague, .Named, .Sure, .Nothing] {
+        left = drop_furniture(mut page, prose, least)
+        if left.prose[n].to_u64() * 100 >= prose[n].to_u64() * LEAST_KEPT { break }
+    }
+    let area = HtmlArea { from: 0, to: n, left_out: left.dropped }
+    if prose[n].to_u64() >= LEAST_LETTERS { narrow_html(page, left, mut area) }
+    find_html_title(s, page, mut area)
+    area
+}
+
+/// The letters of prose before each part, and after the last.
+priv fn count_prose(page: HtmlPage) -> Vec<u32> {
+    let prose: Vec<u32> = []
+    prose.reserve(page.parts.len() + 1)
+    let sum: u32 = 0
+    let paragraph: u64 = 0
+    for i in 0..page.parts.len() {
+        let p = page.parts[i]
+        prose.push(sum)
+        if p.tag == .P && p.kind == .Start { paragraph = p.other.to_u64() }
+        if p.kind == .Text {
+            let own = letters_at(page, i)
+            if i < paragraph || own >= HTML_PROSE { sum += own }
+        }
+    }
+    prose.push(sum)
+    prose
+}
+
+/// The letters of the text at `i`, or 0 if it is in a link.
+@inline
+priv fn letters_at(page: HtmlPage, i: u64) -> u32 {
+    let p = page.parts[i]
+    if i == 0 { return if p.linked > 0 { 0 } else { p.letters } }
+    let before = page.parts[i - 1]
+    if p.linked == before.linked { p.letters - before.letters } else { 0 }
+}
+
+/// The letters of prose, and of all text outside of links, before each part and after the last, without what is dropped.
+priv struct HtmlLeft {
+    prose: Vec<u32> = []
+    text: Vec<u32> = []
+    /// Something with text was dropped.
+    dropped: bool = false
+}
+
+/// Whether the element at `at` is only there to give a section its name.
+priv fn starts_with_section(page: HtmlPage, at: u64) -> bool {
+    for i in at + 1..std.num.min(at + 3, page.parts.len()) { if page.parts[i].kind == .Start { return page.parts[i].tag == .Section } }
+    false
+}
+
+/// Marks what a clue of at least `least` says is furniture, unless too much of the page is in it.
+priv fn drop_furniture(mut page: HtmlPage, prose: [u32], least: HtmlClue) -> HtmlLeft {
+    let n = page.parts.len()
+    let total = prose[n].to_u64()
+    let total_text = unlinked_to(page, n - 1).to_u64()
+    let left = HtmlLeft {}
+    left.prose.reserve(n + 1)
+    left.text.reserve(n + 1)
+    let (kept, text) = (0u32, 0u32)
+    let inside_to: u64 = 0
+    let code_to: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let p = page.parts[i]
+        page.parts[i].dropped = false
+        left.prose.push(kept)
+        left.text.push(text)
+        if p.kind == .Start && !p.tag.is_void() && !p.tag.is_look() && least != .Nothing {
+            let end = p.other.to_u64()
+            if end > inside_to && (p.tag == .Article || p.tag == .Main || p.tag == .Section) { inside_to = end }
+            // the parts of code have names of their own, such as "comment"
+            if p.tag == .Pre { code_to = end }
+            let clue = if i < code_to { HtmlClue.Nothing } else { furniture_clue(page, i, i < inside_to) }
+            let most = if strength(clue) < strength(least) { 0u64 } else {
+                match clue {
+                    .Sure => MOST_SURE
+                    .Named => MOST_NAMED
+                    .Vague => MOST_VAGUE
+                    _ => 0
+                }
+            }
+            if most > 0 && (prose[end] - prose[i]).to_u64() * 100 <= total * most
+                && (unlinked_to(page, end) - unlinked_to(page, i)).to_u64() * 100 <= total_text * MOST_TEXT {
+                page.parts[i].dropped = true
+                if page.parts[end].letters > p.letters { left.dropped = true }
+                for _ in i..end {
+                    left.prose.push(kept)
+                    left.text.push(text)
+                }
+                i = end + 1
+                continue
+            }
+        } else if p.kind == .Text {
+            text += letters_at(page, i)
+            kept += prose[i + 1] - prose[i]
+        }
+        i += 1
+    }
+    left.prose.push(kept)
+    left.text.push(text)
+    left
+}
+
+/// Narrows `area` down to the smallest element with nearly all of what is left.
+priv fn narrow_html(page: HtmlPage, left: HtmlLeft, mut area: HtmlArea) {
+    let n = page.parts.len()
+    let kept: [u32] = left.prose
+    let text: [u32] = left.text
+    let (kept_sum, text_sum) = (kept[n], text[n])
+    let from: Option<u64> = .None
+    // the innermost article and the like that is open, and those around it
+    let holders: Vec<u64> = []
+    let i: u64 = 0
+    while i < n {
+        let p = page.parts[i]
+        if p.kind != .Start || p.dropped || p.tag.is_void() || !holds_parts(p.tag) {
+            i = if p.kind == .Start && p.dropped { p.other.to_u64() + 1 } else { i + 1 }
+            continue
+        }
+        while !holders.is_empty() && page.parts[holders[holders.len() - 1]].other.to_u64() < i { holders.truncate(holders.len() - 1) }
+        let end = p.other.to_u64()
+        let holder = if holders.is_empty() { 0u64 } else { holders[holders.len() - 1] }
+        if p.tag == .Article || p.tag == .Main || p.clue == .Main { holders.push(i) }
+        if (kept[end] - kept[i]).to_u64() * 100 >= kept_sum.to_u64() * LEAST_PROSE && kept[i].to_u64() * 100 <= kept_sum.to_u64() * MOST_BEFORE
+            && (holders.is_empty() || holders[0] == i || (kept[i] - kept[holder]).to_u64() * 100 <= kept_sum.to_u64() * MOST_LEAD
+            && (kept[page.parts[holder].other.to_u64()] - kept[end]).to_u64() * 100 <= kept_sum.to_u64() * MOST_AFTER)
+            && (text[end] - text[i]).to_u64() * 100 >= text_sum.to_u64() * LEAST_TEXT { from = .Some(i) }
+        i += 1
+    }
+    if from is .Some(found) {
+        let at = with_other_sections(page, kept, found)
+        area.from = at
+        area.to = page.parts[at].other.to_u64() + 1
+        if page.parts[at].letters > 0 || page.parts[n - 1].letters > page.parts[area.to - 1].letters { area.left_out = true }
+    }
+}
+
+/// The place of what `at` is in, if that is a section and others with prose stand beside it: a chapter isn't the page.
+priv fn with_other_sections(page: HtmlPage, kept: [u32], at: u64) -> u64 {
+    let root = at
+    while page.parts[root].tag == .Section {
+        let end = page.parts[root].other.to_u64()
+        let parent = root
+        while parent > 0 && !(page.parts[parent].kind == .Start && page.parts[parent].other.to_u64() > end) { parent -= 1 }
+        let to = page.parts[parent].other.to_u64()
+        if to <= end { return root }
+        let others = false
+        let i = parent + 1
+        while i < to {
+            let p = page.parts[i]
+            let next = if p.kind == .Start { p.other.to_u64() } else { i }
+            if i != root && p.tag == .Section && kept[next] > kept[i] { others = true }
+            i = next + 1
+        }
+        if !others { return root }
+        root = parent
+    }
+    root
+}
+
+/// Finds the heading of the page if the text has none of the first level. It often stands above, in what was dropped, next to one with
+/// the name of the site; the title that browsers show tells which is which.
+priv fn find_html_title(s: [u8], page: HtmlPage, mut area: HtmlArea) {
+    if page.title.to > page.title.from + MOST_HTML_TITLE { return }
+    let title = words_in_line(html_value(s[page.title.from..page.title.to]))
+    if title.is_empty() { return }
+    let i = area.from
+    let first = true
+    while i < area.to {
+        let p = page.parts[i]
+        i += 1
+        if p.kind != .Start { continue }
+        if p.dropped { i = p.other.to_u64() + 1 } else if p.tag.heading() > 0 {
+            let words = heading_words(s, page, i - 1)
+            if words.is_empty() { continue }
+            if p.tag == .H1 || first && p.letters < page.parts[area.from].letters + 100 && title.contains(words) { return }
+            first = false
+        }
+    }
+    let count: u64 = 0
+    let last: u64 = 0
+    let lower: Option<u64> = .None
+    for k in 0..area.to {
+        let p = page.parts[k]
+        if p.kind != .Start || p.tag.heading() == 0 || p.tag != .H1 && (k >= area.from || p.dropped) { continue }
+        let words = heading_words(s, page, k)
+        if words.is_empty() { continue }
+        if p.tag != .H1 {
+            if title.contains(words) { lower = .Some(k) }
+            continue
+        }
+        if title.contains(words) { area.title = .Some(k) }
+        count += 1
+        last = k
+    }
+    if count == 1 { area.title = .Some(last) }
+    if count == 0 { area.title = lower }
+    if area.title.is_none() { area.needs_title = true }
+}
+
+/// The text of the heading at `at`, or "" if it is long.
+priv fn heading_words(s: [u8], page: HtmlPage, at: u64) -> str {
+    let end = page.parts[at].other.to_u64()
+    let text = ""
+    if end > at + 40 { return text }
+    for i in at..end {
+        let p = page.parts[i]
+        if p.kind == .Start && p.tag == .A && html_attribute(s, p, "href") is .Some(v) && v.starts_with(b"#") && is_link_sign(s, page, i, p.other.to_u64()) { return words_in_line(text) }
+        if p.kind == .Text && p.to - p.from < 1000 { text.push(html_value(s[p.from.to_u64()..p.to.to_u64()])) }
+        // the parts of a heading stand apart
+        if p.tag == .Br { text.push(" ") }
+    }
+    words_in_line(text)
+}
+
+/// In small letters and with single spaces, to compare.
+priv fn words_in_line(t: str) -> str { std.text.join(std.text.lower(t.replace("\u{a0}", " ")).split_whitespace(), " ") }

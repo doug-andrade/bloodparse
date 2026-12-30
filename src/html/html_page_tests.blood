@@ -1,0 +1,38 @@
+/// Pages that try to take up time or memory, or to stop the program.
+namespace bloodparse;
+
+priv fn long_html(start: str, part: str, times: u64) -> OfficeDocument fails { OfficeError } {
+    read_html(std.bytes.of_str("$start${std.text.repeat(part, times)}"), OfficeOptions {}, false)?
+}
+
+test "pages without end" {
+    // each of these would take minutes if its time grew with the square of its size
+    for part in [
+        "<div>x", "<b>x", "<b><p>x", "<a href=x>y<div>", "<b><i>x</b>y</i>", "<ul><li>x", "<blockquote>x", "<table><tr><td>x<td>y", "<table><tr><th>x<th>"
+        "<tr><td rowspan=65534 colspan=1000>x<td>y", "<", "<a ", "<a b=\"", "<a b='\"", "<!--", "&", "&a", "<script>", "<title>", "<h1>y", "<section>x"
+        "<foo hidden>x", "<math><mrow>", "<svg><title>x</title>", "</b></div></td>", "<sup>x", "<ruby>x<rt>y", "<form>x", "<div class='nav a' id=b>x</div>", "<ol reversed><li>x"
+    ] {
+        let _ = long_html("", part, 50_000)?
+        let _ = long_html("<p>", part, 50_000)?
+    }
+}
+
+test "deep pages keep their text" {
+    let read = long_html("", "<div>x ", 2000)?
+    assert read.pages[0].content.replace("\n", "").replace(" ", "").len() == 2000
+    let lists = long_html("", "<ul><li>x", 2000)?
+    let count: u64 = 0
+    for c in std.bytes.of_str(lists.pages[0].content) { if c == 'x' { count += 1 } }
+    assert count == 2000
+}
+
+test "a small page can't ask for any amount of text" {
+    // an address that every link takes over, and lists around many paragraphs
+    assert asks_too_much("<base href=\"http://x.y/${std.text.repeat("z", 990)}/\">", "<a href=q>q</a> ", 400_000)
+    assert asks_too_much(std.text.repeat("<ol><li>", 24), "<p>x", 6_000_000)
+}
+
+priv fn asks_too_much(start: str, part: str, times: u64) -> bool {
+    let _ = long_html(start, part, times) catch { e => return e.message().contains("256 MB") }
+    false
+}
