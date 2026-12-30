@@ -3,13 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Changed
-- **Files of Excel 97 to 2003 (`.xls`) are read directly for Markdown and text,** without LibreOffice, as `.xlsx` files are. Tables come out whole,
-  also those wider than a page, with sheet names, links and comments. Formulas show the results saved in the file. A file of 4.7 MB takes
-  0.02 seconds in place of 13, and 25 MB in place of 200. `--office-reader libreoffice` gives what it gave before
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

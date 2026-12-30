@@ -71,3 +71,41 @@ test "lines are at the same places at another resolution" {
         for k in 0..3 { assert (fine[i][k] - coarse[i][k]).abs() <= 72.0 / 75.0 + 0.01 }
     }
 }
+
+/// `resampled` in the plainest way: the mean of the pixels that each new one covers, across and then down.
+priv fn plainly_resampled(g: GreyPage, w: u64, h: u64) -> Vec<u8> {
+    let (cols, rows) = (PixelTaps.of(g.width, w), PixelTaps.of(g.height, h))
+    let out: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let down: f32 = 0.0
+            for r in rows.at[y]..rows.at[y + 1] {
+                let across: f32 = 0.0
+                for k in cols.at[x]..cols.at[x + 1] { across += g.data[rows.from[r] * g.width + cols.from[k]].to_f32() * cols.share[k] }
+                down += across * rows.share[r]
+            }
+            out.push(down.round().max(0.0).min(255.0).to_u8())
+        }
+    }
+    out
+}
+
+test "pictures are resized as pixel after pixel would be" {
+    for (width, height) in [(165u64, 127u64), (16, 9), (1, 1)] {
+        let g = GreyPage { data: Vec.from_fn(width * height) { i => ((i * 7919 + i / width * 31) % 256).to_u8() }, width, height, dpi: 150.0 }
+        // a little smaller, half, larger, and so much smaller that more than four pixels become one
+        for (w, h) in [(102u64, 79u64), (8, 8), (83, 64), (200, 140), (21, 13)] { assert resampled(g.data, width, height, w, h) == plainly_resampled(g, w, h) }
+    }
+}
+
+test "adding a little less than a half and cutting off rounds" {
+    for v in [0f32, 0.49999997, 0.5, 0.50000006, 1.4999999, 1.5, 2.5, 126.49999, 126.5, 254.49998, 254.5, 255.0] { assert (v + BELOW_HALF).to_u8() == v.round().to_u8() }
+}
+
+test "a page's picture is made only for a model that looks at it" {
+    let g = specked_page(130, 97, 7)
+    assert page_picture(g, true).image.is_some()
+    let lines_only = page_picture(g, false)
+    assert lines_only.image.is_none()
+    assert lines_only.rules.across == drawn_rules(g).across
+}

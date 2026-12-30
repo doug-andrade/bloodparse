@@ -1,0 +1,113 @@
+/// Large files that are held without their pictures: the same pages, and a refusal where a picture would be needed.
+namespace bloodparse;
+
+priv fn held(data: [u8], most: u64) -> Option<HeldFile> {
+    hold_without_pictures<std.tasks.NoError>(data.len(), most, { at, len, mut into => into.push_bytes(data[at..at + len]) })
+}
+
+priv fn filled(len: u64, word: str) -> str {
+    let out = ""
+    while out.len() < len { out.push(word) }
+    out
+}
+
+/// A picture that says `length` of itself.
+priv fn packed_picture(length: str, len: u64, word: str) -> str {
+    "<< /Type /XObject /Subtype /Image /Width 9 /Height 9 /Length $length >>\nstream\n${filled(len, word)}\nendstream"
+}
+
+/// Two pages with pictures between their parts. `contents` is what the second shows.
+priv fn picture_pages(contents: str) -> Vec<u8> {
+    pdf_of([
+        "<< /Type /Catalog /Pages 2 0 R /Other (${filled(9000, "x")}) >>"
+        "<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 /MediaBox [0 0 200 100] >>"
+        "50000"
+        packed_picture("40000", 40000, "stream\nx")
+        packed_picture("3 0 R", 50000, "4 0 obj\n\n")
+        "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>"
+        stream_of("BT (one) Tj ET")
+        "<< /Type /Page /Parent 2 0 R /Contents $contents >>"
+        stream_of("BT (two) Tj ET")
+        // says a wrong length
+        packed_picture("7", 60000, "abcdefgh")
+        stream_of(filled(9000, "behind\n"))
+    ])
+}
+
+/// The commands of each page, read from what is held.
+priv fn held_pages(data: [u8], cuts: [FileCut]) -> str {
+    let f = match (try PdfFile.open_held(data, cuts, .None)) {
+        .Ok(f) => f
+        .Err(e) => return "$e"
+    }
+    let pages = match (try f.pages()) {
+        .Ok(p) => move p
+        .Err(e) => return "$e"
+    }
+    let out = ""
+    for p in pages {
+        match (try f.page_commands(p)) {
+            .Ok(c) => out.push("{${std.text.from_utf8_lossy(c)}}")
+            .Err(e) => out.push("$e")
+        }
+        if f.met_cut { out.push("!") }
+    }
+    out
+}
+
+test "a file without its pictures has the same pages" {
+    let data = picture_pages("9 0 R")
+    let .Some(h) = held(data, 100_000) else { assert false; return }
+    assert h.cuts.len() == 3 && h.bytes.len() < 30_000
+    assert held_pages(data, []) == "{BT (one) Tj ET}{BT (two) Tj ET}"
+    assert held_pages(h.bytes, h.cuts) == "{BT (one) Tj ET}{BT (two) Tj ET}"
+    // with something in front of the header, from which the places count
+    let junk = std.bytes.of_str(filled(100, "junk"))
+    junk.push_bytes(data)
+    let .Some(j) = held(junk, 100_000) else { assert false; return }
+    // the third says a wrong length, but nobody asks for it
+    assert j.cuts.len() == 3 && held_pages(j.bytes, j.cuts) == "{BT (one) Tj ET}{BT (two) Tj ET}"
+}
+
+test "a page that shows a picture's bytes is refused" {
+    for picture in ["4 0 R", "5 0 R", "10 0 R"] {
+        let data = picture_pages(picture)
+        let .Some(h) = held(data, 100_000) else { assert false; return }
+        assert "$picture ${held_pages(h.bytes, h.cuts)}" == "$picture {BT (one) Tj ET}Refusal.Damaged!"
+    }
+}
+
+test "an object that should be within a picture is refused" {
+    let data = picture_pages("9 0 R")
+    // the place of the seventh object, which the first page shows
+    let table = std.bytes.find(data, 0, data.len(), b"0000000000 65535")
+    let place = b"0000020000"
+    for i in 0..place.len() { data[table + 7 * 20 + i] = place[i] }
+    let .Some(h) = held(data, 100_000) else { assert false; return }
+    assert held_pages(h.bytes, h.cuts).starts_with("Refusal.Damaged!")
+}
+
+test "no more is held than may be, and small files and their ends stay whole" {
+    let data = picture_pages("9 0 R")
+    assert held(data, 10_000).is_none()
+    let small = pdf_of(["<< /Type /Catalog /Pages 2 0 R >>", packed_picture("9000", 9000, "x")])
+    let .Some(h) = held(small, 100_000) else { assert false; return }
+    assert h.cuts.is_empty() && h.bytes == small
+    // of a picture at the end, the last part is held
+    let last = pdf_of(["<< /Other (${filled(9000, "x")}) >>", packed_picture("90000", 90000, "x")])
+    let .Some(e) = held(last, 100_000) else { assert false; return }
+    assert e.cuts.len() == 1 && e.cuts[0].from + e.cuts[0].len + 8192 == last.len()
+    // one that never ends
+    let open = std.bytes.of_str("${filled(9000, " ")}1 0 obj ${packed_picture("9", 90000, "x").replace("endstream", "")}")
+    let .Some(o) = held(open, 100_000) else { assert false; return }
+    assert o.cuts.is_empty() && o.bytes == open
+}
+
+test "a file that got shorter is held as far as it goes" {
+    let data = picture_pages("9 0 R")
+    let read = hold_without_pictures<std.tasks.NoError>(data.len() + 50_000, 100_000, { at, len, mut into =>
+        if at < data.len() { into.push_bytes(data[at..std.num.min(at + len, data.len())]) }
+    })
+    let .Some(h) = move read else { assert false; return }
+    assert held_pages(h.bytes, h.cuts) == "{BT (one) Tj ET}{BT (two) Tj ET}"
+}

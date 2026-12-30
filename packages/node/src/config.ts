@@ -58,6 +58,11 @@ function imageMode(v: unknown): string {
   return v === "embed" ? "embed" : "placeholder";
 }
 
+function ocrData(v: unknown): string {
+  if (v === "best" || v === "fast") return v;
+  throw new Error(`invalid ocrData: ${v} (expected 'best' or 'fast')`);
+}
+
 function officeReader(v: unknown): string {
   if (v === "auto" || v === "direct" || v === "libreoffice") return v;
   throw new Error(`invalid officeReader: ${v} (expected 'auto', 'direct', or 'libreoffice')`);
@@ -102,6 +107,7 @@ const OPTIONS: { [K in keyof Required<LiteParseConfig>]: [unknown, Check] } = {
   ocrRequestFields: [{}, fields],
   ocrPageRequestFields: [{}, pageRequestFields],
   tessdataPath: [undefined, str],
+  ocrData: ["best", ocrData],
   ocrBackend: [undefined, ocrBackend],
   maxPages: [1000, count],
   targetPages: [undefined, str],

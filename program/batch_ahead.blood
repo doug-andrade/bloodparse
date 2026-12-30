@@ -1,0 +1,184 @@
+/// `batch-parse` without `--jobs`: several files at once in this program. Most files need neither PDFium, which is not
+/// thread-safe, nor OCR nor another program. Tasks read those ahead of their turn (`parse_file_alone`). The main thread reads
+/// all others, one at a time and in order, as if there were no tasks, and it alone writes the results and says what there is
+/// to say, in the order of the files. So what is there after an error or Ctrl-C is what reading one file after another would
+/// leave. If the program itself crashes meanwhile, it starts again at the first file that isn't written and reads one after another
+/// (draw_guard.blood), so that a crash loses no file that it wouldn't have lost without tasks.
+///
+/// This must not take more memory than reading one file after another does. So how many files are open at once goes by their
+/// size and by the memory in use, and the C library keeps little (`BatchMemory`). A folder of few files would still take 1 to 3 MB
+/// more and is read in under a second, so its files are read one after another.
+namespace bloodparse;
+
+/// Which files the tasks have taken. The files are taken in order.
+struct FilesAhead {
+    files: u64
+    /// The first that nobody has taken.
+    next: u64
+    /// How many may be read at once.
+    readers: u64
+    /// How many tasks there are.
+    tasks: u64 = 0
+    /// How many files are being read, and how many bytes they have together.
+    reading: u64 = 0
+    reading_bytes: u64 = 0
+    /// How many bytes of results wait for their turn.
+    waiting_bytes: u64 = 0
+    /// The batch ends early.
+    has_stopped: bool = false
+}
+
+/// Files are only read at once while they have no more than this together.
+priv const MOST_BYTES_AT_ONCE: u64 = 2_000_000
+/// While so much more memory is in use than at the start, no other file is begun. A small file can ask for a large font, which its size doesn't tell.
+priv const MOST_BYTES_ADDED: u64 = 3_500_000
+/// With fewer files nothing is read ahead. Reading one after another keeps more memory with every file: from about this many on it
+/// takes more than reading ahead.
+const FEWEST_FILES_TO_READ_AHEAD: u64 = 300
+/// While more than this waits for a slow file, no other is begun.
+priv const MOST_BYTES_WAITING: u64 = 8_000_000
+
+shareable extern service BatchMemory {
+    /// Has the C library keep little of the memory that is let go of, from here to the end of the program.
+    fn keep_little() = "bloodparse_keep_little_memory";
+    /// How many bytes the program uses of the memory that the C library gave it, 0 if that can't be told.
+    fn in_use() -> u64 = "bloodparse_memory_in_use";
+}
+
+/// Whether a file of `size` bytes may be read now, besides those that are being read.
+fn FilesAhead.has_room(a: FilesAhead, size: u64) -> bool { a.reading == 0 || a.reading_bytes + size <= MOST_BYTES_AT_ONCE }
+
+fn FilesAhead.begin(mut a: FilesAhead, size: u64) {
+    a.reading += 1
+    a.reading_bytes += size
+}
+
+fn FilesAhead.end(mut a: FilesAhead, size: u64) {
+    a.reading -= 1
+    a.reading_bytes -= size
+}
+
+/// The next file, if there is one and it may be read now. `is_full` is whether the files that are being read take much memory
+/// already, which their size needn't tell. `size_of` gives the size of a file.
+fn FilesAhead.take(mut a: FilesAhead, is_full: bool, size_of: (u64) -> u64) -> Option<(u64, u64)> {
+    if a.has_stopped || a.next == a.files || a.reading >= a.readers { return .None }
+    // when all before a file are written, nothing waits, so the one whose turn it is can always be read
+    if a.waiting_bytes > MOST_BYTES_WAITING || (is_full && a.reading > 0) { return .None }
+    let size = size_of(a.next)
+    if !a.has_room(size) { return .None }
+    a.begin(size)
+    a.next += 1
+    .Some((a.next - 1, size))
+}
+
+/// The same for a task, which ends when there is none.
+fn FilesAhead.take_or_end(mut a: FilesAhead, is_full: bool, size_of: (u64) -> u64) -> Option<(u64, u64)> {
+    let taken = a.take(is_full, size_of)
+    if taken.is_none() { a.tasks -= 1 }
+    taken
+}
+
+/// How many tasks to add so that as many files as possible are read. They count as there from now on.
+fn FilesAhead.add_tasks(mut a: FilesAhead) -> u64 {
+    if a.next == a.files { return 0 }
+    let added = a.readers - a.tasks
+    a.tasks = a.readers
+    added
+}
+
+/// What became of a file. Without a `read` the main thread has to read it.
+priv struct ReadAhead { file: u64, read: Option<FileRead> }
+
+/// Keeps what would go to stderr.
+layer KeptMessages(said: std.sync.Mutex<Vec<u8>>): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_err_bytes(bytes: [u8]) { said.with { mut all => all.append_copy(bytes.to_vec()) } }
+    fn eprintln(s: str) {
+        said.with { mut all =>
+            all.append_copy(std.bytes.of_str(s))
+            all.push(10u8)
+        }
+    }
+    ..
+}
+
+/// Reads files until none may be begun. Beside others that is so while more memory than `most_in_use` is in use.
+priv fn read_files_ahead(files: [str], config: LiteParseConfig, angle: AngleWay, ahead: std.sync.Mutex<FilesAhead>, done: std.sync.Channel<ReadAhead>, most_in_use: u64) needs { BatchMemory, OnnxRuntime, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        let is_full = BatchMemory.in_use() > most_in_use
+        let .Some(taken) = (ahead.with { mut a => a.take_or_end(is_full, { i => PdfInput.File(files[i].clone()).len() }) }) else { return }
+        let (i, size) = taken
+        let read = read_file_ahead(files[i], config, angle)
+        let length = if read is .Some(r) { waiting_size(r) } else { 0 }
+        ahead.with { mut a =>
+            a.end(size)
+            a.waiting_bytes += length
+        }
+        let _ = done.send(ReadAhead { file: i, read: move read })
+    }
+}
+
+priv fn waiting_size(r: FileRead) -> u64 { r.messages.len() + (if r.result is .Some(text) { text.len() } else { 0 }) }
+
+priv fn read_file_ahead(file: str, config: LiteParseConfig, angle: AngleWay) -> Option<FileRead> needs { OnnxRuntime, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let start = std.sys.Clock.now()
+    let said = std.sync.Mutex.new<Vec<u8>>([])
+    let text = read_quietly(file, config, angle, said)
+    let messages = std.sync.Mutex.into_inner(move said)
+    let .Some(t) = text else { return .None }
+    .Some(FileRead { messages, result: .Some(std.bytes.of_str(t)), ms: millis(std.sys.Clock.now() - start) })
+}
+
+/// What goes to the output file. What there is to say goes to `said`.
+priv fn read_quietly(file: str, config: LiteParseConfig, angle: AngleWay, said: std.sync.Mutex<Vec<u8>>) -> Option<str> needs { OnnxRuntime, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    provide { KeptMessages(said) } {
+        let result = parse_file_alone(file, config, angle)?
+        warn_page_errors(result, file)
+        .Some(format_result(move result, config))
+    }
+}
+
+/// Goes through `files` from number `first` on, with as many tasks as `readers`. `settle` gets
+/// what a task read, or nothing for a file that it has to read itself. The calling thread calls it for each file, in order.
+/// Inlined, as Blood otherwise refuses a `settle` that uses PDFium: it can't tell that no task runs it.
+@inline
+fn read_ahead(readers: u64, files: [str], first: u64, config: LiteParseConfig, angle: AngleWay, settle: (u64, Option<FileRead>) -> Result<(), CommandError>) needs { BatchMemory, OnnxRuntime, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+    BatchMemory.keep_little()
+    let most_in_use = BatchMemory.in_use() + MOST_BYTES_ADDED
+    let ahead = std.sync.Mutex.new(FilesAhead { files: files.len(), next: first, readers })
+    defer { let _ = std.sync.Mutex.into_inner(move ahead) }
+    let done: std.sync.Channel<ReadAhead> = std.sync.Channel.unbounded<ReadAhead>()
+    defer { done.release() }
+    let failure: Option<CommandError> = .None
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let waiting: Map<u64, Option<FileRead>> = Map.new()
+        for i in first..files.len() {
+            loop {
+                // each goes on by itself until there is no room, and then ends
+                for _ in 0..(ahead.with { mut a => a.add_tasks() }) {
+                    let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_files_ahead(files, config, angle, ahead, done, most_in_use) }
+                    tasks.push_linear(move t)
+                }
+                if waiting.contains(i) { break }
+                let got: Option<ReadAhead> = try done.recv()
+                if move got is .Some(r) { waiting.insert(r.file, move r.read) }
+            }
+            let read = waiting.remove(i) ?? .None
+            // a file that is read here takes room too
+            let size = if read.is_none() { PdfInput.File(files[i].clone()).len() } else { 0 }
+            ahead.with { mut a =>
+                if read is .Some(r) { a.waiting_bytes -= waiting_size(r) } else { a.begin(size) }
+            }
+            let is_here = read.is_none()
+            let ended = settle(i, read)
+            if is_here { ahead.with { mut a => a.end(size) } }
+            if ended is .Err(e) {
+                failure = .Some(e)
+                break
+            }
+        }
+        ahead.with { mut a => a.has_stopped = true }
+        for t in move tasks { std.tasks.Task.join_ok<()>(move t) }
+    }
+    if failure is .Some(e) { fail e }
+}

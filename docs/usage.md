@@ -13,15 +13,25 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`) are read straight from the file for
-Markdown and text, without LibreOffice and in milliseconds.
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`) are read straight from the file, without LibreOffice and in milliseconds.
+So are CSV and TSV files.
 
-JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
-about pages, such as `--target-pages` or `--extract-images`, and for a file with a password or one that is damaged.
-`--office-reader libreoffice` always goes that way, as LiteParse does, and `--office-reader direct` never does.
+An Office file doesn't say where its words stand. So in JSON each page has the text that `--format text` gives and an empty list
+`text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is
+one. `total_pages` counts them without the hidden ones. `width` and `height` are those of the slides, or of the first page of a Word
+document. They are 0 for a sheet, and where the file doesn't say them.
+
+The JSON has `"has_places": false` then, which it doesn't have otherwise (`result.has_places` in Python, `result.hasPlaces` in Node),
+and the command line says so on stderr, once for a batch, unless `--quiet` is given. In the packages, code that looks into `text_items` / `textItems` of such a page gets a warning:
+`warnings.warn` in Python, and in Node once `process.emitWarning` with the code `BLOODPARSE_NO_PLACES`. Who only takes the text gets none, nor does
+who chooses `--office-reader direct`.
+
+**If you need the place of each word**, `--office-reader libreoffice` (`office_reader="libreoffice"` in Python, `officeReader:
+"libreoffice"` in Node) has LibreOffice make a PDF first, which takes seconds, as for [all others](#all-others) and as LiteParse does.
+That also happens by itself with an option about pages, such as `--target-pages`, `--extract-images`, and for a file
+with a password or one that is damaged; the JSON has places then. `is-complex` and `screenshot` need pages, so they always use LibreOffice.
+With `--office-reader direct` LibreOffice is never used to parse: options about pages and files that can't be read directly are errors.
 A file whose text would take more than 256 MB is not read.
-The Python and Node packages give JSON unless you ask for another format, so there an Office file needs LibreOffice by default:
-`output_format="markdown"` in Python, or `outputFormat: "markdown"` in Node, reads it directly.
 
 ### Word
 The whole document is one page, as the file doesn't say where its pages end. Headings come from the styles, lists have the
@@ -39,8 +49,13 @@ in the system's own short format, which come out as 2026-03-04. Links, comments,
 Hidden sheets, rows and columns are left out, with a note that says so; `--include-hidden` reads them. Headers and footers for
 printing are left out.
 
-Files written by a program other than a spreadsheet, such as a script, often have formulas without results. If LibreOffice is
-installed, it reads them, as it works the results out. If not, the formulas themselves are shown, with a message that says so.
+Files written by a program other than a spreadsheet, such as a script, often have formulas without results. bloodparse works them
+out itself if it understands every one of them: `+ - * / ^ & %` and comparisons, cells and ranges of any sheet, and SUM, AVERAGE,
+MIN, MAX, COUNT, COUNTA, SUMIF, COUNTIF, SUMPRODUCT, ROUND, ABS, INT, MOD, IF, IFERROR, AND, OR, NOT, CONCATENATE, CONCAT, LEFT,
+RIGHT, MID, LEN, UPPER, LOWER, TRIM, INDEX, and VLOOKUP and MATCH for exact matches. It never guesses. With any other function,
+with a name, or where Excel and LibreOffice give different results, LibreOffice reads the file, as it works the results out. That
+is also so for a total without a number format over cells with a currency, a date or a percentage: give the total a format of its own.
+If LibreOffice isn't installed, the formulas themselves are shown then, with a message that says so.
 
 Files of Excel 97 to 2003 (`.xls`) are read the same way. Those of Excel 95 and before, and those with a password, still go to LibreOffice.
 Formulas show the results that were saved in the file, where LibreOffice worked them out anew, so `TODAY()` is the day it was saved. One
@@ -55,8 +70,16 @@ their own, then comments with who wrote them.
 The number and date of each slide are left out, and a footer comes only once. Hidden slides are left out with a note that says so,
 and so are hidden shapes; `--include-hidden` reads both.
 
+### CSV and TSV
+The whole file is one page with one table, whose first line is the header. Lines with one value above it become paragraphs, and after
+empty lines, lines of another shape start a new table. Every value stays as the file has it: `00123` keeps its zeros and `=1+1` isn't worked out.
+Only `="00123"` loses its `="`, as in Excel. Empty lines and columns are left out.
+
+Values may be separated by commas, semicolons, tabs or `|`: the one that fits the first 100 lines best is taken, or what a first line such as
+`sep=;` says. In a `.tsv` file they are tabs. Text is UTF-8, UTF-16 if the file starts with its mark, or else Windows-1252, and then a note says so.
+
 ### All others
-LibreOffice makes a PDF of an OpenDocument, RTF, CSV, older Word or PowerPoint file first, as in LiteParse. Install it with
+LibreOffice makes a PDF of an OpenDocument, RTF or older Word, Excel or PowerPoint file first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.
@@ -85,11 +108,18 @@ The text stored under a scan stays if it is as good as what OCR reads. If some o
 the page instead. `--no-ocr` doesn't look at the picture, so with it blacked-out text is printed too.
 
 Tesseract needs a file for each language, which is downloaded the first time it is used: 15 MB for English, 2 to 101 MB
-for others. The files are kept in `~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that
-`--tessdata-path` or the variable `TESSDATA_PREFIX` names. They come from
-[tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash isn't the expected one is refused.
-Without a direct connection, for example behind a proxy, save the file there yourself. `--ocr-language fra` reads French,
-and `--ocr-language fra+eng` both.
+for others. If several programs need it at the same time, one downloads it and the others wait. The files are kept in
+`~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
+`TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
+isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
+`--ocr-language fra` reads French, and `--ocr-language fra+eng` both.
+
+### With smaller language data
+`--ocr-data fast` takes the files of [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) in place of those, also by the
+same people. They are smaller, 4 MB for English, and need less memory. Scans take about half the processor time, and digital
+PDFs, of which OCR reads only some pages, about a third less. A single page gains less in seconds, as it is then read on one processor core. On ordinary pages they were as
+good in our tests, which were in English only. On old scans the order of the text was worse, and in tiny print fewer words were right. They are kept in the
+folder `fast` of the one that the other files are in, also where `--tessdata-path` names that. They are downloaded and checked in the same way.
 
 ### With ocria-nano
 
@@ -133,6 +163,12 @@ Unlike in LiteParse, `HTTP_PROXY` and `HTTPS_PROXY` are ignored, and the headers
 little is listed in [ROADMAP.md](../ROADMAP.md#small-differences-from-liteparse-that-are-left).
 
 ## Several files at once
+On Linux, in a folder of 300 files or more, `batch-parse` reads small files at once where cores are free, if they need neither PDFium nor OCR nor
+LibreOffice, as most PDFs and Office files don't. The results and messages are those of one file after another, and come in the same
+order. It takes 2 to 4 MB more memory than that, and is up to 2.7 times as fast on 4 cores if the files are short. If the program itself crashes meanwhile, it goes on
+one file after another from the first that isn't written, so all files before the one it crashes on are there, as without this. Only when the system ends it by
+force (`kill -9`, or no memory left) may a few files that were read, but not written yet, be missing. `--num-workers 1` turns it off. `--jobs`, below, is faster still.
+
 `batch-parse --jobs 4` reads 4 files at once, each in a process of its own, and `--jobs 0` one for each core. LiteParse has no
 such option. The messages, their order and the exit code are those of one job, and the results are written in the same
 order: one is held until the files before it are done, so after an error or Ctrl-C the folder has what one job would leave.
@@ -171,8 +207,8 @@ give something else, that is a bug, so please report it. `--pdf-reader blood` re
 
 Some things still need PDFium: the pictures for OCR, screenshots and table models, and the options for form fields,
 annotations, image files and most other extras. With `auto`, PDFium does all that. `blood` refuses it, but for the pictures for OCR, which
-PDFium draws there too. Our reader holds the whole file in memory, and PDFium doesn't. So `auto` leaves files of more than 8 MB to PDFium,
-but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
+PDFium draws there too. Our reader holds the file in memory, a large one without its pictures, and PDFium doesn't. So `auto` leaves files to PDFium that have more than 8 MB
+besides their pictures, but for those of up to 32 MB with many small pages and few pictures, such as manuals and standards, as PDFium takes more memory for them than the file does. That
 counts for the pages that are asked for: one page of a manual is PDFium's. Bytes that are in memory anyway, as when they come from stdin, go to our reader up to 256 MB. `blood` takes up to 1 GB. Most smaller files take less memory than with PDFium, but a few pages
 with very many characters or lines take more, up to 18 MB in our tests. The packages also ask PDFium for the number of pages and the bookmarks before they read in batches, and it
 looks for what a damaged file has lost, with each setting. An installed table model and `LITEPARSE_FONT_DB_DIR` need PDFium for every page. Among the pages that go to PDFium are those with filled-in form fields and with vertical text.

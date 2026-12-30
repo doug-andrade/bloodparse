@@ -671,6 +671,53 @@ test "our own reader says what it can't do when no other may" {
     }
 }
 
+/// What `parse_file_alone` gives of a file, as JSON, and what `parse_file_with` does.
+priv fn alone_and_with(path: str, c: LiteParseConfig) -> (Option<str>, Option<str>) needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let alone = parse_file_alone(path, c, system_angle_way())
+    let with: Option<ParseResult> = try parse_file_with(path, c, .None, OcrServerHealth.new())
+    (if alone is .Some(r) { .Some("${format_json(r, false)}${r.markdown}") } else { .None }, if with is .Some(r) { .Some("${format_json(r, false)}${r.markdown}") } else { .None })
+}
+
+test "a file read without PDFium gives the same, and one that needs more is left" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let root = std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("bloodparse")?)
+        std.sys.Fs.write("$root/many.pdf", pdf_with_many_pages())?
+        std.sys.Fs.write("$root/missing_page.pdf", pdf_with_missing_page())?
+        std.sys.Fs.write("$root/empty.pdf", [])?
+        std.sys.Fs.write("$root/no_office.docx", b"nothing")?
+        std.sys.Fs.write("$root/picture.png", b"nothing")?
+        for format in [OutputFormat.Text, OutputFormat.Markdown] {
+            let c = plain()
+            c.output_format = format
+            for name in ["fixtures/pdf/sample.pdf", "$root/many.pdf"] {
+                let (alone, with) = alone_and_with(name, c)
+                assert alone.is_some() && alone == with
+            }
+            // the same where no page needs OCR
+            c.ocr_enabled = true
+            let (alone, with) = alone_and_with("fixtures/pdf/sample.pdf", c)
+            assert alone.is_some() && alone == with
+            assert parse_file_alone("fixtures/pdf/receipt_scan.pdf", c, system_angle_way()).is_none()
+            for name in ["missing_page.pdf", "empty.pdf", "no_office.docx", "picture.png", "none.pdf", "none.docx"] {
+                assert parse_file_alone("$root/$name", c, system_angle_way()).is_none()
+            }
+        }
+    }
+}
+
+test "options that need PDFium keep files from being read without it" {
+    provide { std.sys.Host, OnnxRuntime.Missing, GlyphShapes.Unknown } {
+        assert can_parse_alone(plain(), .None) && can_parse_alone(LiteParseConfig {}, .None)
+        assert !can_parse_alone(LiteParseConfig { pdf_reader: .Pdfium }, .None)
+        assert !can_parse_alone(LiteParseConfig { extract_annotations: true }, .None)
+        assert !can_parse_alone(LiteParseConfig { extract_screenshots: true }, .None)
+        // these are errors for every file
+        assert !can_parse_alone(LiteParseConfig { target_pages: .Some("x") }, .None)
+        assert !can_parse_alone(LiteParseConfig { image_output_dir: .Some("out") }, .None)
+        assert !can_parse_alone(LiteParseConfig { ocr_backend: .Some(.OcriaNano) }, .None)
+    }
+}
+
 /// A file of `count` pages with `pad` bytes of nothing in each.
 priv fn padded_pages(count: u64, pad: u64) -> Vec<u8> {
     let blank = " ".repeat(pad)

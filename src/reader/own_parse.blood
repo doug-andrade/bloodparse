@@ -5,6 +5,8 @@ namespace bloodparse;
 pub struct OwnFile {
     /// Without the bytes, if the `PdfInput` holds them.
     priv doc: OwnDocument
+    /// It is larger than `MOST_SHARED_FILE_BYTES`, whether or not all of it is held.
+    priv is_large: bool = false
     creator: Option<str>
     producer: Option<str>
     bookmarks: Vec<Bookmark>
@@ -97,10 +99,15 @@ priv const PAGES_AT_A_TIME: u64 = 4
 /// A page's place among those wanted, and what became of it.
 priv struct OwnRead { at: u64, read: Result<(ExtractedPage, Option<PageComplexity>), Refusal> }
 
-/// Opens `input`, `.None` if it can't be read.
-fn OwnFile.open(input: PdfInput, config: LiteParseConfig) -> Option<OwnFile> needs { std.sys.Fs } fails { Refusal } {
+/// Opens `input`, `.None` if it can't be read. Of a large file it holds no pictures, and refuses to hold more than `most` bytes.
+fn OwnFile.open(input: PdfInput, config: LiteParseConfig, most: u64 = MOST_SHARED_FILE_BYTES) -> Option<OwnFile> needs { std.sys.Fs } fails { Refusal } {
+    let is_large = input is .File(_) && input.len() > MOST_SHARED_FILE_BYTES
     let doc = match input {
-        .Bytes(data) => OwnDocument.open_held(data, config.password)?
+        .Bytes(data) => OwnDocument.open_held(data, [], config.password)?
+        .File(path) if is_large => {
+            let .Some(file) = HeldFile.read(path, most)? else { return .None }
+            OwnDocument.open_file(move file, config.password)?
+        }
         .File(_) => {
             let .Some(data) = input.read() else { return .None }
             OwnDocument.open(move data, config.password)?
@@ -116,8 +123,11 @@ fn OwnFile.open(input: PdfInput, config: LiteParseConfig) -> Option<OwnFile> nee
         // nobody will read them, and finding them can take long
         if !config.outline_unused || config.extract_blocks { bookmarks = reader.file.bookmarks(PageNumbers.of(doc.pages))? }
     }
-    .Some(OwnFile { doc: move doc, creator, producer, bookmarks: move bookmarks })
+    .Some(OwnFile { doc: move doc, is_large, creator, producer, bookmarks: move bookmarks })
 }
+
+/// How many bytes of the file it holds, 0 if someone else does.
+fn OwnFile.held_len(f: OwnFile) -> u64 { f.doc.data.len() }
 
 /// How many pages the document has.
 fn OwnFile.page_count(f: OwnFile) -> u64 { f.doc.pages.len() }
@@ -143,10 +153,9 @@ fn OwnFile.read_parts(f: OwnFile, input: PdfInput, config: LiteParseConfig, targ
         wanted.push(i)
     }
     // what a second one keeps for itself can be more than PDFium needs
-    let is_large = input is .File(_) && data.len() > MOST_SHARED_FILE_BYTES
-    let most_workers = if is_large { 1u64 } else { MOST_OWN_WORKERS }
+    let most_workers = if f.is_large { 1u64 } else { MOST_OWN_WORKERS }
     let workers = std.num.min(config.layout_workers(wanted.len(), std.tasks.Tasks.width()), most_workers)
-    let most_pages = if is_large { PAGES_BEFORE_ANEW } else { std.u64.MAX }
+    let most_pages = if f.is_large { PAGES_BEFORE_ANEW } else { std.u64.MAX }
     let all: Vec<OwnRead> = []
     let next = std.sync.Atomic<u64>.new(0)
     // with `only_all`, nothing after this place is needed
