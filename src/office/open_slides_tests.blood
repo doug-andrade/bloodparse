@@ -93,3 +93,21 @@ test "OpenDocument slides that LibreOffice must read, and harmful ones" {
     let long = "é&quot;".repeat(20_000)
     assert slide_said("", slide_box(1, "", "<text:p>$long</text:p>")) == "## Slide 1\n\n${"é\"".repeat(20_000)}\n"
 }
+
+test "numbers of lists that go on in open slides" {
+    let marks = "<text:list-style style:name='N'><text:list-level-style-number text:level='1' style:num-format='1' style:num-suffix='.'/><text:list-level-style-number text:level='2' style:num-format='a' style:num-suffix=')'/></text:list-style>"
+    let boxed = r"<draw:frame><draw:text-box><text:list text:style-name='N'>"
+    let item = "<text:list-item><text:p>"
+    let end = "</text:p></text:list-item>"
+    let list = "<text:list text:style-name='N' text:continue-numbering='true'>"
+    let close = "</text:list></draw:text-box></draw:frame>"
+    // after a paragraph, also one level down, and each box counts for itself
+    let sub = "<text:list-item><text:list>${item}sub$end</text:list></text:list-item>"
+    let on = "$boxed${item}one$end$sub</text:list><text:p>between</text:p>$list$sub${item}two$end$close$boxed${item}other$end$close"
+    assert slide_said(marks, on) == "## Slide 1\n\n1. one\n   - a) sub\n\nbetween\n\n- b) sub\n2. two\n\n1. other\n"
+    // one that starts again in the middle, also with the number that it started with, and from 0
+    let again = "<text:list-item text:start-value='1'><text:p>"
+    assert slide_said(marks, "$boxed${item}a$end${again}b$end${item}c$end$close") == "## Slide 1\n\n1. a\n1. b\n2. c\n"
+    let zero = "<text:list-item text:start-value='0'><text:p>"
+    assert slide_said(marks, "$boxed${zero}a$end${item}b$end$close") == "## Slide 1\n\n0. a\n1. b\n"
+}

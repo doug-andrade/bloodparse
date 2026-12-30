@@ -20,6 +20,9 @@ priv struct OpenPageLook { hidden: bool = false, footer: bool = false }
 /// What a shape says about itself.
 priv struct OpenShape { about: str = "", place: str = "", hidden: bool = false }
 
+/// The last number of a list at one level of a box.
+priv struct OpenCount { mark: str, start: u64, last: u64 }
+
 priv struct OpenSlides {
     /// It has the part that is written, and its relations.
     w: PptReader = PptReader {}
@@ -43,6 +46,8 @@ priv struct OpenSlides {
     /// The text since the last change of its look.
     words: std.bytes.Bytes = std.bytes.Bytes.new()
     space: bool = true
+    /// The lists of the box, by their levels. As in LibreOffice, they go on after paragraphs without a mark.
+    counts: Vec<OpenCount> = []
     /// Whether the shape had anything but the number of the slide.
     said: bool = false
     comments: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -430,6 +435,7 @@ priv fn OpenSlides.read_open_box(mut r: OpenSlides, s: [u8], mut x: XmlScan, sha
 
 /// Reads paragraphs and lists, up to the end of the element that just started.
 priv fn OpenSlides.read_open_texts(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+    r.counts = []
     while true {
         match x.next(s) {
             .Done => return
@@ -452,7 +458,6 @@ priv fn OpenSlides.read_open_list(mut r: OpenSlides, s: [u8], mut x: XmlScan, ar
     let marks = if own.is_some() { own } else { r.lists.get_view("/$name") }
     let mark = OpenMark {}
     if marks is .Some(all) { mark = if level < all.len() { all[level].clone() } else { OpenMark { mark: "<buNone/>" } } }
-    let start = mark.start
     while true {
         match x.next(s) {
             .Done => break
@@ -464,7 +469,7 @@ priv fn OpenSlides.read_open_list(mut r: OpenSlides, s: [u8], mut x: XmlScan, ar
                     x.skip(s)
                     continue
                 }
-                if x.number_of(s, "start-value") is .Some(n) { start = std.num.min(n, 1_000_000) }
+                let anew = x.number_of(s, "start-value")
                 let first = item
                 while true {
                     match x.next(s) {
@@ -473,7 +478,11 @@ priv fn OpenSlides.read_open_list(mut r: OpenSlides, s: [u8], mut x: XmlScan, ar
                         .Text => {}
                         .Start => {
                             if x.is(s, "p") || x.is(s, "h") {
-                                let shown = if !first { "<buNone/>" } else if mark.mark.starts_with("<") { mark.mark.clone() } else { "<buAutoNum type=\"${mark.mark}\" startAt=\"$start\"/>" }
+                                let shown = "<buNone/>"
+                                if first && !r.is_plain(x.text_of(s, "style-name")) {
+                                    let n = r.next_number(level, mark, anew)
+                                    shown = if mark.mark.starts_with("<") { mark.mark.clone() } else { "<buAutoNum type=\"${mark.mark}\" startAt=\"$n\" fixed=\"1\"/>" }
+                                }
                                 r.read_open_line(s, mut x, level, shown)?
                                 first = false
                             } else if x.is(s, "list") { r.read_open_list(s, mut x, name, level + 1)? }
@@ -487,11 +496,24 @@ priv fn OpenSlides.read_open_list(mut r: OpenSlides, s: [u8], mut x: XmlScan, ar
     r.depth -= 1
 }
 
+/// Whether paragraphs of this style have no mark, also in a list.
+priv fn OpenSlides.is_plain(r: OpenSlides, style: str) -> bool { r.plain.contains("${r.part}/paragraph/$style") }
+
+/// The number of the next paragraph of a list. What was counted below its level starts again after it.
+priv fn OpenSlides.next_number(mut r: OpenSlides, level: u64, mark: OpenMark, anew: Option<u64>) -> u64 {
+    let k = std.num.min(level, 9)
+    r.counts.truncate(k + 1)
+    while r.counts.len() <= k { r.counts.push(OpenCount { mark: "", start: 0, last: 0 }) }
+    let n = if anew is .Some(n) { n } else if r.counts[k].mark == mark.mark && r.counts[k].start == mark.start { r.counts[k].last + 1 } else { mark.start }
+    let last = std.num.min(n, 1_000_000)
+    r.counts[k] = OpenCount { mark: mark.mark.clone(), start: mark.start, last }
+    last
+}
+
 /// Reads the paragraph that just started.
 priv fn OpenSlides.read_open_line(mut r: OpenSlides, s: [u8], mut x: XmlScan, level: u64, mark: str) fails { OfficeError } {
     let name = x.text_of(s, "style-name")
-    let plain = r.plain.contains("${r.part}/paragraph/$name")
-    r.w.put("<p><pPr lvl=\"$level\">${if plain { "<buNone/>" } else { mark }}</pPr>")?
+    r.w.put("<p><pPr lvl=\"$level\">$mark</pPr>")?
     r.run = r.look_of("paragraph", name)
     r.space = true
     r.read_open_words(s, mut x)?
