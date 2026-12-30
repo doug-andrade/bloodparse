@@ -229,7 +229,7 @@ fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> Offic
     let document = OfficeDocument { total_pages: 1 }
     let held: Vec<u8> = []
     let known = is_utf8(data)
-    if !known { held = if is_mostly_utf8(data) { without_bad_bytes(data, mut document.notes) } else { to_utf8(data, mut document.notes)? } }
+    if !known { held = if !is_utf16(data) && is_mostly_utf8(data) { without_bad_bytes(data, mut document.notes) } else { to_utf8(data, mut document.notes)? } }
     let d = if known { data } else { held.view_of() }
     for c in d { if c == 0 { fail .Unreadable("the file isn't text") } }
     let from: u64 = if d.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 }
@@ -299,6 +299,9 @@ fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> Offic
 
 priv fn is_utf8(d: [u8]) -> bool { (try std.text.from_utf8_slice(d)) is .Ok(_) }
 
+/// Whether the file starts with the mark of UTF-16.
+priv fn is_utf16(d: [u8]) -> bool { d.len() >= 2 && (d[0] == 0xFF && d[1] == 0xFE || d[0] == 0xFE && d[1] == 0xFF) }
+
 /// Whether at least half of what isn't ASCII are letters in UTF-8: a file that was cut within one, or put together. In other
 /// encodings hardly any are.
 priv fn is_mostly_utf8(d: [u8]) -> bool {
@@ -323,7 +326,7 @@ priv fn without_bad_bytes(d: [u8], mut notes: Vec<str>) -> Vec<u8> {
 
 /// UTF-16 says so at its start. What is neither is most likely from Excel, which saves in the code page of the system.
 priv fn to_utf8(d: [u8], mut notes: Vec<str>) -> Vec<u8> fails { OfficeError } {
-    if d.len() >= 2 && (d[0] == 0xFF && d[1] == 0xFE || d[0] == 0xFE && d[1] == 0xFF) {
+    if is_utf16(d) {
         let low = if d[0] == 0xFF { 0u64 } else { 1u64 }
         let units: Vec<u16> = Vec.with_capacity(d.len() / 2)
         let i: u64 = 2

@@ -58,6 +58,8 @@ test "text of a CSV file in other encodings" {
     assert read_values(b"\xEF\xBB\xBFa,b\n1,\xC5\xBE\n", false, false) == "a\tb\n1\tž\n"
     assert read_values(b"\xFF\xFEa\0\t\0\x7E\x01\n\0", false, false) == "a\tž\n"
     assert read_values(b"\xFE\xFF\0a\0\t\x01\x7E\0\n", false, false) == "a\tž\n"
+    // each of these letters would also be one in UTF-8
+    assert read_values(b"\xFF\xFE\xC3\xA9\xC3\xA9\xC3\xA9", false, false) == "\u{A9C3}\u{A9C3}\u{A9C3}\n"
     assert read_values(b"a;Stra\xDFe\n1;\x80 5\n", false, false) == "a\tStraße\n1\t€ 5\n"
     let old: Result<OfficeDocument, OfficeError> = try read_delimited(b"a;\xDF\n", false, OfficeOptions {})
     assert old is .Ok(d) && d.notes == ["the file isn't in UTF-8, so its letters were read as Windows-1252"]
