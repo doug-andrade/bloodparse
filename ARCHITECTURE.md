@@ -46,7 +46,8 @@ two files have the same name, and this page names them without their folder.
    which `nothing_to_read.blood` leaves out. `ocr_merge.blood` puts the results among the page's own text.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five
-   lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. None of the five is from LiteParse.
+   lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. `doubtful_pages.blood` warns of pages that OCR read
+   badly or not at all. None of the six is from LiteParse.
 4. **Layout.** `projection.blood` cuts the page into regions in reading order (`xy_cut.blood`, `column_cut.blood`), gathers
    lines (`lines.blood`) and draws them on a grid of characters (`grid.blood`). Several pages at once, in tasks, as nothing
    from here on needs PDFium, but for the pictures of the table model. What the pages say together (sizes of headings,

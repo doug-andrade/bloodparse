@@ -10,6 +10,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   class
 - A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
   JSON output and in the packages. Before, the rest was left out without a word
+- A warning for each page of a scan that the built-in OCR was unsure of, so that many words may be wrong, and for one that shows
+  writing of which OCR could read hardly anything
 
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac

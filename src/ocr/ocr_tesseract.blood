@@ -18,6 +18,7 @@ pub layer OcrEngine.Tesseract(move data_dir: str, workers: u64): OcrEngine needs
     // Tesseract turns a page into black and white first, so it needs no colors
     fn prefers_grayscale() -> bool { true }
     fn replaces_good_text() -> bool { false }
+    fn has_tested_confidence() -> bool { true }
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
         let kept = OcrKept {}
         defer close_tesseract(mut kept)

@@ -13,7 +13,7 @@ pub struct ParseResult {
     markdown: str = ""
     /// Pages that failed, when the configuration says to go on after one.
     page_errors: Vec<PageError> = []
-    /// What may be missing from the result, because the PDF is damaged or longer than what is read.
+    /// What may be missing or wrong, because the PDF is damaged or longer than what is read, or OCR read a page badly.
     warnings: Vec<ParseWarning> = []
     outline: Vec<OutlineTarget> = []
     images: Vec<ExtractedImage> = []
@@ -319,6 +319,7 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
             if PageDrawing.trouble(p.page_number) is .Some(why) { report.warnings.push(ParseWarning { page_number: .Some(p.page_number.to_u32()), message: "OCR left out the page, as $why" }) }
         }
         merge_ocr_results(mut pages, outcomes, config.ocr_failure_fatal, config.effective_emit_word_boxes())?
+        report.warnings.append_move(doubtful_pages(pages, outcomes))
     }
     log_time(config, "ocr", std.sys.Clock.now() - start_ocr, "")
     filter_content(mut pages, config)

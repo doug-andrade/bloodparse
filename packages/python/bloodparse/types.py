@@ -331,7 +331,7 @@ class PageError:
 
 @dataclass
 class ParseWarning:
-    """Something that may be missing from a result: the PDF is damaged, or longer than ``max_pages``."""
+    """Something that may be missing or wrong: the PDF is damaged or longer than ``max_pages``, or OCR read a page badly."""
     message: str
     #: ``None`` where it is about the whole document.
     page_num: Optional[int] = None
@@ -362,7 +362,7 @@ class ParseResult:
     screenshots: List["ScreenshotResult"] = field(default_factory=list)
     image_error_count: int = 0
     page_errors: List[PageError] = field(default_factory=list)
-    #: What may be missing, as the PDF is damaged or the document longer than ``max_pages``.
+    #: What may be missing or wrong: see ``ParseWarning``.
     warnings: List[ParseWarning] = field(default_factory=list)
     #: PDFium form type, present only when ``extract_form_fields=True``.
     form_type: Optional[int] = None

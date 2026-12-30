@@ -26,6 +26,8 @@ pub shareable service OcrEngine {
     fn prefers_grayscale() -> bool { false }
     /// Whether it reads a scan whole although its hidden text from an earlier OCR is clearly good.
     fn replaces_good_text() -> bool { true }
+    /// Whether it is known from pages with answers how sure the engine is of text that is wrong. `doubtful_pages` goes by that.
+    fn has_tested_confidence() -> bool { false }
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure };
     /// The same, for a caller that has more pages: what takes long to start may stay in `kept` for its next call.
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } { OcrEngine.recognize(image, options)? }
@@ -77,7 +79,7 @@ pub fn OcrRunOptions.from_config(c: LiteParseConfig, grayscale: bool) -> OcrRunO
 struct OcrJob { order: u64, image: OcrPixels, options: OcrOptions, clear: Option<ClearText> }
 
 /// `kept` says that the page's hidden text stays, and that `read` is only what is beside it.
-priv struct OcrAnswer { order: u64, read: Result<Vec<OcrResult>, OcrFailure>, kept: bool = false }
+priv struct OcrAnswer { order: u64, read: Result<Vec<OcrResult>, OcrFailure>, kept: bool = false, looks_written: bool = false }
 
 /// A page to read, with what the merge has to know of it.
 struct OcrPage {
@@ -151,6 +153,7 @@ priv fn record_answer(mut outcomes: Vec<PageOcrOutcome>, move a: OcrAnswer) {
         outcomes[a.order].has_native_text = true
         outcomes[a.order].replace_native = false
     }
+    outcomes[a.order].looks_written = a.looks_written
     match move a.read {
         .Ok(results) => outcomes[a.order].results = results
         .Err(e) => outcomes[a.order].error = .Some(e.message)
@@ -177,7 +180,9 @@ priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngi
         if read is .Ok(all) { read = .Ok(all.filter { r => adds_to_clear_text(r) }) }
         return OcrAnswer { order: j.order, read, kept: true }
     }
-    OcrAnswer { order: j.order, read: try OcrEngine.recognize_next(j.image, j.options, mut kept) }
+    let read = try OcrEngine.recognize_next(j.image, j.options, mut kept)
+    let is_unread = !j.options.native_text && read is .Ok(all) && has_few_letters(all)
+    OcrAnswer { order: j.order, read, looks_written: is_unread && looks_written(j.image) }
 }
 
 /// Reads the pages of the PDF that need OCR. `pages` are the same pages as they were extracted, and

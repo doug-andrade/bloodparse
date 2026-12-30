@@ -40,6 +40,8 @@ pub struct PageOcrOutcome {
     /// Some of that layer is covered in the page's picture, such as blacked out, so none of it may stay.
     covered: bool = false
     results: Vec<OcrResult> = []
+    /// Next to nothing was read, but the picture seems to show writing.
+    looks_written: bool = false
     /// Why the engine failed. There are no results then.
     error: Option<str> = .None
 }

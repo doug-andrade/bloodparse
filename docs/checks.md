@@ -70,7 +70,7 @@ reader and PDFium took for each part.
 ## Of other things
 | Script | What it does |
 |:---|:---|
-| `accuracy.py --work DIR` | Scores words, reading order and tables on real pages with known answers, for `./bp` and any other program (`--tool`). `--worst ROW` lists the pages that lose most. [accuracy.md](accuracy.md) has the results, and `accuracy_test.py` tests the scoring |
+| `accuracy.py --work DIR` | Scores words, reading order and tables on real pages with known answers, for `./bp` and any other program (`--tool`). `--worst ROW` lists the pages that lose most, and `--warnings` counts the badly read pages that `./bp` warns of. [accuracy.md](accuracy.md) has the results, and `accuracy_test.py` tests the scoring |
 | `benchmark.py` | Measures speed, processor time, memory, size, build times and accuracy against LiteParse and the other readers written in Blood, and where the output differs from LiteParse's. Takes about 110 minutes, and some 20 more the first time, on an otherwise idle machine. `--only` runs one part |
 | `benchmark_results.py` | Makes `benchmarks/results.json`, which the README's chart and others read, and the tables in [BENCHMARKS.md](../BENCHMARKS.md) from what `benchmark.py` measured |
 | `readme_images.py` | Draws the README's pictures and badges, and writes the part of `README.md` with numbers, from `benchmarks/results.json`. Run it after that file changes, and with `--demo` after a change to the version or to the output for `docs/images/blood_count.pdf` |

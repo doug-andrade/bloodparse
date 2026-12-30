@@ -87,6 +87,18 @@ for others. The files are kept in `~/.tesseract-rs/tessdata`, which LiteParse us
 Without a direct connection, for example behind a proxy, save the file there yourself. `--ocr-language fra` reads French,
 and `--ocr-language fra+eng` both.
 
+### Pages that OCR read badly
+A warning names the pages of a scan whose text you shouldn't trust, on stderr, in the list `warnings` of the JSON output and in the
+packages' results, as for [damaged files](#damaged-files):
+
+- "OCR was unsure of much of the text, so many words may be wrong": Tesseract read most of the page, and its confidence is under 0.85 on
+  average. Only the built-in Tesseract gives this, as nobody has tested what the numbers of other engines mean.
+- "OCR could read hardly anything, though the page seems to have writing on it": often a page written by hand. An empty sheet and a
+  photo don't count.
+
+A page without a warning can still be wrong. Nothing is said of tables and of the order of the text, or of pages whose text comes from
+the file, and `--no-ocr` turns this off. [docs/accuracy.md](accuracy.md#warnings-of-pages-that-were-read-badly) has how many bad pages it finds.
+
 ### With ocria-nano
 
 LiteParse's other engine, ocria-nano, finds and reads lines with small neural networks. It needs LlamaIndex's models,
