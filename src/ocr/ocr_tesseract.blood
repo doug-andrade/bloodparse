@@ -134,9 +134,10 @@ priv fn has_file(path: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))) is .Ok(_)
 }
 
-/// How long to wait before looking again whether another program is done, and how often at most: 5 minutes in all.
+/// How long to wait before looking again whether another program is done, and how often at most: a minute in all, as a
+/// program that hangs shouldn't cost the others more. Where a download takes longer, they do their own.
 priv const TURN_PAUSE_MS: i64 = 50
-priv const MOST_TURN_PAUSES: u64 = 6000
+priv const MOST_TURN_PAUSES: u64 = 1200
 
 /// Programs that start together, such as one for each document of a Python or Node program, would each download the same
 /// file. So the first locks the folder it goes to, and the others wait here until the file is at `path` or the lock is
