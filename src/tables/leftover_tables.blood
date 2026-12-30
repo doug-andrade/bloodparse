@@ -26,6 +26,8 @@ const MOST_WORDY_COST: f32 = 0.4
 const MOST_LOOSE_COST: f32 = 1.0
 /// From how many words on a cell over many columns is a text of its own.
 const LEFT_LONG_TEXT: u64 = 14
+/// The most tables to fill in on a page.
+const MOST_FORMS: u64 = 20
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
@@ -232,8 +234,8 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     // a word has about six characters, also in writing without spaces
     let words = chars.to_f32() / 6.0 / cells.to_f32()
     let (share, line_cost) = (flows.to_f32() / std.num.max(ends, 1).to_f32(), r.cost / r.lines.to_f32())
-    // tables of long texts fit their rows and columns nearly without a cost
-    if words >= 5.5 && (line_cost > MOST_WORDY_COST || (share >= 0.2 && 4 * small > cells)) { return true }
+    // few rows of long texts are a table only where they fit nearly without a cost
+    if words >= 5.5 && ((line_cost > MOST_WORDY_COST && (ends < 8 || share > 0.1)) || (share >= 0.2 && 4 * small > cells)) { return true }
     (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
 }
 
@@ -279,6 +281,57 @@ priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, le
     true
 }
 
+priv fn found_table(t: PositionedBlock, r: TextReading) -> NumberTable {
+    let used: Set<u64> = Set.new()
+    for i in t.text_item_indices { used.insert(i) }
+    NumberTable { top: (t.bbox ?? Rect {}).y, block: t.clone(), words: r.words.clone(), items: used }
+}
+
+/// The table to fill in between the line `above` and the next one as long: names of columns on top, those of rows below, and
+/// nothing in the other cells.
+priv fn empty_form(rules: Vec<Rule>, lines: Vec<Vec<TextPiece>>, above: Rule, high: f32) -> Option<TextReading> {
+    let end = std.f32.INFINITY
+    for r in rules { if r.at > above.at + 3.0 * high && (r.from - above.from).abs() < 2.0 && (r.to - above.to).abs() < 2.0 { end = end.min(r.at) } }
+    if end - above.at > 40.0 * high { return .None }
+    let inside: Vec<TextPiece> = []
+    for l in lines { for p in l {
+        if p.mid < above.at || p.mid > end || p.right < above.from || p.x > above.to { continue }
+        if p.x < above.from - 2.0 || p.right > above.to + 2.0 { return .None }
+        inside.push(p.clone())
+    } }
+    if inside.len() < 6 || inside.len() > 40 { return .None }
+    // the names of rows start where the first column does
+    let left = inside.fold(std.f32.INFINITY) { m, p => m.min(p.x) }
+    let (rows, names): (Vec<TextPiece>, Vec<TextPiece>) = ([], [])
+    for p in inside { if p.x < left + 2.0 * high { rows.push(p.clone()) } else { names.push(p.clone()) } }
+    let first = names.fold(std.f32.INFINITY) { m, p => m.min(p.x) }
+    if rows.len() < 5 || names.is_empty() || names.len() > 12 || (rows.any { p => p.right > first - 0.5 * high || p.words.len() > 6 }) { return .None }
+    if ((Vec.from_fn(rows.len()) { k => k }).any { k => k > 0 && rows[k].mid - rows[k - 1].mid < 0.8 * high }) { return .None }
+    // those of columns are beside the first of them
+    if (names.any { p => p.mid > (rows[0].mid + rows[1].mid) / 2.0 || p.words.len() > 8 }) { return .None }
+    names.sort_by { a, b => total_cmp(a.x, b.x) }
+    let head: Vec<PlacedCell> = [PlacedCell { from: 0, to: 0, lines: [rows[0].words.clone()] }]
+    let reach = -std.f32.INFINITY
+    let words: Vec<u64> = []
+    for p in names {
+        words.append_copy(p.words)
+        if p.x > reach + 0.5 * high { head.push(PlacedCell { from: head.len(), to: head.len(), lines: [] }) }
+        let k = head.len() - 1
+        head[k].lines.push(p.words.clone())
+        reach = reach.max(p.right)
+    }
+    for c in mut head { c.lines.sort_by { a, b => a[0].cmp(b[0]) } }
+    let columns = head.len()
+    let out: Vec<Vec<PlacedCell>> = [head]
+    words.append_copy(rows[0].words)
+    for p in rows.view_of()[1..rows.len()] {
+        words.append_copy(p.words)
+        out.push([PlacedCell { from: 0, to: 0, lines: [p.words.clone()] }])
+    }
+    words.sort_by { a, b => a.cmp(b) }
+    .Some(TextReading { rows: out, columns, cost: 0.0, lines: rows.len(), gutters: [], words, high })
+}
+
 /// The tables among the words of `page` that aren't `gone`. The boxes `taken` have tables already.
 priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, rules: (Vec<Rule>, Vec<Rule>), items: Vec<TextItem>, least_columns: u64) -> Vec<NumberTable> {
     let own: Vec<u64> = []
@@ -291,6 +344,12 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     let state = WholePage { words: page.words.clone(), own, space, number_space, lines: [], rules: rules.0.clone(), down: rules.1.clone(), looks: 0 }
     let lines = pieces_of_words(state, state.own)
     lines.sort_by { a, b => total_cmp(a[0].mid, b[0].mid) }
+    let forms: Vec<NumberTable> = []
+    for above in rules.0 {
+        if above.to - above.from < 10.0 * high || forms.len() >= MOST_FORMS { continue }
+        let .Some(r) = empty_form(rules.0, lines, above, high) else { continue }
+        if table_of_reading(state, r, items, true) is .Some(t) && !(forms.any { f => f.words.contains(r.words[0]) }) { forms.push(found_table(t, r)) }
+    }
     let left = line_stretches(lines, high, taken)
     left.reverse()
     let out: Vec<NumberTable> = []
@@ -324,14 +383,16 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             if cuts_text(state, r) { has_text_columns = true }
             continue
         }
-        let used: Set<u64> = Set.new()
-        for i in t.text_item_indices { used.insert(i) }
         small.push(r.columns == 2 && r.rows.len() <= LEFT_FEW_ROWS)
-        out.push(NumberTable { top: (t.bbox ?? Rect {}).y, block: t, words: r.words.clone(), items: used })
+        out.push(found_table(t, r))
     }
-    if !has_text_columns { return out }
+    if !has_text_columns {
+        out.append_move(forms)
+        return out
+    }
     let kept: Vec<NumberTable> = []
     for k in 0..out.len() { if !small[k] { kept.push(out[k].clone()) } }
+    kept.append_move(forms)
     kept
 }
 
