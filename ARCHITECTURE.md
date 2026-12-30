@@ -184,7 +184,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Pages that PDFium can't draw for OCR | `page_drawing.blood`, `program/draw_guard.blood` |
 | Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
-| OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood`, `ocr_nano.blood` with `nano_*.blood` |
+| OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood` and `request_pace.blood`, ours: how many pages a server gets at once (`native/heap.c` has large blocks of memory given back meanwhile), `ocr_nano.blood` with `nano_*.blood` |
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood` |
 | Markdown text | `inline.blood`, `paragraphs.blood`, `headings.blood`, `lists.blood`, `running_lines.blood`, `horizontal_rules.blood`, `code_*.blood`, `typewritten.blood` |
 | Blocks of a page | `block_types.blood`, `block_passes.blood` |

@@ -1,0 +1,116 @@
+/// This port's.
+namespace bloodparse;
+
+const SECOND: u64 = 1000000000
+
+/// Has a server answer a round of pages, each after `seconds`. Gives the number after that.
+priv fn RequestPace.after_round(mut p: RequestPace, mut clock: u64, seconds: [f64]) -> u64 {
+    let sent = clock
+    for s in seconds {
+        let end = sent + (s * SECOND.to_f64()).to_u64()
+        clock = std.num.max(clock, end)
+        p.answered(sent, end)
+    }
+    clock += 1
+    p.now
+}
+
+test "the number doubles while the server answers as fast as before" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    assert p.after_round(mut clock, [1.0, 1.0]) == 3
+    assert p.after_round(mut clock, [1.1]) == 6
+    assert p.after_round(mut clock, Vec.filled<f64>(6, 1.2)) == 12
+    assert p.after_round(mut clock, Vec.filled<f64>(12, 1.4)) == 24
+    assert p.after_round(mut clock, Vec.filled<f64>(24, 1.0)) == 32
+    assert p.after_round(mut clock, Vec.filled<f64>(32, 1.0)) == 32
+}
+
+test "one core begins with one page, and needs three answers too" {
+    let (p, clock) = (RequestPace.new(1, 32), 0u64)
+    assert p.after_round(mut clock, [0.1, 1.0]) == 1
+    assert p.after_round(mut clock, [1.0]) == 2
+}
+
+test "a server that reads one page after the other gets the usual number again, for good" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    assert p.after_round(mut clock, [1.0, 2.0, 3.0]) == 6
+    assert p.after_round(mut clock, [4.0, 5.0, 6.0, 6.0, 6.0, 6.0]) == 3
+    for _ in 0..5u64 { assert p.after_round(mut clock, [3.0, 3.0, 3.0]) == 3 }
+}
+
+test "a server that takes long never gets more" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    for _ in 0..5u64 { assert p.after_round(mut clock, [8.0, 16.0, 24.0]) == 3 }
+}
+
+test "single slow pages don't count" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    assert p.after_round(mut clock, [0.3, 0.3, 2.0]) == 6
+    assert p.after_round(mut clock, [0.3, 2.0, 0.3, 0.3, 0.3, 0.3]) == 12
+}
+
+test "after refusals the number is what it was before, for good" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    let _ = p.after_round(mut clock, [1.0, 1.0, 1.0])
+    assert p.after_round(mut clock, Vec.filled<f64>(6, 1.0)) == 12
+    let sent = clock
+    // many of the same moment count once
+    for _ in 0..5u64 { p.failed(sent, sent + 10) }
+    assert p.now == 6
+    clock += 20
+    for _ in 0..5u64 { assert p.after_round(mut clock, Vec.filled<f64>(6, 1.0)) == 6 }
+    p.failed(clock, clock)
+    p.failed(clock + 1, clock + 1)
+    assert p.now == 3 && p.most == 3
+}
+
+test "a page is sent again soon only if it was more than the usual number" {
+    let (p, clock) = (RequestPace.new(3, 32), 0u64)
+    assert p.soon().is_none()
+    let _ = p.after_round(mut clock, [1.0, 1.0, 1.0])
+    assert p.soon() == .Some(1250)
+    p.failed(clock, clock)
+    assert p.soon().is_none()
+}
+
+/// How many requests wait when there is no more memory for another picture.
+priv fn most_waiting(usual: u64, picture: u64, request: u64) -> u64 {
+    let p = RequestPace.new(usual, 32)
+    assert !p.has_room()
+    let n: u64 = 0
+    while n < 1000 && (n == 0 || p.has_room()) {
+        p.add_picture(picture)
+        p.add_request(picture, request)
+        n += 1
+    }
+    n
+}
+
+test "requests take no more memory than LiteParse's way with its number" {
+    for usual in [1u64, 3, 15] {
+        for (picture, request) in [(6300000u64, 1400000u64), (6300000, 100000), (6300000, 6300000), (30000000, 9000000)] {
+            let n = most_waiting(usual, picture, request)
+            // the last picture was drawn while the others waited
+            let had = (usual - 1) * (picture + 4 * request) + std.num.max(picture / 3 * 8, picture + 4 * request)
+            assert n == 1 || 5 * (n - 1) * request + std.num.max(picture / 3 * 4, picture + 2 * request) <= had
+        }
+    }
+    // dense scans, and pages with little on them
+    assert most_waiting(1, 6300000, 1400000) == 2 && most_waiting(3, 6300000, 1400000) == 5
+    assert most_waiting(1, 6300000, 40000) >= 32
+}
+
+test "pictures that aren't requests yet count, and what is answered doesn't" {
+    let p = RequestPace.new(1, 32)
+    p.add_picture(6000000)
+    p.add_request(6000000, 100000)
+    assert p.has_room()
+    p.add_picture(6000000)
+    p.add_picture(6000000)
+    assert !p.has_room()
+    p.add_request(6000000, 100000)
+    p.add_request(6000000, 100000)
+    assert p.has_room() && p.drawn == 0 && p.waiting == 300000
+    p.end_request(300000)
+    assert p.waiting == 0
+}

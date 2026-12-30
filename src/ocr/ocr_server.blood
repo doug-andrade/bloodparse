@@ -25,6 +25,8 @@ pub struct OcrServer {
     url: str
     headers: Vec<HttpHeader> = []
     retry: OcrRetryConfig = OcrRetryConfig {}
+    /// Where the caller didn't say how many pages to send at once, LiteParse's number, to begin with (request_pace.blood).
+    grows_from: Option<u64> = .None
 }
 
 /// How soon a request that failed is worth another try.
@@ -52,6 +54,8 @@ pub struct OcrServerHealth {
     /// When the refusals began and when the last one was, by the program's clock; `NEVER` before the first.
     refused_since: std.sync.Atomic<u64>
     refused_last: std.sync.Atomic<u64>
+    /// How many pages at once the server kept up with in the files before.
+    most_at_once: std.sync.Atomic<u64>
 }
 
 priv const NEVER: u64 = 18446744073709551615
@@ -64,7 +68,7 @@ priv const GIVE_UP_AFTER_NS: u64 = 300000000000
 priv const REFUSALS_APART_NS: u64 = 30000000000
 
 pub fn OcrServerHealth.new() -> OcrServerHealth {
-    OcrServerHealth { seen: std.sync.Atomic.new(false), refused_since: std.sync.Atomic.new(NEVER), refused_last: std.sync.Atomic.new(NEVER) }
+    OcrServerHealth { seen: std.sync.Atomic.new(false), refused_since: std.sync.Atomic.new(NEVER), refused_last: std.sync.Atomic.new(NEVER), most_at_once: std.sync.Atomic.new(MOST_REQUESTS_AT_ONCE) }
 }
 
 /// Notes how a request ended.
@@ -89,18 +93,60 @@ fn OcrServerHealth.is_given_up(h: OcrServerHealth) -> bool {
 /// How many redirects are followed, as `reqwest` does by default.
 priv const MAX_REDIRECTS: u64 = 10
 
+priv fn pace_for(server: OcrServer, health: OcrServerHealth) -> std.sync.Mutex<RequestPace> {
+    std.sync.Mutex.new<RequestPace>(RequestPace.new(server.grows_from ?? 1, health.most_at_once.load(.SeqCst)))
+}
+
 /// Has the server at `server.url` read the pages.
 pub layer OcrEngine.Server(move server: OcrServer, health: OcrServerHealth): OcrEngine needs { http.Client, std.tasks.Tasks, std.sys.Clock } {
+    let pace: std.sync.Mutex<RequestPace> = pace_for(server, health);
     fn waits_elsewhere() -> bool { true }
+    fn grows() -> bool { server.grows_from.is_some() }
+    fn at_once() -> u64 { pace.with { mut p => p.now } }
+    fn has_room() -> bool { pace.with { mut p => p.has_room() } }
+    fn has_room_soon() -> bool { pace.with { mut p => p.drawn > 0 } }
+    fn picture_drawn(bytes: u64) { pace.with { mut p => p.add_picture(bytes) } }
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } { ask_server(server, health, image, options)? }
     fn recognize_last(move image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
-        let request = page_request(server, image, options)?
+        let size = image.data.len()
+        let made = try page_request(server, image, options)
+        let bytes = if made is .Ok(r) { r.sent.body.len() } else { 0 }
+        pace.with { mut p => p.add_request(size, bytes) }
+        defer pace.with { mut p => p.end_request(bytes) }
+        let request = made?
         // the server can take seconds, and the picture is several times as large as the request
         image.data = []
         // else each thread's share of the heap keeps the room of a picture until the end
         let _ = std.mem.trim_heap()
-        send_page(server, health, request)?
+        if server.grows_from.is_none() { return send_page(server, health, request)? }
+        send_at_pace(server, health, pace, request)?
     }
+}
+
+/// The same as `send_page` where the program chooses how many pages to send at once. `pace` learns from the first attempt.
+priv fn send_at_pace(server: OcrServer, health: OcrServerHealth, pace: std.sync.Mutex<RequestPace>, request: PageRequest) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
+    let sent = std.sys.Clock.now()
+    let soon = pace.with { mut p => p.soon() }
+    let failure = match (try send_after(0, health, request)) {
+        .Ok(body) => {
+            let now = std.sys.Clock.now()
+            pace.with { mut p => p.answered(sent, now) }
+            health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
+            return read_server_answer(body)?
+        }
+        .Err(e) => e
+    }
+    if failure.wait != .Never {
+        let now = std.sys.Clock.now()
+        pace.with { mut p => p.failed(sent, now) }
+        health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
+        if soon is .Some(ms) && !failure.refused {
+            // that the server had no room for one more says nothing of the page, which still gets all its attempts
+            try { std.tasks.sleep(std.time.millis(ms.to_i64()))? } catch { _ => fail OcrFailure { message: failure.message.clone() } }
+            return send_page(server, health, request)?
+        }
+    }
+    read_server_answer(send_with_retries(server.retry, health, request, .Some(failure))?)?
 }
 
 priv fn ask_server(server: OcrServer, health: OcrServerHealth, image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
@@ -116,7 +162,10 @@ priv fn page_request(server: OcrServer, image: OcrPixels, options: OcrOptions) -
 }
 
 priv fn send_page(server: OcrServer, health: OcrServerHealth, request: PageRequest) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
-    let raw = send_with_retries(server.retry, health, request)?
+    read_server_answer(send_with_retries(server.retry, health, request, .None)?)?
+}
+
+priv fn read_server_answer(raw: str) -> Vec<OcrResult> fails { OcrFailure } {
     try { read_ocr_answer(raw)? } catch {
         e => fail OcrFailure { message: "OCR server returned unparseable response: ${e.message}; body starts: ${first_chars(raw, 200)}" }
     }
@@ -128,14 +177,17 @@ priv fn first_chars(s: str, n: u64) -> str {
 }
 
 /// Sends the request until there is an answer, or a failure that another try wouldn't change. Once `health` has given up
-/// on the server, a refusal is such a failure.
-priv fn send_with_retries(retry: OcrRetryConfig, health: OcrServerHealth, request: PageRequest) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
+/// on the server, a refusal is such a failure. `before` is the failure of a first attempt that was made already.
+priv fn send_with_retries(retry: OcrRetryConfig, health: OcrServerHealth, request: PageRequest, move before: Option<RequestFailure>) -> str needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
     let attempts = std.num.max(retry.max_attempts, 1u64)
     let attempt: u64 = 1
     while true {
-        let failure = match (try send_hedged(retry.hedge_delays_ms, health, request)) {
-            .Ok(body) => { return body }
-            .Err(e) => e
+        let failure = match move before.take() {
+            .Some(e) => e
+            .None => match (try send_hedged(retry.hedge_delays_ms, health, request)) {
+                .Ok(body) => { return body }
+                .Err(e) => e
+            }
         }
         if attempt >= attempts || failure.wait == .Never || (failure.refused && health.is_given_up()) { fail OcrFailure { message: failure.message.clone() } }
         let pause = retry_wait(retry, failure.wait, attempt) + jitter(retry.jitter_ms)
