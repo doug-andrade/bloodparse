@@ -439,7 +439,10 @@ test "a line that no cell of a drawn table took keeps its item" {
             lines.push(note)
         }
     }
-    let blocks = default_blocks(page_with_rules(lines, drawn_grid([50.0, 150.0, 250.0, 350.0], ys)))
+    let page = page_with_rules(lines, drawn_grid([50.0, 150.0, 250.0, 350.0], ys))
+    // ours has it in the cell that it reaches into
+    assert (default_blocks(page.clone()).any { b => b.block is .Table { rows, .. } && rows[0][0].text == "Bolt Overhanging" })
+    let blocks = old_blocks(page)
     assert table_blocks(blocks) == 1
     assert blocks.any { b => b.block is .Paragraph { text, .. } && text == "Overhanging" && b.text_item_indices == [99] }
 }

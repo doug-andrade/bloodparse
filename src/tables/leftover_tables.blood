@@ -475,6 +475,7 @@ priv fn is_long_lines(lines: Vec<Vec<TextPiece>>, s: LineStretch, high: f32) -> 
 
 /// Where pieces of text start below each other, with their widest, how many words they have, how many pairs of them follow each other,
 /// how many of these are lines of one text, and the last piece: its height, whether text goes on after it, and its width.
+@derive(Copy)
 priv struct TextColumn { x: f32, widest: f32, words: u64, pairs: u64, flows: u64, mid: f32, is_open: bool, width: f32 }
 
 /// Whether these lines are an index, or most of their words are in two or more columns of running text: there most lines are as long as any and end without a
@@ -566,7 +567,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         let joined: Vec<LineStretch> = []
         for s in left {
             let n = joined.len()
-            if n > 0 && has_known(lines, s, known) && (has_known(lines, joined[n - 1], known) || lines[joined[n - 1].to - 1].len() > 3) && s.from <= joined[n - 1].to { joined[n - 1].to = s.to } else { joined.push(s.clone()) }
+            if n > 0 && has_known(lines, s, known) && (has_known(lines, joined[n - 1], known) || lines[joined[n - 1].to - 1].len() > 3) && s.from <= joined[n - 1].to { joined[n - 1].to = s.to } else { joined.push(s) }
         }
         left = joined
     }

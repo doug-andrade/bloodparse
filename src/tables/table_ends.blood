@@ -8,6 +8,7 @@ const EDGE_SLACK: f32 = 1.5
 const NEXT_ROW_STEP: f32 = 1.3
 
 /// The edges of the cells in a column.
+@derive(Copy)
 priv struct CellEdges { left: f32, right: f32 }
 
 /// Adds the rows right below the tables in `found` that have a cell in each of their columns, at the same edges.
