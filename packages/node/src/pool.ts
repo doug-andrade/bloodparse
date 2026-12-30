@@ -1,5 +1,5 @@
 // Keeps some programs running. Ported from LiteParse packages/node/src/pool.ts. Not public; use
-// `new LiteParse({ poolSize, parseTimeoutMs })`.
+// `new BloodParse({ poolSize, parseTimeoutMs })`.
 
 import type { EngineConfig } from "./config.js";
 import { Engine, EngineStopped, type Answer, type EngineRequest } from "./engine.js";

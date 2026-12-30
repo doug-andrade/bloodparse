@@ -80,6 +80,38 @@ if you changed what they use. After a change to a `package.blood` or to names th
 Keep a pull request to one subject, and add a line to [CHANGELOG.md](CHANGELOG.md) if a user would notice the change. You may
 use AI tools; much of bloodparse was written with one. You answer for what you send, so read it and test it first.
 
+## Give it a title
+Write the title of a pull request as `type(part): what changed`. It becomes the title of the commit on `main`, and a check looks at it.
+
+- `perf(pdf): read manuals over 8 MB with our own reader`
+- `fix(office): stop LibreOffice when bloodparse is stopped as it starts`
+- `docs: say which macOS versions were tried`
+
+**Types:** `feat` (something new), `fix` (something was wrong), `perf` (less time, memory or size, with the same output), `refactor`
+(other code that does the same), `test`, `docs`, `ci` and `chore` (anything else, such as a new version of a dependency).
+
+**Parts:**
+
+| part | what it is |
+|---|---|
+| `pdf` | reading and drawing PDFs: `src/pdf`, `src/reader`, `src/render`, `src/text` |
+| `office` | Word, Excel and PowerPoint files, also through LibreOffice |
+| `ocr` | all OCR engines, and which pages need them |
+| `tables` | finding and reading tables, with the table models |
+| `layout` | lines, columns, blocks and reading order |
+| `markdown` | Markdown output, with math |
+| `cli` | the `bloodparse` command: `program` |
+| `python`, `node`, `wasm` | that package |
+| `packages` | several packages, the Blood package, Homebrew and the install script |
+
+Leave the part out if none fits or the change is in several: `feat: warn when reading stops at the page limit`.
+
+After the colon, say exactly what is different now, in a few words that start with a verb, without a full stop. "Fix bug" or
+"improvements" tells nobody anything.
+
+If code or commands that worked before stop working, add a line to the description that starts with `Breaking:` and says what
+to do instead.
+
 ## Licence
 bloodparse is under [Apache-2.0](LICENSE). As section 5 of it says, what you send is under the same licence. There is no
 other agreement to sign.

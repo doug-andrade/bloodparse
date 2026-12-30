@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import init, { initSync, LiteParse, ParseSession, searchItems } from "bloodparse-wasm";
+import init, { BloodParse, initSync, LiteParse, ParseSession, searchItems } from "bloodparse-wasm";
 import { request, trapReason } from "./module.js";
 
 const fixture = (name) => new Uint8Array(readFileSync(new URL(`../../fixtures/${name}.pdf`, import.meta.url)));
@@ -19,6 +19,11 @@ test("needs init first", async () => {
   await init();
   assert.equal((await new LiteParse().parse(sample)).pages[0].pageNum, 1);
   assert.ok(initSync(new Uint8Array(0)) instanceof WebAssembly.Module, "a second time does nothing");
+});
+
+test("LiteParse is the same class as BloodParse", () => {
+  assert.equal(LiteParse, BloodParse);
+  assert.equal(BloodParse.name, "BloodParse");
 });
 
 test("options", () => {

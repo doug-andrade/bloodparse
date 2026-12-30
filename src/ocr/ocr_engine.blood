@@ -14,6 +14,8 @@ pub struct OcrOptions {
     tiling: bool = false
     /// The page has text of its own, which was painted over in the picture.
     native_text: bool = false
+    /// Text of the page that stays beside what is read. An engine may leave out lines under it.
+    staying: StayingText = StayingText {}
 }
 
 /// Why an engine could not read a page.
@@ -29,6 +31,19 @@ pub shareable service OcrEngine {
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure };
     /// The same, for a caller that has more pages: what takes long to start may stay in `kept` for its next call.
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } { OcrEngine.recognize(image, options)? }
+    /// The same for the last use of a picture, which the engine can let go of before it is done.
+    fn recognize_last(move image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } { OcrEngine.recognize_next(image, options, mut kept)? }
+    /// Whether it mostly waits for another computer. The next picture is drawn meanwhile, and none is kept while it waits.
+    fn waits_elsewhere() -> bool { false }
+    /// Whether it says itself how many pages to have read at once, if it is more than the configuration's number.
+    fn grows() -> bool { false }
+    /// That number now, and whether there is memory for one more picture.
+    fn at_once() -> u64 { 1 }
+    fn has_room() -> bool { true }
+    /// Whether that can change without an answer: a picture is about to become a request, which is smaller.
+    fn has_room_soon() -> bool { false }
+    /// A picture of so many bytes goes to `recognize_last`.
+    fn picture_drawn(_bytes: u64) {}
     /// Closes what is in `kept`. The caller of `recognize_next` calls it after the last page, also when one failed.
     fn close_kept(mut _kept: OcrKept) {}
 }
@@ -89,13 +104,14 @@ struct OcrPage {
 }
 
 /// Has the engine read the pages that `next` gives, at most `workers` at once. `next` answers `.None` after the last
-/// one. A page is only rendered when it can be sent right away, always by the calling thread, as PDFium allows no
-/// other. The outcomes are in the order the pages were sent, whichever was read first. A page the engine fails on
-/// doesn't stop the others.
+/// one. A page is rendered when it can be sent right away, or when at most `ahead` pictures then wait for that, always by
+/// the calling thread, as PDFium allows no other. The outcomes are in the order the pages were sent, whichever was read
+/// first. A page the engine fails on doesn't stop the others.
+/// With `grows` there can be more than `workers`, as many as the engine says.
 /// Before each wait for an answer, `next` is called with false: it must give no page then, but can use the time.
 /// Inlined, as Blood otherwise refuses a `next` that uses PDFium: it can't tell that no task runs it.
 @inline
-fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
+fn run_ocr(workers: u64, ahead: u64, grows: bool, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
     let jobs: std.sync.Channel<OcrJob> = std.sync.Channel.unbounded<OcrJob>()
     defer { jobs.release() }
     let finished: std.sync.Channel<OcrAnswer> = std.sync.Channel.unbounded<OcrAnswer>()
@@ -111,7 +127,10 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
                 record_answer(mut outcomes, move a)
                 running -= 1
             }
-            let can_send = more && running < workers
+            let at_once = if grows { std.num.max(OcrEngine.at_once(), workers) } else { workers }
+            // tasks from before the number fell would send the picture that is ahead
+            let most = if tasks.len_linear() > at_once { at_once } else { at_once + ahead }
+            let can_send = more && (running < workers || (running < most && (!grows || OcrEngine.has_room())))
             let found = match move next(can_send) {
                 .Ok(p) => p
                 .Err(e) => {
@@ -121,6 +140,7 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
             }
             if !can_send {
                 if running == 0 { break }
+                if grows && more && running < most && OcrEngine.has_room_soon() && (try std.tasks.sleep(std.time.millis(2))) is .Ok(_) { continue }
                 let answer: Option<OcrAnswer> = try finished.recv()
                 if answer is .Some(a) { record_answer(mut outcomes, move a) }
                 running -= 1
@@ -130,10 +150,11 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
                 more = false
                 continue
             }
+            if grows { OcrEngine.picture_drawn(page.image.data.len()) }
             let _ = jobs.send(OcrJob { order: outcomes.len(), image: page.image, options: page.options, clear: page.clear })
             outcomes.push(page.outcome)
             running += 1
-            if tasks.len_linear() < running {
+            if tasks.len_linear() < std.num.min(running, at_once) {
                 let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_jobs(jobs, finished) }
                 tasks.push_linear(move t)
             }
@@ -173,11 +194,11 @@ priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngi
         if c.alone { return OcrAnswer { order: j.order, read: .Ok([]), kept: true } }
         if c.masked { mask_native_text(mut j.image, c.page) }
         j.options.native_text = true
-        let read = try OcrEngine.recognize_next(j.image, j.options, mut kept)
+        let read = try OcrEngine.recognize_last(move j.image, j.options, mut kept)
         if read is .Ok(all) { read = .Ok(all.filter { r => adds_to_clear_text(r) }) }
         return OcrAnswer { order: j.order, read, kept: true }
     }
-    OcrAnswer { order: j.order, read: try OcrEngine.recognize_next(j.image, j.options, mut kept) }
+    OcrAnswer { order: j.order, read: try OcrEngine.recognize_last(move j.image, j.options, mut kept) }
 }
 
 /// Reads the pages of the PDF that need OCR. `pages` are the same pages as they were extracted, and
@@ -194,7 +215,11 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
     let workers = std.num.max(std.num.min(config.ocr_workers(std.tasks.Tasks.width()), most), 1u64)
     let at: u64 = 0
     let same = SamePictures {}
-    let outcomes = run_ocr(workers) { can_send =>
+    // The next picture is ready when an answer comes. Not with a table model, whose pictures are drawn between these: what
+    // PDFium drew before changes a picture a little. And not with one worker, as that would take more memory.
+    let grows = OcrEngine.grows() && inputs.is_empty()
+    let ahead: u64 = if OcrEngine.waits_elsewhere() && inputs.is_empty() && (workers > 1 || grows) { 1 } else { 0 }
+    let outcomes = run_ocr(workers, ahead, grows) { can_send =>
         if can_send {
             try next_new_page(input, pages, mut at, flattened, known, config, options, mut same)
         } else { try add_passed_pictures(input, pages, at, config, mut inputs) }
@@ -379,12 +404,14 @@ priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageCo
         let text = Page { page_number: page.page_number, page_width: page.page_width, page_height: page.page_height, text_items: page.text_items.clone() }
         clear = .Some(ClearText { page: text, sample, alone, masked: garbled_scope(page) is .None })
     }
+    // only the engine that is built in leaves lines out
+    let staying = if options.keep_good_text && !replace_native { staying_text(page, has_native_text, image.dpi) } else { StayingText {} }
     let request_fields = options.request_fields.clone()
     if options.page_request_fields.get_view("${page.page_number}") is .Some(own) {
         for name in own.keys() { request_fields.insert(name.clone(), own.lookup(name) ?? "") }
     }
     .Some(OcrPage {
-        options: OcrOptions { language: options.language.clone(), dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native }
+        options: OcrOptions { language: options.language.clone(), dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native, staying }
         // nothing uses `image_rects` here
         outcome: PageOcrOutcome { page_number: page.page_number, dpi: image.dpi, has_native_text, replace_native, covered }
         image

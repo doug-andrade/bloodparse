@@ -63,7 +63,7 @@ priv struct JsonResult {
     pages: Vec<JsonPage>
     outline: Vec<OutlineTarget>
     @std.Json(omit_empty) page_errors: Vec<PageError>
-    /// Only for damaged files. LiteParse has no such thing.
+    /// Only where text may be missing: see `ParseWarning`. LiteParse has no such thing.
     @std.Json(omit_empty) warnings: Vec<ParseWarning>
     @std.Json(omit_empty) images: Vec<JsonImage>
     /// Only written when there are any.

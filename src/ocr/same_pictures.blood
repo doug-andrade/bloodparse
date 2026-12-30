@@ -18,8 +18,8 @@ struct SamePictures {
 
 /// Whether a page has to be sent. If one with the same picture was, this one gets its results later.
 fn SamePictures.is_new(mut s: SamePictures, p: OcrPage) -> bool {
-    // of such a page, the engine may read only a part
-    if p.clear.is_some() { return true }
+    // of such pages, the engine may read only a part
+    if p.clear.is_some() || !p.options.staying.boxes.is_empty() { return true }
     let i = p.image
     let hash = (std.hash.xxh64(i.data, 0), std.hash.xxh64(i.data, 1))
     let key = PictureKey { hash, width: i.width, height: i.height, grayscale: i.grayscale, dpi: i.dpi.to_bits(), native_text: p.options.native_text }

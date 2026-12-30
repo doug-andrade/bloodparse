@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inspect } from "node:util";
 import { LiteParse } from "bloodparse";
 import { expected, FIXTURES, noProgramLeft, pdf, programs, PUNCTUATION, QUIET } from "./support/shared.mjs";
 
@@ -46,6 +47,31 @@ for (const name of NAMES) {
     );
   });
 }
+
+test("text items are read when somebody asks for them", async () => {
+  const parser = new LiteParse({ ...QUIET, outputFormat: "markdown" });
+  const unread = async () => (await parser.parse(pdf("sample"))).pages[0];
+  const { textItems, ...rest } = await unread();
+  const page = { ...rest, textItems };
+  assert.ok(textItems[0].words.length > 0);
+  assert.deepEqual(await unread(), page);
+  assert.deepEqual(page, await unread());
+  assert.deepEqual(Object.keys(await unread()), Object.keys(await unread().then((p) => ({ ...p }))));
+  assert.deepEqual(JSON.parse(JSON.stringify(await unread())), JSON.parse(JSON.stringify(page)));
+  assert.deepEqual(structuredClone(await unread()), page);
+  assert.ok(!inspect(await unread(), { depth: 9 }).includes("Getter"));
+  const changed = await unread();
+  changed.textItems.pop();
+  assert.equal(changed.textItems.length, textItems.length - 1);
+  assert.deepEqual(Reflect.ownKeys(changed).filter((key) => typeof key === "symbol"), []);
+  const replaced = await unread();
+  replaced.textItems = [];
+  assert.deepEqual(Object.getOwnPropertyDescriptor(replaced, "textItems").value, []);
+  const frozen = Object.freeze(await unread());
+  assert.throws(() => (frozen.textItems = []), TypeError);
+  assert.deepEqual(frozen.textItems, textItems);
+  assert.equal(frozen.textItems, frozen.textItems);
+});
 
 test("returns the document outline for paths, bytes and selected pages", async () => {
   const fixture = pdf("outline");
@@ -109,6 +135,25 @@ test("a damaged file has warnings", async () => {
   const warnings = [];
   for await (const batch of parser.parseBatches(cut, { batchSize: 1 })) warnings.push(batch.result.warnings);
   assert.deepEqual(warnings, [[], result.warnings]);
+});
+
+test("a document longer than the limit has a warning", async () => {
+  const count = 1002;
+  const kids = Array.from({ length: count }, (_, n) => `${n + 3} 0 R`).join(" ");
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${count} >>`];
+  for (let n = 0; n < count; n++) objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>");
+  let data = "%PDF-1.7\n";
+  let table = "0000000000 65535 f \n";
+  objects.forEach((text, n) => {
+    table += `${String(data.length).padStart(10, "0")} 00000 n \n`;
+    data += `${n + 1} 0 obj\n${text}\nendobj\n`;
+  });
+  const size = objects.length + 1;
+  data += `xref\n0 ${size}\n${table}trailer\n<< /Root 1 0 R /Size ${size} >>\nstartxref\n${data.length}\n%%EOF\n`;
+  const result = await new LiteParse(QUIET).parse(Buffer.from(data));
+  assert.deepEqual([result.pages.length, result.totalPages, result.warnings.length], [1000, count, 1]);
+  assert.match(result.warnings[0].message, /^only the first 1000 of 1002 pages were read\. --max-pages 1002 /);
+  assert.deepEqual((await new LiteParse({ ...QUIET, maxPages: count }).parse(Buffer.from(data))).warnings, []);
 });
 
 test("wrong batches are refused", async () => {

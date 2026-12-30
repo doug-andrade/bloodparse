@@ -67,10 +67,17 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
     let out = OfficeDocument {}
     let (hidden, missing) = (0u64, 0u64)
     for i in 0..slides.len() {
-        if out.pages.len() >= options.max_pages { break }
+        let is_past = out.pages.len() >= options.max_pages
+        // looking for hidden ones among the rest unpacks each, which a low limit is there to avoid
+        if is_past && !tells_of_limit(options.max_pages) { break }
         let t: Option<Vec<u8>> = .None
         let part = slides[i].clone() ?? ""
-        if !part.is_empty() { t = z.read_xml(d, part)? }
+        if !part.is_empty() {
+            let found = try z.read_xml(d, part)
+            // a slide past the last that is read is only counted, so nothing about it is an error
+            if is_past && found.is_err() { continue }
+            t = found?
+        }
         let .Some(slide) = t else {
             missing += 1
             continue
@@ -80,6 +87,7 @@ fn read_presentation(mut z: ZipPackage, d: [u8], main: str, s: [u8], options: Of
             hidden += 1
             continue
         }
+        if is_past { continue }
         let content = read_slide(mut r, mut z, d, part, slide, i + 1, people)?
         out.pages.push(OfficePage { content })
     }

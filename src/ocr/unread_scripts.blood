@@ -16,22 +16,8 @@ const UNREAD_ONE_SCRIPT: f32 = 0.8
 /// Which of the items that `scope` drops are text in a script that `read`, given with their boxes on the page, didn't
 /// read. Empty if there are none.
 fn unread_script_items(items: Vec<TextItem>, scope: GarbledScope, read: Vec<(Rect, OcrResult)>) -> Vec<bool> {
-    let other = Vec.filled(items.len(), false)
-    let (letters, visible, lost) = (0u64, 0u64, 0u64)
-    let scripts = ScriptCounts {}
-    for i in 0..items.len() {
-        let cs = to_chars(items[i].text)
-        if !is_in_other_script(cs) || !(is_unusable_native(items[i]) || scope.has(items[i].font_name)) { continue }
-        for c in cs { if other_script_letters([c]) == 1 { scripts.add(script_of(c)) } }
-        other[i] = true
-        letters += other_script_letters(cs)
-        visible += count_visible(cs)
-        lost += count_of(cs, 0xFFFD)
-    }
-    if letters < UNREAD_MIN_LETTERS || letters < lost { return [] }
-    let most: u64 = 0
-    for c in scripts.counts { most = std.num.max(most, c.1) }
-    if most.to_f32() < letters.to_f32() * UNREAD_ONE_SCRIPT { return [] }
+    let (other, visible) = other_script_items(items, scope)
+    if other.is_empty() { return [] }
     let (chars, sure, latin, foreign) = (0u64, 0u64, 0u64, 0u64)
     for r in read {
         let over: Option<u64> = .None
@@ -54,6 +40,31 @@ fn unread_script_items(items: Vec<TextItem>, scope: GarbledScope, read: Vec<(Rec
     // the engine knows other scripts, or the letters on the page are Latin
     if foreign > latin || (sure * 2 >= chars && sure * 4 >= visible) { return [] }
     other
+}
+
+/// Whether what is read decides if text in another script stays on the page.
+fn may_have_unread_script(items: Vec<TextItem>, scope: GarbledScope) -> bool { !other_script_items(items, scope).0.is_empty() }
+
+/// Which of the items that `scope` drops are text in another script, and how many characters they have. Empty if there
+/// are none, or too few.
+priv fn other_script_items(items: Vec<TextItem>, scope: GarbledScope) -> (Vec<bool>, u64) {
+    let other = Vec.filled(items.len(), false)
+    let (letters, visible, lost) = (0u64, 0u64, 0u64)
+    let scripts = ScriptCounts {}
+    for i in 0..items.len() {
+        let cs = to_chars(items[i].text)
+        if !is_in_other_script(cs) || !(is_unusable_native(items[i]) || scope.has(items[i].font_name)) { continue }
+        for c in cs { if other_script_letters([c]) == 1 { scripts.add(script_of(c)) } }
+        other[i] = true
+        letters += other_script_letters(cs)
+        visible += count_visible(cs)
+        lost += count_of(cs, 0xFFFD)
+    }
+    if letters < UNREAD_MIN_LETTERS || letters < lost { return ([], 0) }
+    let most: u64 = 0
+    for c in scripts.counts { most = std.num.max(most, c.1) }
+    if most.to_f32() < letters.to_f32() * UNREAD_ONE_SCRIPT { return ([], 0) }
+    (move other, visible)
 }
 
 /// Whether a good part of the letters are of other scripts than Latin, two of them side by side.

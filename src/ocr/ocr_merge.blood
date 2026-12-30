@@ -126,7 +126,7 @@ priv fn merge_page(mut page: Page, o: PageOcrOutcome, emit_words: bool) {
         let own = page.text_items.view_of()[..native]
         if partial {
             if native_width_coverage(own, box) >= PARTIAL_NATIVE_COVERAGE { continue }
-        } else if overlaps_existing_text(own, box, 2.0) { continue }
+        } else if overlaps_existing_text(own, box, TOUCHING) { continue }
         let text = clean_ocr_text(r.text)
         if text.is_empty() { continue }
         if partial {
@@ -174,10 +174,67 @@ priv fn drop_unusable_text(mut page: Page, scope: GarbledScope, unread: Vec<bool
             false
         }
         .Fonts(fonts) => {
-            page.text_items.retain { it => !fonts.contains(it.font_name) && !is_unusable_native(it) }
+            page.text_items.retain { it => !is_lost(it, fonts) }
             true
         }
     }
+}
+
+/// Whether an item goes when text in `fonts` does.
+priv fn is_lost(it: TextItem, fonts: Vec<Option<str>>) -> bool { fonts.contains(it.font_name) || is_unusable_native(it) }
+
+/// How near to the page's own text a reading is dropped, in points, where that text wasn't painted over.
+priv const TOUCHING: f32 = 2.0
+
+/// The text that a page keeps although it is in the picture for OCR. The merge drops what is read in most lines with such
+/// text, so those needn't be read.
+pub struct StayingText {
+    /// Left, top, right and bottom of each piece, in pixels of the picture.
+    boxes: Vec<[f32; 4]> = []
+    /// How many characters it has.
+    letters: u64 = 0
+    /// The merge drops readings less than this many pixels away from a piece (`overlaps_existing_text`). On a page that loses
+    /// only some fonts it is `.None`, and those go for which pieces on their line cover half of the width
+    /// (`native_width_coverage`).
+    reach: Option<f32> = .None
+}
+
+/// Empty for a page whose text was painted over or goes, and where what the merge does with one reading may depend on all
+/// the others.
+fn staying_text(page: Page, has_native_text: bool, dpi: f32) -> StayingText {
+    let k = dpi / 72.0
+    let scope = garbled_scope(page)
+    let fonts: Vec<Option<str>> = []
+    let reach: Option<f32> = .None
+    match scope {
+        .WholePage => return StayingText {}
+        .None => {
+            if has_native_text { return StayingText {} }
+            reach = .Some(TOUCHING * k)
+        }
+        .Fonts(lost) => fonts = lost.clone()
+    }
+    if may_have_unread_script(page.text_items, scope) { return StayingText {} }
+    let out = StayingText { reach }
+    for it in page.text_items {
+        if is_lost(it, fonts) { continue }
+        out.letters += count_visible(to_chars(it.text))
+        if !is_oblique(it) { out.boxes.push([it.x * k, it.y * k, (it.x + it.width) * k, (it.y + it.height) * k]) }
+    }
+    out
+}
+
+/// Where as many characters as this are read, they outweigh the page's own, and the merge does otherwise.
+fn StayingText.most_letters(s: StayingText) -> i32 { (std.num.min(s.letters, 100000000u64) * 10).to_i32() }
+
+/// Whether the merge is certain to do with the readings `rest` what it would do if lines with up to `left_out` more
+/// characters were among them, all of which it drops.
+fn StayingText.outweighs(s: StayingText, rest: [OcrResult], left_out: u64) -> bool {
+    // no readings at all leave the page as it is
+    if rest.is_empty() { return false }
+    let read = left_out
+    for r in rest { read += count_visible(to_chars(r.text)) }
+    !is_outweighed(s.letters, read)
 }
 
 /// Whether the page has no text of its own, or hardly any beside what OCR read, such as a stamped page number.
@@ -187,8 +244,10 @@ priv fn is_mostly_ocr(page: Page, results: Vec<OcrResult>) -> bool {
     let (own, read) = (0u64, 0u64)
     for it in page.text_items { own += count_visible(to_chars(it.text)) }
     for r in results { read += count_visible(to_chars(r.text)) }
-    own * 10 <= read
+    is_outweighed(own, read)
 }
+
+priv fn is_outweighed(own: u64, read: u64) -> bool { own * 10 <= read }
 
 priv fn holds_middle(box: Rect, it: TextItem) -> bool {
     let (x, y) = (it.x + it.width / 2.0, it.y + it.height / 2.0)
