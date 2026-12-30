@@ -136,11 +136,13 @@ pub fn note_block(note: Cell) -> PositionedBlock {
 /// The tables of a region, and those that the learned model denies. `known` are those found while
 /// its rows were joined, if they were.
 priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, known: Option<Vec<TableRun>>) -> (Vec<TableRun>, Vec<TableRun>) {
-    if rules.new_tables { return ([], []) }
     let segs = rules.segs
     let ruled = detect_ruled_tables(lines, segs, page.page_width, page.page_height)
     let borderless: Vec<TableRun> = []
-    if known is .Some(runs) && (runs.all { r => r.start < r.end && r.end <= lines.len() }) {
+    if rules.new_tables {
+        // drawn lines that the other finders made nothing of
+        ruled.retain { r => (table_column_count(r.block) > 2 || (r.block is .Table { rows, .. } && rows.len() > 3) || r.block is .MergedTable { .. }) && !table_block_is_prose(r.block) }
+    } else if known is .Some(runs) && (runs.all { r => r.start < r.end && r.end <= lines.len() }) {
         borderless = runs.clone()
     } else {
         borderless = detect_tables_banded(lines, segs.hs, segs.raw_vs, page.page_height)
