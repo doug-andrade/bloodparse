@@ -438,6 +438,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
     of them
   - [x] Excel 97 to 2003 (`.xls`): the same as for `.xlsx`, but for descriptions of pictures. Tried on 403 files from Apache POI's
         tests: 382 are read, and the 21 others are damaged, protected or older
+  - [x] OpenDocument spreadsheets (`.ods`). Tried on 399 of those files, which LibreOffice saved as `.ods`
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,
       PDFium crashes on `jpx_numcomps.pdf` while it draws it for OCR, and takes longer than two minutes for
       `tiling-pattern-tiny-steps.pdf` and `tiling-pattern-tiny-steps-large.pdf`, in LiteParse too. The program then starts itself again

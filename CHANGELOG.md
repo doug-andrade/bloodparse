@@ -15,6 +15,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **RTF files are read directly for Markdown and text,** without LibreOffice, as `.docx` files are. Headings, lists with their numbers, tables,
   links, notes and comments are kept. A report of 2.9 MB takes 0.02 seconds in place of 7, and 12 MB in place of 237.
   `--office-reader libreoffice` gives what it gave before
+- **OpenDocument spreadsheets (`.ods`) are read directly for Markdown and text too.** One of 60,000 rows takes 0.2 seconds in place of 13,
+  and 48 MB in place of 325
 
 ## 0.1.2 - 2026-12-30
 
