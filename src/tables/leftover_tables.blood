@@ -9,8 +9,9 @@ const LEFT_LINE_STEP: f32 = 3.4
 const LEFT_WIDE_SPACE: f32 = 0.9
 /// How many lines with one part may stand between two with several.
 const LEFT_MOST_SINGLE: u64 = 4
-/// The most that such a table may cost for each line.
-const LEFT_LINE_COST: f32 = 2.6
+/// The most that such a table may cost for each line, and more for each column after the second, as a wide table has more empty cells.
+const LEFT_LINE_COST: f32 = 1.9
+const LEFT_COLUMN_COST: f32 = 0.3
 /// How wide a column of text is at least, in heights of the letters, and how many lines a usual cell of a table has at most.
 const WIDE_COLUMN: f32 = 9.0
 const MOST_LEFT_CELL_LINES: u64 = 8
@@ -78,13 +79,20 @@ priv fn ends_with_page(text: str) -> bool {
     words.len() > 1 && words[words.len() - 2].ends_with(",") && is_short_number(words[words.len() - 1])
 }
 
+/// Whether a word is a mail address, and no "@" on its own.
+priv fn has_address(word: str) -> bool {
+    let parts = word.split("@")
+    parts.len() == 2 && !parts[0].is_empty() && parts[1].contains(".")
+}
+
 /// Whether rows are something else than a table: authors beside each other, the ")" beside the names in old contracts, a list with its
 /// marks or numbers, references, or the same line again and again.
 priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
     let all = Vec.from_fn(columns) { c => c }
-    if (rows.any { row => (row.count { c => c.text.contains("@") }) > 1 }) { return true }
+    if (rows.any { row => (row.count { c => words_of(c.text).any { w => has_address(w) } }) > 1 }) { return true }
     if (all.any { k => (rows.count { row => row[k].text.starts_with(")") }) > 1 }) { return true }
     if (all.any { k => is_reference_list(rows.map { row => row[k].text.clone() }) }) { return true }
+    if counts_lines(rows, columns) { return true }
     if (rows.all { row => all.all { c => row[c].text == rows[0][c].text } }) { return true }
     // entries of an index in several columns
     if (all.count { c => (rows.count { row => is_entry(row[c].text) }) * 2 > rows.len() }) > 1 { return true }
@@ -96,41 +104,66 @@ priv fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
     marked * 2 >= rows.len()
 }
 
-/// Whether the columns are running text beside each other. There many cells end with a line as long as any, and many start with a
-/// small letter, as the text goes on in them. In a table a cell ends where its text does.
+/// Whether the columns are running text beside each other. There many cells end with a line as long as any and without a full stop,
+/// as the text goes on in the next row. In a table a cell ends where its text does.
 priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
-    let (cells, words, small, more) = (0u64, 0u64, 0u64, 0u64)
-    for row in r.rows { for x in row {
-        cells += 1
-        words += words_in_cell(x)
-        more += x.lines.len() - 1
-        if starts_lowercase(text_of_words(page.words, x.lines[0])) { small += 1 }
-    } }
-    let (ends, full, wide) = (0u64, 0u64, 0u64)
+    // in how many places text goes on over the end of a row, and in how many it could
+    let (flows, ends, wide) = (0u64, 0u64, 0u64)
+    let (cells, chars, small, more) = (0u64, 0u64, 0u64, 0u64)
     for c in 0..r.columns {
-        // how long the last line of each cell is
-        let last: Vec<f32> = []
         let widest = 0.0f32
-        for row in r.rows { for x in row { if x.from == c && x.to == c { for n in 0..x.lines.len() {
-            let box = box_of_words(page.words, x.lines[n])
-            widest = widest.max(box.right - box.left)
-            if n + 1 == x.lines.len() { last.push(box.right - box.left) }
-        } } } }
+        // the last line of each cell with its width
+        let last: Vec<(f32, str)> = []
+        for row in r.rows { for x in row { if x.from == c && x.to == c {
+            cells += 1
+            more += x.lines.len() - 1
+            for n in 0..x.lines.len() {
+                let box = box_of_words(page.words, x.lines[n])
+                let text = text_of_words(page.words, x.lines[n])
+                widest = widest.max(box.right - box.left)
+                chars += to_chars(text).len()
+                if n == 0 && starts_lowercase(text) { small += 1 }
+                if n + 1 == x.lines.len() { last.push((box.right - box.left, text)) }
+            }
+        } } }
         if widest < WIDE_COLUMN * r.high { continue }
         wide += 1
-        ends += last.len()
-        full += (last.count { w => w > 0.82 * widest })
+        for n in 1..last.len() {
+            ends += 1
+            if last[n - 1].0 > 0.8 * widest && !ends_a_part(last[n - 1].1) { flows += 1 }
+        }
     }
     if wide < 2 { return false }
-    let n = cells.to_f32()
-    let speaks = full.to_f32() / std.num.max(ends, 1).to_f32() + 0.4 * small.to_f32() / n + 0.25 * r.cost / r.lines.to_f32()
-    more > MOST_LEFT_CELL_LINES * cells || (words.to_f32() >= 5.5 * n && speaks >= 0.57)
+    if more > MOST_LEFT_CELL_LINES * cells { return true }
+    // a word has about six characters, also in writing without spaces
+    let words = chars.to_f32() / 6.0 / cells.to_f32()
+    let (share, line_cost) = (flows.to_f32() / std.num.max(ends, 1).to_f32(), r.cost / r.lines.to_f32())
+    (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.4) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
+}
+
+/// Whether a line ends a sentence or a part of one.
+priv fn ends_a_part(text: str) -> bool {
+    let cs = to_chars(text)
+    let e = cs[cs.len() - 1]
+    e == '.' || e == ':' || e == ';' || e == '!' || e == '?' || e == ')' || e == 0x3002
+}
+
+/// Whether a column counts the lines beside it, as in the manuscript of a paper.
+priv fn counts_lines(rows: Vec<Vec<Cell>>, columns: u64) -> bool {
+    (Vec.from_fn(columns) { c => c }).any { c =>
+        let numbers: Vec<u64> = []
+        for row in rows { if !is_blank(row[c].text) { numbers.push(std.num.parse_u64(row[c].text) ?? 0) } }
+        let steps: u64 = 0
+        for n in 1..numbers.len() { if numbers[n - 1] > 0 && numbers[n] == numbers[n - 1] + 1 { steps += 1 } }
+        // the rows of a table may be numbered too, from 1 on
+        numbers.len() > 2 && numbers[0] > 9 && 10 * steps >= 8 * (numbers.len() - 1)
+    }
 }
 
 /// Whether a reading is a table, by its cost and what it has.
 priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, least_columns: u64) -> bool {
     let full = r.rows.count { x => x.len() > 1 }
-    if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || r.cost > LEFT_LINE_COST * r.lines.to_f32() { return false }
+    if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || r.cost > (LEFT_LINE_COST + LEFT_COLUMN_COST * (r.columns - 2).to_f32()) * r.lines.to_f32() { return false }
     if 2 * full < r.rows.len() || takes_prose(page, r, []) || cuts_text(page, r) || parts_numbers(page, r) || is_other_text(rows, r.columns) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
     if table_block_is_prose(block) && is_columns_of_prose(block) { return false }

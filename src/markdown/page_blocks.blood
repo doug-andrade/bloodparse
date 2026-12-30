@@ -311,7 +311,14 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let parts = pages_of_words(words, page.page_width)
     let gutter = parts[0].gutter
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
-    if rules.new_tables { add_leftover_tables(mut found, page, parts) }
+    if rules.new_tables {
+        add_leftover_tables(mut found, page, parts)
+        // what is left after that, by the space between columns
+        let taken: Set<u64> = Set.new()
+        for t in found { for w in t.words { taken.insert(w) } }
+        let more = aligned_tables_of(parts).filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) }
+        found.append_move(more)
+    }
     let tables = std.mem.take(mut learned.found)
     let known_footers = footers.len()
     if !found.is_empty() {
@@ -357,7 +364,7 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
             found.append_move(own.filter { t => (!rules.is_toc || is_contents_list(t)) && !has_cut_lines(t) && !is_contents_beside_text(t) })
         }
     }
-    let other = aligned_tables_of(parts)
+    let other : Vec<NumberTable> = if rules.new_tables { [] } else { aligned_tables_of(parts) }
     if rules.is_toc { other = other.filter { t => has_three_columns(t) } }
     let grids = closed_grid_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words, page.page_width, page.page_height)
     let closed: Set<u64> = Set.new()
