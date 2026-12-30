@@ -155,7 +155,7 @@ fn SheetResults.fill(mut r: SheetResults, mut sheet: SheetData, first_cell: u64,
 priv fn FormulaResult.push(r: FormulaResult, mut out: std.bytes.Bytes, texts: std.bytes.Bytes, formats: CellFormats) -> bool {
     let format = formats.formats[r.format.to_u64()]
     match r.kind {
-        .Number => format.push_number(mut out, std.bytes.of_str("${std.f64.from_bits(r.value)}"), formats.from_1904)
+        .Number => format.push_number(mut out, number_text(std.f64.from_bits(r.value)), formats.from_1904)
         .Zero => format.push_number(mut out, b"0", formats.from_1904)
         .Bool => out.push_str(if r.value == 0 { "FALSE" } else { "TRUE" })
         .Error => out.push_str(ERROR_TEXTS[r.value])

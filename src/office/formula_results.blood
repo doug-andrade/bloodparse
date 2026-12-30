@@ -227,7 +227,7 @@ priv fn FormulaWork.finish(mut w: FormulaWork, f: HeldFormula, root: u32, format
                 // a format may ask for more than the 15 digits that Excel keeps
                 let whole = v.number.floor() == v.number
                 if !whole && (look == .Date || v.number.abs() >= 1e11) { fail NotWorkedOut { why: "a format" } }
-                let .Some(d) = Decimal.parse(std.bytes.of_str("${v.number}")) else { fail NotWorkedOut { why: "a number" } }
+                let .Some(d) = Decimal.parse(number_text(v.number)) else { fail NotWorkedOut { why: "a number" } }
                 if !formats.formats[cell.format.to_u64()].rounds_alike(v.number, d) { fail unlike() }
             }
             cell.value = v.number.to_bits()

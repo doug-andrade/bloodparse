@@ -84,6 +84,8 @@ test "sums and counts" {
         "SUM(A1:A5) -> 12.5", "SUM(A1:A5,10,A2) -> 24.5", "sum('It''s 2'!A:B) -> 201", "SUM(A1:B5) -> 12.5", "SUM(C3) -> 0", "AVERAGE(A1:A5) -> 2.5", "MIN(A1:A5) -> -4", "MAX(A1:A5,11) -> 11", "MIN(B1:B2) -> 0", "AVERAGE(B1:B2) -> #DIV/0!"
         "COUNT(A1:B6) -> 6", "COUNTA(A1:C4) -> 11", "SUM(C2) -> #N/A", "SUM(A1:A3)/SUM(A1:A5) -> 0.52", "SUM(0.1,0.2) -> 0.3"
     ])
+    // Excel adds one number after the other, and keeps what that loses, also from one range to the next
+    check_lines(["SUM(1000.1,0.3,-1000) -> 0.399999999999977", "1000.1+0 -> 1000.1", "0.3+0 -> 0.3", "-1000+0 -> -1000", "0.1+0 -> 0.1", "SUM(A12:A14) -> 0.399999999999977", "SUM(A15,A12:A14) -> 0.5", "AVERAGE(A12:A14) -> 0.133333333333326"])
     // TRUE counts for LibreOffice only, and of two errors each gives another
     check_refused(["SUM(C1)", "COUNT(A1:C1)", "SUM(C2:C6)", "SUM(TRUE)", "SUM(\"5\")", "SUM(0.1,0.2,-0.3)", "SUM((A1:A2,A3))"])
 }
@@ -176,6 +178,8 @@ priv fn unsaved_beside(cell: str, formula: str) -> Option<u64> {
 
 test "where the 15 digits that Excel keeps matter" {
     check_lines(["\"123456789.012345\"+0 -> 123456789.012345", "ROUND(1.255*100,1) -> 125.5", "ROUND(1.5*0.19,2) -> 0.29"])
+    // 0.99999537037037045, whose shortest text ends in 705, and 0.0669000860837423
+    check_lines(["86399.6/86400 -> 0.99999537037037", "43259.96/86400 -> 0.500693981481481", "4/3 -> 1.33333333333333", "2/3 -> 0.666666666666667"])
     // 501.49999999999994, and results too small for a number
     check_refused(["ROUND(5.015*100,0)", "0.12345678901234567", "\"1234567890123456\"+0", "2^-5000", "10^-200*10^-200", "NOT(\"1\")"])
 }

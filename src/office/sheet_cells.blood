@@ -147,7 +147,7 @@ priv const MOST_CELLS: u64 = 64_000_000
 
 /// What the attribute `t` of a cell says it holds.
 @derive(Copy, Eq)
-priv enum CellKind { Number, Shared, Text, Bool }
+priv enum CellKind { Number, Shared, Text, Bool, Error }
 
 priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: SharedStrings, formats: CellFormats, mut sheet: SheetData) fails { OfficeError } {
     let kind = CellKind.Number
@@ -172,7 +172,7 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
                 column = c
             } else if s[from] == 's' { style = whole_number(v) ?? 0 }
             else if s[from] == 't' {
-                kind = if v == b"s" { .Shared } else if v == b"b" { .Bool } else if v == b"n" { .Number } else { .Text }
+                kind = if v == b"s" { .Shared } else if v == b"b" { .Bool } else if v == b"n" { .Number } else if v == b"e" { .Error } else { .Text }
             }
         }
         i = end + 1
@@ -189,7 +189,7 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
             .Start => {
                 if x.is(s, "v") {
                     // an empty value is a result only if it is text; some programs write it where they have none
-                    has_value = kind == .Text
+                    has_value = kind == .Text || kind == .Error
                     while x.next(s) == .Text {
                         let v = s[x.from..x.to]
                         has_value = true
@@ -200,7 +200,8 @@ priv fn read_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, strings: S
                                 let t = v.trim_ascii()
                                 if !t.is_empty() { formats.of(style).push_number(mut sheet.text, t, formats.from_1904) }
                             }
-                            .Text => push_office_text(mut sheet.text, s, x)
+                            // Excel shows an error whatever the format of its cell, also with `;;;`
+                            .Text | .Error => push_office_text(mut sheet.text, s, x)
                         }
                     }
                 } else if x.is(s, "is") { read_rich_text(s, mut x, mut sheet.text) }

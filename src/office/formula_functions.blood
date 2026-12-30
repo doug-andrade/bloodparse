@@ -6,11 +6,13 @@ namespace bloodparse;
 struct RangeTally {
     sheet: u32 = NO_NODE
     range: CellRange = CellRange { top: 0, left: 0, bottom: 0, right: 0 }
-    /// The sum, and what rounding took from it.
+    /// Each number is added to the sum of those before it, as in Excel, whose saved results have the same last digits.
+    /// LibreOffice adds what rounding takes from it at the end, so its last digit may be another.
     sum: f64 = 0.0
-    lost: f64 = 0.0
     /// The sum of all sizes.
     size: f64 = 0.0
+    /// Whether all numbers are whole.
+    whole: bool = true
     numbers: u64 = 0
     /// Cells that hold anything.
     filled: u64 = 0
@@ -27,11 +29,9 @@ priv const TALLIES: u64 = 16
 
 @inline
 priv fn RangeTally.add(mut t: RangeTally, n: f64) {
-    // what a sum of floating point numbers loses is added at the end, as in LibreOffice
-    let s = t.sum + n
-    t.lost += if t.sum.abs() >= n.abs() { t.sum - s + n } else { n - s + t.sum }
-    t.sum = s
+    t.sum += n
     t.size += n.abs()
+    t.whole = t.whole && is_whole(n)
     if t.numbers == 0 || n < t.least { t.least = n }
     if t.numbers == 0 || n > t.most { t.most = n }
     t.numbers += 1
@@ -118,12 +118,21 @@ priv fn FormulaWork.over_all(mut w: FormulaWork, f: FormulaFunction, first: u32)
         if one.numbers > 0 {
             if all.numbers == 0 { all = RangeTally { error: all.error, several_errors: all.several_errors, bools: all.bools, inherits: all.inherits, filled: all.filled, ..one } } else {
                 let (count, least, most, size) = (all.numbers + one.numbers, std.num.min(all.least, one.least), std.num.max(all.most, one.most), all.size + one.size)
-                all.add(one.sum)
-                all.lost += one.lost
+                // Excel adds the numbers of a second range one by one too, not their sum, which matters only for the last digits
+                if n.part == .Range && !(all.whole && one.whole && is_whole(all.size + one.size)) {
+                    let at = n.sheet.to_u64()
+                    let walk = w.book.sheets[at].walk(n.place)
+                    while walk.next(w.book.sheets[at]) is .Some(k) {
+                        let c = w.book.sheets[at].cells[k]
+                        if c.kind == .Number { all.sum += std.f64.from_bits(c.value) }
+                    }
+                    w.spend(walk.steps)?
+                } else { all.sum += one.sum }
                 all.numbers = count
                 all.least = least
                 all.most = most
                 all.size = size
+                all.whole = all.whole && one.whole
             }
         }
         node = n.next
@@ -135,10 +144,10 @@ priv fn FormulaWork.over_all(mut w: FormulaWork, f: FormulaFunction, first: u32)
     if all.several_errors { fail unlike() }
     if all.error is .Some(e) { return an_error(e) }
     match f {
-        .Sum => checked_sum(all.sum + all.lost, all.size, all.inherits)?
+        .Sum => checked_sum(all.sum, all.size, all.inherits)?
         .Average => {
             if all.numbers == 0 { return an_error(DIVISION_ERROR) }
-            let sum = checked_sum(all.sum + all.lost, all.size, all.inherits)?
+            let sum = checked_sum(all.sum, all.size, all.inherits)?
             a_number(sum.number / all.numbers.to_f64(), all.inherits)?
         }
         .Min => a_number(all.least, all.inherits)?
@@ -161,7 +170,7 @@ fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellV
             if either_error(a, b)? is .Some(e) { return e }
             if b.number.floor() != b.number || b.number.abs() > 20.0 { fail unlike() }
             // by the 15 digits that Excel shows, so 1.005 is 1.01
-            let .Some(d) = Decimal.parse(std.bytes.of_str("${a.number}")) else { fail NotWorkedOut { why: "a number" } }
+            let .Some(d) = Decimal.parse(number_text(a.number)) else { fail NotWorkedOut { why: "a number" } }
             // a half that only the 15 digits have, such as 5.015*100: LibreOffice rounds it down to a whole number, but up in decimals
             let keep = d.point + b.number.to_i64()
             if b.number <= 0.0 && keep >= 0 && keep + 1 == d.len.to_i64() && d.digits[keep.to_u64()] == 5 && d.to_f64() != a.number { fail unlike() }
@@ -309,7 +318,7 @@ priv fn FormulaWork.sum_product(mut w: FormulaWork, first: u32) -> CellValue fai
         total.inherits = total.inherits | (v.inherits & OF_RESULTS)
     }
     w.spend(walk.steps)?
-    checked_sum(total.sum + total.lost, total.size, total.inherits)?
+    checked_sum(total.sum, total.size, total.inherits)?
 }
 
 /// What cells have to be like for SUMIF and COUNTIF.
@@ -393,7 +402,7 @@ priv fn FormulaWork.over_fitting(mut w: FormulaWork, f: FormulaFunction, first: 
     // empty cells are unlike anything too
     let all = (place.bottom - place.top + 1).to_u64() * (place.right - place.left + 1).to_u64()
     if c.part == .NotEqual && total.filled < all { fail unlike() }
-    if f == .CountIf { a_number(count.to_f64(), 0)? } else { checked_sum(total.sum + total.lost, total.size, total.inherits)? }
+    if f == .CountIf { a_number(count.to_f64(), 0)? } else { checked_sum(total.sum, total.size, total.inherits)? }
 }
 
 /// A whole number of at least `least`, such as the count of letters that LEFT takes.

@@ -287,7 +287,7 @@ fn FormulaWork.as_text(mut w: FormulaWork, v: CellValue) -> CellValue fails { No
             let size = v.number.abs()
             // LibreOffice writes TRUE as 1, and large numbers in another way
             if v.inherits & ~FROM_CELL != 0 || size >= 1e15 || size != 0.0 && size < 1e-4 { fail unlike() }
-            let .Some(d) = Decimal.parse(std.bytes.of_str("${v.number}")) else { fail NotWorkedOut { why: "a number" } }
+            let .Some(d) = Decimal.parse(number_text(v.number)) else { fail NotWorkedOut { why: "a number" } }
             let from = w.book.text.len()
             d.push_general(mut w.book.text)
             CellValue { kind: .Text, from, len: w.book.text.len() - from }
@@ -312,4 +312,57 @@ fn FormulaWork.made_text(mut w: FormulaWork, t: [u8]) -> CellValue fails { NotWo
     let from = w.book.text.len()
     w.book.text.push_bytes(t)
     CellValue { kind: .Text, from, len: t.len() }
+}
+
+/// A number as text for `Decimal.parse`, which keeps 15 digits. The shortest text of 0.99999537037037045 is 0.9999953703703705,
+/// whose last 5 would then be rounded up, though Excel shows 0.99999537037037. So such a 5 is a 4 here if the number is less.
+fn number_text(v: f64) -> Vec<u8> {
+    let t: Vec<u8> = []
+    t.append_copy(std.bytes.of_str("$v"))
+    let (digits, count, after, last) = (0u64, 0u64, 0u64, 0u64)
+    let in_decimals = false
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t[i]
+        // longer numbers have more than 16 digits or are too large to be shown here
+        if c == '.' { in_decimals = true }
+        else if std.text.is_ascii_digit(c) {
+            if count == 17 { return t }
+            digits = digits * 10 + (c - '0').to_u64()
+            if digits > 0 { count += 1 }
+            if in_decimals { after += 1 }
+            last = i
+        } else if c != '-' { break }
+        i += 1
+    }
+    if i < t.len() {
+        // such as 1.5e-7
+        let e = std.num.parse_i64_bytes(t[i + 1..]) catch { _ => return t }
+        if e > 0 || e < -32 { return t }
+        after += (-e).to_u64()
+    }
+    if count != 16 || t[last] != '5' || after > 32 { return t }
+    // v is m * 2^-shift, to be compared with digits / 10^after
+    let bits = v.abs().to_bits()
+    let power = (bits >> 52).to_i64()
+    if power == 0 { return t }
+    let shift = 1075 - power - after.to_i64()
+    if shift < 0 { return t }
+    let exact: [u64; 3] = [(bits & 0xF_FFFF_FFFF_FFFF) | 0x10_0000_0000_0000, 0, 0]
+    for _ in 0..after { times(mut exact, 5) }
+    let half: [u64; 3] = [digits, 0, 0]
+    for _ in 0..shift { times(mut half, 2) }
+    let less = if exact[2] != half[2] { exact[2] < half[2] } else if exact[1] != half[1] { exact[1] < half[1] } else { exact[0] < half[0] }
+    if less { t[last] = '4' }
+    t
+}
+
+/// Multiplies a whole number of up to 180 bits, 60 in each part, by a small one.
+priv fn times(mut n: [u64; 3], by: u64) {
+    let over: u64 = 0
+    for i in 0..3 {
+        let v = n[i] * by + over
+        n[i] = v & 0xFFF_FFFF_FFFF_FFFF
+        over = v >> 60
+    }
 }

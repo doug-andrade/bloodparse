@@ -8,6 +8,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+- An error in an Excel cell, such as `#DIV/0!`, shows whatever the format of the cell, as in Excel. A format like `;;;` hid it
 
 ### Added
 - Excel files whose formulas have no saved results, as scripts write them: common formulas, such as SUM, IF and VLOOKUP, are worked
