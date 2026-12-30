@@ -327,6 +327,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
 ## Later
 - [x] Comparison with LiteParse and six readers written in Blood: speed, memory, size, build times and accuracy, in [BENCHMARKS.md](BENCHMARKS.md), measured by
       `scripts/benchmark.py` on Linux x86-64, with a smaller table from a Mac
+- [x] Comparison of the Python package with PyMuPDF4LLM and MarkItDown: size, speed, memory and accuracy, in [docs/python-tools.md](docs/python-tools.md),
+      measured by `scripts/compare_python_tools.py`
 - [x] LiteParse's table models (`table_model/`, about 8,500 lines, with `resegment.rs` and their parts of `stages.rs` and
       `classify.rs`): `--table-model FILE` has a small neural network find tables, columns, the reading order, headings
       and running lines. Weights in a `.bin` file run in Blood, and `.onnx` files in ONNX Runtime, which is loaded only

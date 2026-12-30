@@ -121,6 +121,7 @@ pdfblood leads on ParseBench, 87.4 to 84.1. bloodparse scores higher than pdfblo
 
 [BENCHMARKS.md](BENCHMARKS.md) has every test, the ones we lose too, and the script to run them again.
 [docs/accuracy.md](docs/accuracy.md) has how tables, words and reading order are scored.
+[docs/python-tools.md](docs/python-tools.md) compares the Python package with PyMuPDF4LLM and MarkItDown.
 
 ## same blood type
 
