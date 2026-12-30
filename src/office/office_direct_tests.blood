@@ -7,12 +7,82 @@ priv fn choice(name: str, c: LiteParseConfig) -> str {
 test "which reader takes a file" {
     let text = LiteParseConfig { output_format: .Text }
     assert choice("a.xlsx", text) == "direct" && choice("b.XLSM", LiteParseConfig { output_format: .Markdown, table_model: .Some("m") }) == "direct"
-    assert choice("a.xls", text) == "direct" && choice("a.xls", LiteParseConfig {}) == "LibreOffice"
-    assert choice("a.ppt", text) == "LibreOffice" && choice("a.xlsx", LiteParseConfig {}) == "LibreOffice"
+    assert choice("a.ppt", text) == "LibreOffice" && choice("a.xlsx", LiteParseConfig {}) == "direct" && choice("a.xls", LiteParseConfig {}) == "direct" && choice("a.ods", LiteParseConfig {}) == "direct" && choice("a.rtf", LiteParseConfig {}) == "direct" && choice("a.doc", LiteParseConfig {}) == "direct"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Text, target_pages: .Some("1") }) == "LibreOffice"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Markdown, image_mode: .Embed }) == "LibreOffice"
+    assert choice("a.docx", LiteParseConfig { emit_word_boxes: true }) == "LibreOffice" && choice("a.docx", LiteParseConfig { extract_blocks: true }) == "LibreOffice"
     assert choice("a.xlsx", LiteParseConfig { output_format: .Text, office_reader: .Libreoffice }) == "LibreOffice"
-    assert choice("a.xlsx", LiteParseConfig { office_reader: .Direct }) == "invalid config: JSON output needs LibreOffice, so office_reader can't be direct"
+    assert choice("a.docx", LiteParseConfig { office_reader: .Direct }) == "direct" && choice("a.docx", LiteParseConfig { office_reader: .Libreoffice }) == "LibreOffice"
+}
+
+test "JSON read directly still refuses what needs pages" {
+    let direct = LiteParseConfig { office_reader: .Direct }
+    let wrong: Vec<(LiteParseConfig, str)> = [
+        (LiteParseConfig { target_pages: .Some("1"), ..direct.clone() }, "choosing pages")
+        (LiteParseConfig { extract_screenshots: true, ..direct.clone() }, "pictures of pages")
+        (LiteParseConfig { extract_images: true, ..direct.clone() }, "extracting images")
+        (LiteParseConfig { emit_word_boxes: true, ..direct.clone() }, "an option about pages")
+        (LiteParseConfig { extract_blocks: true, ..direct.clone() }, "an option about pages")
+        (LiteParseConfig { include_complexity: true, ..direct.clone() }, "an option about pages")
+        (LiteParseConfig { extract_text_metadata: true, ..direct.clone() }, "an option about pages")
+    ]
+    for (c, what) in wrong { assert choice("a.pptx", c) == "invalid config: $what needs LibreOffice, so office_reader can't be direct" }
+}
+
+/// A workbook of two sheets, "One & only" with a|b in a cell and "Two" with 2.
+priv fn two_sheets() -> Vec<u8> {
+    made_workbook("<sheetData><row><c t='str'><v>a|b</v></c><c><v>1.50</v></c></row></sheetData>", [
+        ("xl/workbook.xml", "$BOOK_START<sheet name='One &amp; only' r:id='s1'/><sheet name='Two' r:id='s2'/></sheets></workbook>")
+        ("xl/worksheets/sheet2.xml", "<worksheet><sheetData><row><c><v>2</v></c></row></sheetData></worksheet>")
+    ])
+}
+
+test "JSON read directly has plain text and no items" {
+    let c = LiteParseConfig { quiet: true }
+    provide { std.sys.Host } {
+        let .Some(r) = parse_office("a.xlsx", two_sheets(), c)? else { fail ParseError.Other("not read") }
+        assert r.total_pages == 2 && r.pages.len() == 2 && r.markdown.is_empty()
+        for p in r.pages { assert p.text_items.is_empty() && p.markdown.is_empty() && p.page_width == 0.0 && p.page_height == 0.0 }
+        assert r.pages[0].text == "One & only\n\na|b\t1.5\n" && r.pages[1].page_label == .Some("Two") && r.pages[1].page_number == 2
+        let files: Vec<u8> = []
+        assert library_result(r, c, mut files).text == "${r.pages[0].text}\n\n${r.pages[1].text}" && files.is_empty()
+        assert format_json(r, false).contains("\"text_items\": []")
+        // who reads the JSON can tell that places are missing
+        assert !r.has_places && format_json(r, false).contains("\"has_places\": false") && library_result(r, c, mut files).has_places == .Some(false)
+        // a limit leaves the count alone
+        let .Some(one) = parse_office("a.xlsx", two_sheets(), LiteParseConfig { max_pages: 1, ..c.clone() })? else { fail ParseError.Other("not read") }
+        assert one.total_pages == 2 && one.pages.len() == 1
+    }
+}
+
+test "batches of an Office file read directly" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        for format in [OutputFormat.Json, OutputFormat.Text, OutputFormat.Markdown] {
+            let c = LiteParseConfig { quiet: true, output_format: format }
+            let .Some(whole) = parse_office("a.xlsx", two_sheets(), c)? else { fail ParseError.Other("not read") }
+            for size in [1u64, 2, 100] {
+                let session = open_data_session(two_sheets(), c, size)?
+                assert session.total_pages == 2
+                let kept = KeptDocument {}
+                let pages: Vec<str> = []
+                let markdown: Vec<str> = []
+                while session.next_batch_kept(.None, mut kept)? is .Some(b) {
+                    assert b.start_page.to_u64() == pages.len() + 1 && b.result.total_pages == 2
+                    for p in b.result.pages { pages.push(std.json.encode(p)) }
+                    markdown.push(b.result.markdown.clone())
+                    assert b.end_page.to_u64() == pages.len()
+                }
+                assert pages == whole.pages.map { p => std.json.encode(p) }
+                assert if format == .Markdown { std.text.join(markdown, "\n") == whole.markdown } else { markdown.all { m => m.is_empty() } }
+                assert session.next_batch(.None)?.is_none()
+            }
+        }
+        let c = LiteParseConfig { quiet: true }
+        let limited = open_data_session(two_sheets(), LiteParseConfig { max_pages: 1, ..c.clone() }, 5)?
+        assert limited.total_pages == 2 && limited.next_batch(.None)? is .Some(b) && b.end_page == 1 && limited.next_batch(.None)?.is_none()
+        let refused = try open_data_session(two_sheets(), LiteParseConfig { office_reader: .Direct, extract_blocks: true, ..c.clone() }, 5)
+        assert refused is .Err(e) && e.message().contains("office_reader can't be direct")
+    }
 }
 
 test "sheets become pages" {
@@ -22,11 +92,14 @@ test "sheets become pages" {
 }
 
 test "formulas without results go to LibreOffice if there is one" {
-    let d = made_workbook("<sheetData><row><c><f>1+1</f></c></row></sheetData>", [])
+    let d = made_workbook("<sheetData><row><c><f>TODAY()</f></c></row></sheetData>", [])
     provide { std.sys.Host } {
-        let auto: Result<Option<ParseResult>, ParseError> = try parse_office(d, LiteParseConfig { output_format: .Text, quiet: true })
-        let direct: Result<Option<ParseResult>, ParseError> = try parse_office(d, LiteParseConfig { output_format: .Text, office_reader: .Direct, quiet: true })
+        let auto: Result<Option<ParseResult>, ParseError> = try parse_office("a.xlsx", d, LiteParseConfig { output_format: .Text, quiet: true })
+        let direct: Result<Option<ParseResult>, ParseError> = try parse_office("a.xlsx", d, LiteParseConfig { output_format: .Text, office_reader: .Direct, quiet: true })
         assert auto is .Ok(a) && a.is_none() == find_libre_office().is_some()
-        assert direct is .Ok(.Some(r)) && r.pages[0].text.ends_with("=1+1\n")
+        assert direct is .Ok(.Some(r)) && r.pages[0].text.ends_with("=TODAY()\n")
+        // but not those that we work out
+        let simple: Result<Option<ParseResult>, ParseError> = try parse_office("a.xlsx", made_workbook("<sheetData><row><c><f>1+1</f></c></row></sheetData>", []), LiteParseConfig { output_format: .Text, quiet: true })
+        assert simple is .Ok(.Some(s)) && s.pages[0].text.ends_with("\n2\n")
     }
 }

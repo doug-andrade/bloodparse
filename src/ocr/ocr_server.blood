@@ -108,6 +108,7 @@ pub layer OcrEngine.Server(move server: OcrServer, health: OcrServerHealth): Ocr
     fn has_room() -> bool { pace.with { mut p => p.has_room() } }
     fn has_room_soon() -> bool { pace.with { mut p => p.drawn > 0 } }
     fn picture_drawn(bytes: u64) { pace.with { mut p => p.add_picture(bytes) } }
+    fn picture_dropped(bytes: u64) { pace.with { mut p => p.drop_picture(bytes) } }
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } { ask_server(server, health, image, options)? }
     fn recognize_last(move image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
         let size = image.data.len()

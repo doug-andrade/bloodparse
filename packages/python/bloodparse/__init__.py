@@ -5,8 +5,7 @@ The names, options and results are those of LiteParse's Python package, so
 ``LiteParse`` is another name of the class ``BloodParse``.
 """
 
-from typing import TYPE_CHECKING
-
+TYPE_CHECKING = False  # type checkers take it for the one of typing, which takes long to load
 if TYPE_CHECKING:  # what type checkers see
     from .parser import BloodParse as BloodParse, LiteParse as LiteParse
     from .search import search_items as search_items

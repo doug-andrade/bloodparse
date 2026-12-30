@@ -22,13 +22,19 @@ pub layer OcrEngine.Nano(move dir: str): OcrEngine needs { OnnxRuntime, std.sys.
     }
 }
 
-/// The picture in color, which the models want.
-priv fn scan_of(image: OcrPixels) -> ScanImage {
+/// The picture as the engine works on it: with one number a pixel if there is no color in it, as in most scans. Each step
+/// gives the same for three equal channels as for one, and `NanoDetector.look` gives the model all three.
+fn scan_of(image: OcrPixels) -> ScanImage {
     let (w, h) = (image.width.to_u64(), image.height.to_u64())
-    if !image.grayscale { return ScanImage { w, h, ch: 3, data: image.data.clone() } }
-    let data = Vec.with_capacity<u8>(3 * image.data.len())
-    for v in image.data { for _ in 0u64..3 { data.push(v) } }
-    ScanImage { w, h, ch: 3, data }
+    if image.grayscale { return ScanImage { w, h, ch: 1, data: image.data.clone() } }
+    let pixels: [u8] = image.data
+    let grey = Vec.with_capacity<u8>(w * h)
+    for i in 0..pixels.len() / 3 {
+        let p = pixels[3 * i..3 * i + 3]
+        if p[0] != p[1] || p[1] != p[2] { return ScanImage { w, h, ch: 3, data: image.data.clone() } }
+        grey.push(p[0])
+    }
+    ScanImage { w, h, ch: 1, data: grey }
 }
 
 /// The folder of the package, or `.None` without a home directory.
@@ -74,14 +80,15 @@ pub fn LiteParseConfig.with_installed_engine(c: LiteParseConfig) -> LiteParseCon
     out
 }
 
-/// Loads what is in `dir`, as LiteParse does: all readers, also those that no page may need.
+/// Loads what is in `dir`, but for the models of the readers. As in LiteParse, all their files have to be there, also those
+/// that no page may need.
 fn load_nano_engine(dir: str) -> NanoEngine needs { OnnxRuntime, std.sys.Fs } fails { OcrFailure } {
     let readers: Vec<NanoReader> = []
     for group in SCRIPT_GROUPS { readers.push(load_nano_reader(dir, group)?) }
     let settings: Option<std.json.Value> = .None
     if text_of(std.path.join(dir, "det.meta.json")) is .Some(text) { settings = try std.json.Value.parse(text) }
-    let detector = NanoDetector { model: open_nano_model(std.path.join(dir, DETECTOR_FILE))?, threshold: number_in(settings, "thresh") ?? 0.5, join_gap: number_in(settings, "merge") ?? 0.6 }
-    NanoEngine { detector, router: open_nano_model(std.path.join(dir, "router.onnx"))?, readers, weights: cubic_table() }
+    let detector = NanoDetector { model: open_nano_model(needed_model(std.path.join(dir, DETECTOR_FILE))?)?, threshold: number_in(settings, "thresh") ?? 0.5, join_gap: number_in(settings, "merge") ?? 0.6 }
+    NanoEngine { detector, router: open_nano_model(needed_model(std.path.join(dir, "router.onnx"))?)?, readers, weights: cubic_table() }
 }
 
 priv fn number_in(settings: Option<std.json.Value>, name: str) -> Option<f32> {
@@ -90,7 +97,7 @@ priv fn number_in(settings: Option<std.json.Value>, name: str) -> Option<f32> {
     .Some(n.as_f64()?.to_f32())
 }
 
-priv fn load_nano_reader(dir: str, group: str) -> NanoReader needs { OnnxRuntime, std.sys.Fs } fails { OcrFailure } {
+priv fn load_nano_reader(dir: str, group: str) -> NanoReader needs { std.sys.Fs } fails { OcrFailure } {
     let stem = std.path.join(dir, "rec_$group")
     let path = "$stem.onnx"
     if needs_unsigned_weights() && file_is_there("$stem.u8.onnx") { path = "$stem.u8.onnx" }
@@ -99,7 +106,7 @@ priv fn load_nano_reader(dir: str, group: str) -> NanoReader needs { OnnxRuntime
     let charset = characters_in(text) ?? fail OcrFailure { message: "ocria-nano model files: $list is not a list of texts" }
     let settings = ReaderSettings {}
     if text_of("$stem.meta.json") is .Some(s) { settings = ReaderSettings.from_json(s) }
-    NanoReader.new(open_nano_model(path)?, charset, settings)?
+    NanoReader.new(needed_model(path)?, charset, settings)?
 }
 
 priv fn characters_in(text: str) -> Option<Vec<str>> {
@@ -112,8 +119,13 @@ priv fn characters_in(text: str) -> Option<Vec<str>> {
 
 priv fn text_of(path: str) -> Option<str> needs { std.sys.Fs } { try std.sys.Fs.read_text(path) }
 
-priv fn open_nano_model(path: str) -> OnnxModel needs { OnnxRuntime, std.sys.Fs } fails { OcrFailure } {
+/// `path`, if there is a file.
+priv fn needed_model(path: str) -> str needs { std.sys.Fs } fails { OcrFailure } {
     if !file_is_there(path) { fail OcrFailure { message: "ocria-nano model files: missing $path" } }
+    path.clone()
+}
+
+fn open_nano_model(path: str) -> OnnxModel needs { OnnxRuntime } fails { OcrFailure } {
     try { OnnxRuntime.open(path, .Shared)? } catch { e => fail OcrFailure { message: e.message.clone() } }
 }
 

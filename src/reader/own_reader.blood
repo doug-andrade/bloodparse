@@ -35,24 +35,32 @@ pub struct OwnWorker {
 }
 
 pub fn OwnDocument.open(move data: Vec<u8>, password: Option<str>) -> OwnDocument fails { Refusal } {
-    let d = OwnDocument.open_held(data, password)?
+    let d = OwnDocument.open_held(data, [], password)?
     d.data = move data
     d
 }
 
-/// The same for bytes that the caller holds, and gives again to `worker_over`.
-fn OwnDocument.open_held(data: [u8], password: Option<str>) -> OwnDocument fails { Refusal } {
-    let (opened, pages, labels, right_to_left) = open_own_file(data, password)?
+/// The same for a file without its pictures.
+fn OwnDocument.open_file(move file: HeldFile, password: Option<str>) -> OwnDocument fails { Refusal } {
+    let d = OwnDocument.open_held(file.bytes, file.cuts, password)?
+    d.data = file.bytes
+    d
+}
+
+/// The same for bytes that the caller holds, and gives again to `worker_over`. `cuts` is what they lack.
+fn OwnDocument.open_held(data: [u8], cuts: [FileCut], password: Option<str>) -> OwnDocument fails { Refusal } {
+    let (opened, pages, labels, right_to_left) = open_own_file(data, cuts, password)?
     OwnDocument { data: [], opened: move opened, pages: move pages, labels: move labels, right_to_left }
 }
 
-priv fn open_own_file(data: [u8], password: Option<str>) -> (OpenedFile, Vec<FilePage>, Result<PageLabels, Refusal>, Result<bool, Refusal>) fails { Refusal } {
-    let file = PdfFile.open(data, password)?
+priv fn open_own_file(data: [u8], cuts: [FileCut], password: Option<str>) -> (OpenedFile, Vec<FilePage>, Result<PageLabels, Refusal>, Result<bool, Refusal>) fails { Refusal } {
+    let file = PdfFile.open_held(data, cuts, password)?
     let pages = file.pages()?
     let labels = try file.page_labels()
     let right_to_left = try file.reads_right_to_left()
     // both would be refused only for what came before
     if file.ran_out() { fail .TooLarge }
+    if file.met_cut { fail .Damaged }
     let count = pages.len()
     ((move file).opened_file(data, count), move pages, move labels, right_to_left)
 }
@@ -86,6 +94,7 @@ priv fn OwnWorker.start_anew(mut w: OwnWorker) {
 priv fn OwnWorker.reads_again(mut w: OwnWorker) -> bool fails { Refusal } {
     let was_fresh = w.file.is_fresh
     w.file.is_fresh = false
+    if w.file.met_cut { fail .Damaged }
     if w.file.ran_out() || w.fonts.is_spent || (w.tags is .Some(t) && t.is_spent) {
         w.start_anew()
         if was_fresh { fail .TooLarge }

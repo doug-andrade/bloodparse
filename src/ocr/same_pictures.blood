@@ -1,0 +1,45 @@
+/// Pages whose pictures for OCR are the same, byte for byte, such as those that show only a logo beside text that is painted over:
+/// the engine reads the first, and the others get what it found. LiteParse has each read; see DIFFERENCES.md.
+namespace bloodparse;
+
+/// All that an engine on this computer gets of a page and that isn't the same for the whole document.
+@derive(Eq, Hash)
+priv struct PictureKey { hash: (u64, u64), width: u32, height: u32, grayscale: bool, dpi: u32, native_text: bool }
+
+/// A page that isn't sent, as its picture is that of page `same_as`.
+priv struct PictureCopy { outcome: PageOcrOutcome, same_as: u64 }
+
+@derive(Default)
+struct SamePictures {
+    /// The numbers of the pages that were sent, by their pictures.
+    priv sent: Map<PictureKey, u64> = Map.new()
+    priv copies: Vec<PictureCopy> = []
+}
+
+/// Whether a page has to be sent. If one with the same picture was, this one gets its results later.
+fn SamePictures.is_new(mut s: SamePictures, p: OcrPage) -> bool {
+    // of such pages, the engine may read only a part
+    if p.clear.is_some() || !p.options.staying.boxes.is_empty() { return true }
+    let i = p.image
+    let hash = (std.hash.xxh64(i.data, 0), std.hash.xxh64(i.data, 1))
+    let key = PictureKey { hash, width: i.width, height: i.height, grayscale: i.grayscale, dpi: i.dpi.to_bits(), native_text: p.options.native_text }
+    let .Some(same_as) = s.sent.lookup(key) else {
+        s.sent.insert(key, p.outcome.page_number)
+        return true
+    }
+    s.copies.push(PictureCopy { outcome: p.outcome.clone(), same_as })
+    false
+}
+
+/// Adds the pages that weren't sent, with the results or the failure of those they are the same as.
+fn SamePictures.add_copies(s: SamePictures, mut outcomes: Vec<PageOcrOutcome>) {
+    if s.copies.is_empty() { return }
+    let places: Map<u64, u64> = Map.new()
+    for i in 0..outcomes.len() { places.insert(outcomes[i].page_number, i) }
+    for c in s.copies {
+        let .Some(i) = places.lookup(c.same_as) else { continue }
+        let (results, error) = (outcomes[i].results.clone(), outcomes[i].error.clone())
+        outcomes.push(PageOcrOutcome { results, error, ..c.outcome.clone() })
+    }
+    outcomes.sort_by { a, b => a.page_number.cmp(b.page_number) }
+}

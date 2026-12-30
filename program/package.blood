@@ -3,12 +3,13 @@ Package {
     name: "bloodparse.program"
     ffi: Ffi {
         symbols: ["@indirect", "dlopen", "dlsym", "setenv", "strlen", "memcpy", "bloodparse_watch_caller",
-            "bloodparse_guard_drawing", "bloodparse_undrawn", "bloodparse_forget_undrawn", "bloodparse_guard_input",
+            "bloodparse_guard_drawing", "bloodparse_undrawn", "bloodparse_keep_little_memory", "bloodparse_memory_in_use", "bloodparse_forget_undrawn", "bloodparse_guard_input",
             "bloodparse_forget_input", "bloodparse_resumed_length", "bloodparse_take_resumed", "bloodparse_drawing_limit",
-            "bloodparse_drawing_begins", "bloodparse_drawing_ends", "bloodparse_give_back_large_blocks"
+            "bloodparse_guard_place", "bloodparse_ahead_begins",
+            "bloodparse_ahead_ends", "bloodparse_may_read_ahead", "bloodparse_drawing_begins", "bloodparse_drawing_ends", "bloodparse_give_back_large_blocks"
         ]
-        linux: Link { c_sources: ["caller_watch.c", "draw_guard.c", "large_blocks.c"] }
-        macos: Link { c_sources: ["caller_watch.c", "draw_guard.c", "large_blocks.c"] }
+        linux: Link { c_sources: ["batch_memory.c", "caller_watch.c", "draw_guard.c", "large_blocks.c"] }
+        macos: Link { c_sources: ["batch_memory.c", "caller_watch.c", "draw_guard.c", "large_blocks.c"] }
     }
     deps: [
         Dep { name: "bloodparse", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
