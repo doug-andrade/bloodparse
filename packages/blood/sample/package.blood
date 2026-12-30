@@ -6,7 +6,7 @@ Package {
     deps: [
         Dep {
             name: "bloodparse"
-            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.1.1" }
+            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.1.2" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
             allow_ffi: true
             allow_callbacks: ["bloodparse_write_file_block"]

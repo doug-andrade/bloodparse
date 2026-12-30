@@ -9,6 +9,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Table models and ocria-nano take less processor time and memory, with the same output: a scanned page of the tests went from 1.7 to
   1.2 seconds and from 310 to 244 MB, and Apple's 10-K with a table model from 470 to 350 MB
 
+## 0.1.2 - 2026-12-30
+
+### Fixed
+- With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
+  most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
+  and the number stays at the first one for the rest of the run
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
