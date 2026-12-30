@@ -43,11 +43,6 @@ priv fn odd_pdf(content: str, annots: str) -> Vec<u8> {
     ])
 }
 
-/// Whether OCR could find nothing new on the page. `page` is the page as it was extracted.
-priv fn has_nothing_to_read(doc: Doc, handle: PageH, page: Page) -> bool needs { Pdfium } fails { ParseError } {
-    unread_marks(doc, handle, page, false)? is .Some(unread) && unread.marks.is_empty()
-}
-
 priv fn can_skip(content: str, annots: str) -> bool needs { std.sys.Clock, Pdfium } fails { ParseError } {
     let data = odd_pdf(content, annots)
     defer keep(data)

@@ -35,44 +35,23 @@ priv struct ShownObjects {
     boxes: Vec<RectF> = []
 }
 
-/// The few small places where OCR could find something new on a page.
-struct UnreadMarks {
-    marks: Vec<RectF>
-    /// The page also has boxes that could be filled with a pattern, which `has_painted_boxes` has to rule out. It draws the page.
-    may_be_painted: bool
-}
-
-/// Where OCR could find something new on the page, as shown: a few small places, such as those of a logo. `.None` if it could be
-/// anywhere, or if there are such places but no `marks_count`. `page` is the page as it was extracted.
-fn unread_marks(doc: Doc, handle: PageH, page: Page, marks_count: bool) -> Option<UnreadMarks> needs { Pdfium } fails { ParseError } {
+/// Whether OCR could find nothing new on the page. `page` is the page as it was extracted.
+fn has_nothing_to_read(doc: Doc, handle: PageH, page: Page) -> bool needs { Pdfium } fails { ParseError } {
     for it in page.text_items {
         // OCR reads what slanted text stands on, and would replace unusable text
-        if is_oblique(it) || is_unusable_native(it) || to_chars(it.text).contains(0xFFFD) { return .None }
+        if is_oblique(it) || is_unusable_native(it) || to_chars(it.text).contains(0xFFFD) { return false }
     }
-    if page_is_garbled(page) || annotations_may_show(handle) { return .None }
+    if page_is_garbled(page) || annotations_may_show(handle) { return false }
     let g = read_geometry(handle)
     let shown = ShownObjects {}
     let listed = ListedPage.of(handle)
-    let marks: Vec<RectF> = []
     for o in listed.objects {
-        let (texts, boxes) = (shown.texts.len(), shown.boxes.len())
-        if shown.add(o, Matrix {}, .None, g, 0) { continue }
-        if !marks_count { return .None }
-        shown.texts.truncate(texts)
-        shown.boxes.truncate(boxes)
-        let .Some(b) = object_bounds(o) else { return .None }
-        if !add_mark(mut marks, g.view.bounds(page_box(Matrix {}, b)), g) { return .None }
+        if !shown.add(o, Matrix {}, .None, g, 0) { return false }
     }
-    if !marks.is_empty() && !take_in_boxes(mut marks, mut shown.boxes, g) { return .None }
-    if may_form_letters(shown.boxes, (g.width.max(g.height) / USUAL_PAGE).max(1.0)) || !all_text_is_read(listed, page, g, shown.texts) { return .None }
+    if may_form_letters(shown.boxes, (g.width.max(g.height) / USUAL_PAGE).max(1.0)) || !all_text_is_read(listed, page, g, shown.texts) { return false }
     // no letter fits in a thin line
-    let may_be_painted = shown.boxes.any { b => has_room(b) }
-    // with marks, most pages are read anyway
-    if marks.is_empty() && may_be_painted && has_painted_boxes(doc, page)? { return .None }
-    .Some(UnreadMarks { may_be_painted: may_be_painted && !marks.is_empty(), marks })
+    !(shown.boxes.any { b => b.width() >= LEAST_PAINTED && b.tall() >= LEAST_PAINTED }) || !has_painted_boxes(doc, page)?
 }
-
-priv fn has_room(b: RectF) -> bool { b.width() >= LEAST_PAINTED && b.tall() >= LEAST_PAINTED }
 
 /// Whether an annotation may draw something. PDFium makes up what some draw, so only links count as empty.
 priv fn annotations_may_show(page: PageH) -> bool needs { Pdfium } {
@@ -130,7 +109,7 @@ priv fn ShownObjects.add(mut s: ShownObjects, obj: ObjH, parent: Matrix, clip: O
 /// Whether what fills the page's boxes is more than one color: a picture repeated, which can be of anything, or a
 /// gradient. PDFium tells a color for those too, so the page is drawn without its text, as it is and with only those
 /// colors. The other way to tell is to have PDFium draw what is repeated, as large as the file says it is.
-fn has_painted_boxes(doc: Doc, page: Page) -> bool needs { Pdfium } fails { ParseError } {
+priv fn has_painted_boxes(doc: Doc, page: Page) -> bool needs { Pdfium } fails { ParseError } {
     // a page of its own, as this changes it
     let .Some(handle) = Pdfium.load_page(doc, (page.page_number - 1).to_i32()) else { return true }
     defer Pdfium.close_page(handle)

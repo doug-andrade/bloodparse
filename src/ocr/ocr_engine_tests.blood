@@ -24,12 +24,6 @@ layer OcrEngine.OneWord: OcrEngine {
     }
 }
 
-/// `run_ocr_with_marks` for pages without marks.
-@inline
-priv fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
-    run_ocr_with_marks(workers) { can_send, _ => next(can_send) }?
-}
-
 /// A picture of page `i`, counted from 0.
 priv fn picture(i: u64, dpi: f32) -> OcrPage {
     OcrPage {

@@ -164,13 +164,8 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       for each line (`scripts/tesseract_lines.patch`). Where there are fewer pages than workers, those left over help with
       the lines. On 4 cores with AVX-512 and pages of 150 dpi, one scanned page went from 7.3 to 2.8 s, 6 pages from 6.2 to
       3.5 s and 25 from 34 to 18 s. Not for several languages at once, nor for language data other than "best"
-- [x] A logo or a note in the margin that is a picture no longer sends each page it stands on to the built-in OCR or ocria-nano
-      (`seen_marks.blood`): once two pages with the same marks were read and nothing was found in them, others that have only those are left out.
-      As text, on 4 busy cores, NIST SP 800-53 (492 pages) went from 21.4 to 6.3 s of processor time, and
-      200 pages of an STM32 manual from 8.8 to 7.9 s of processor time. NIST SP 800-37 and a book, whose marks differ, take as long and
-      as much memory as before, within what was measured. After three pages whose marks were drawn apart in vain, no more are looked at.
-      77 PDFs, up to 24 pages each, give the same text and Markdown; together they take as long as before, as scans take most of it.
-      `DIFFERENCES.md` says what is assumed
+- [x] Pages with the same picture for OCR, byte for byte, are read once by the built-in OCR or ocria-nano, and the others get what was found
+      (`same_pictures.blood`), such as pages with the same logo beside text that is painted over
 - [x] The built-in OCR, and ocria-nano, leave out pages that show nothing but text the PDF already gives, lines and boxes. In
       43 PDFs, mostly slides, reports and papers, that is 259 of the 816 pages that went to OCR. Their Markdown stays the same
       but for 5 pages of one set of slides, which lose what OCR made up from formulas, such as "Il" for "i = 1". In 1,788
