@@ -1,4 +1,4 @@
-"""The class ``LiteParse``. Ported from LiteParse packages/python/liteparse/parser.py, with the program ``bloodparse`` in
+"""The class ``BloodParse``. Ported from LiteParse packages/python/liteparse/parser.py, with the program ``bloodparse`` in
 place of its Rust bindings."""
 
 from pathlib import Path
@@ -39,7 +39,7 @@ def _document(file_data: Union[str, Path, bytes]) -> Document:
     return Document(absolute, b"", absolute)
 
 
-class LiteParse:
+class BloodParse:
     """
     A document parser with the options and results of LiteParse's own class.
 
@@ -47,8 +47,8 @@ class LiteParse:
     and stops it again. ``pool_size`` keeps some running instead.
 
     Example:
-        >>> from bloodparse import LiteParse
-        >>> parser = LiteParse()
+        >>> from bloodparse import BloodParse
+        >>> parser = BloodParse()
         >>> result = parser.parse("document.pdf")
         >>> print(result.text)
     """
@@ -270,7 +270,7 @@ class LiteParse:
         if self._pool is not None:
             self._pool.warm_up()
 
-    def __enter__(self) -> "LiteParse":
+    def __enter__(self) -> "BloodParse":
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -302,10 +302,11 @@ class LiteParse:
             FileNotFoundError: If the file doesn't exist.
         """
         document = _document(file_data)
+        request = {"op": "parse", "text_items_apart": True}
         if self._pool is not None:
-            answer, files = self._pool.request({"op": "parse"}, document)
+            answer, files = self._pool.request(request, document)
         else:
-            answer, files = self._request({"op": "parse"}, document)
+            answer, files = self._request(request, document)
         return parse_result(answer, files, self._config["office_reader"])
 
     def _request(
@@ -394,7 +395,7 @@ class LiteParse:
         # then the engine stops when it is collected.
         with engine:
             while True:
-                batch, files = engine.request({"op": "next"})
+                batch, files = engine.request({"op": "next", "text_items_apart": True})
                 if batch is None:
                     return
                 yield ParseBatch(
@@ -464,4 +465,8 @@ class LiteParse:
         return public_config(self._config)
 
     def __repr__(self) -> str:
-        return "LiteParse()"
+        return "BloodParse()"
+
+
+#: The name in LiteParse's package, for code that comes from there.
+LiteParse = BloodParse

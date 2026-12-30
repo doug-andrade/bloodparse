@@ -20,7 +20,7 @@ async function check(package_, read, names) {
   const out = {};
   for (const name of names) {
     const asked = [];
-    const parser = new package_.LiteParse({
+    const parser = new package_.BloodParse({
       outputFormat: "markdown", extractScreenshots: true, extractFormFields: true, includeComplexity: true, ocrEnabled: true,
       numWorkers: 2,
       ocrEngine: {

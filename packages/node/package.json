@@ -1,6 +1,6 @@
 {
   "name": "bloodparse",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Text, layout, tables and Markdown from PDF and Office files, with the interface of LiteParse",
   "type": "module",

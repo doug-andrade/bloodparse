@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 
 @dataclass
@@ -187,8 +187,61 @@ class StructureTree:
     roots: List[StructureTreeElement] = field(default_factory=list)
 
 
+class _Object:
+    """Has the ``__dict__`` that Python gives every object, which :class:`_Page` hides."""
+
+
+_fields = vars(_Object)["__dict__"].__get__
+
+
+class _Page(_Object):
+    @property
+    def __dict__(self) -> Dict[str, Any]:  # type: ignore[override]
+        """For ``vars()``, copy and pickle: with the text items read."""
+        getattr(self, "text_items", None)
+        fields: Dict[str, Any] = _fields(self)
+        return fields
+
+
+class _Unread:
+    """The text items of a page, until somebody asks for them."""
+
+    def __init__(self, read: Callable[[], List[TextItem]]):
+        self._read = read
+
+    def items(self) -> List[TextItem]:
+        # threads that ask at the same time all get the list of the first
+        found: List[TextItem] = self.__dict__.setdefault("_items", self._read())
+        return found
+
+
+class _TextItems:
+    """``ParsedPage.text_items``: an ordinary field, but that it may be read later."""
+
+    def __get__(self, page: Any, owner: Any = None) -> Any:
+        if page is None:
+            raise AttributeError("text_items")
+        fields = _fields(page)
+        try:
+            items = fields["text_items"]
+        except KeyError:
+            raise AttributeError("text_items") from None
+        if type(items) is _Unread:
+            unread, items = items, items.items()
+            if fields.get("text_items") is unread:
+                fields["text_items"] = items
+        return items
+
+    def __set__(self, page: Any, items: Any) -> None:
+        _fields(page)["text_items"] = items
+
+    def __delete__(self, page: Any) -> None:
+        if _fields(page).pop("text_items", self) is self:
+            raise AttributeError("text_items")
+
+
 @dataclass
-class ParsedPage:
+class ParsedPage(_Page):
     """A parsed page from a document."""
     page_num: int
     width: float
@@ -201,7 +254,7 @@ class ParsedPage:
     #: back to ``page_num`` when it is ``None``.
     page_label: Optional[str] = None
     text_items: List[TextItem] = field(default_factory=list)
-    #: Per-page complexity signals (the same :meth:`LiteParse.is_complex`
+    #: Per-page complexity signals (the same :meth:`BloodParse.is_complex`
     #: returns). Populated only when parsing with ``include_complexity=True``;
     #: ``None`` otherwise.
     complexity: Optional[PageComplexityStats] = None
@@ -223,6 +276,10 @@ class ParsedPage:
     #: parsing with ``extract_content_bounds=True``; ``None`` otherwise (and
     #: for empty pages).
     content_bounds: Optional[Tuple[float, float, float, float]] = None
+
+
+# after @dataclass, which would take it for a default
+setattr(ParsedPage, "text_items", _TextItems())
 
 
 @dataclass
@@ -331,7 +388,7 @@ class PageError:
 
 @dataclass
 class ParseWarning:
-    """Something that may be missing from a result because the PDF is damaged."""
+    """Something that may be missing from a result: the PDF is damaged, or longer than ``max_pages``."""
     message: str
     #: ``None`` where it is about the whole document.
     page_num: Optional[int] = None
@@ -362,7 +419,7 @@ class ParseResult:
     screenshots: List["ScreenshotResult"] = field(default_factory=list)
     image_error_count: int = 0
     page_errors: List[PageError] = field(default_factory=list)
-    #: What may be missing because the PDF is damaged. Empty for a sound file.
+    #: What may be missing, as the PDF is damaged or the document longer than ``max_pages``.
     warnings: List[ParseWarning] = field(default_factory=list)
     #: PDFium form type, present only when ``extract_form_fields=True``.
     form_type: Optional[int] = None
@@ -396,7 +453,7 @@ class ParseResult:
 
 @dataclass
 class ParseBatch:
-    """One batch of pages from :meth:`LiteParse.parse_batches`."""
+    """One batch of pages from :meth:`BloodParse.parse_batches`."""
     #: First source page in this batch (1-indexed).
     start_page: int
     #: Last source page in this batch (1-indexed, inclusive).
@@ -580,7 +637,7 @@ class ParseError(Exception):
 class ParseTimeoutError(ParseError):
     """A pooled parse exceeded ``parse_timeout`` and its worker was killed.
 
-    Only raised in pool mode (``LiteParse(pool_size=...)``), where the
+    Only raised in pool mode (``BloodParse(pool_size=...)``), where the
     deadline is enforced by killing the worker process — the timed-out parse
     is guaranteed dead, not still running in the background.
 

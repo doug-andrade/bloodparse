@@ -147,3 +147,33 @@ test "a color is known to leave no mark only where it is the same" {
     for c in ["ffffffff", "fffefefe", "ff000000", "fffefefe", "", "00123456", "fff4ffff", "ffffffff"] { assert is_white(c, mut known) == is_invisible_ink(c) }
     assert known == "ffffffff"
 }
+
+test "lines that are never a rule add none, in any color and over any box" {
+    let g = Lcg { state: 41 }
+    let (specks, rules) = (0u64, 0u64)
+    for round in 0..300u64 {
+        let graphics: Vec<GraphicPrimitive> = [.Rect { bbox: Rect { x: 0.0, y: 0.0, width: 50.0, height: 50.0 }, fill: .Some("ff204060"), stroke: .None }]
+        for _ in 0..20u64 {
+            let (x, y) = (next_random(mut g) * 100.0, next_random(mut g) * 100.0)
+            // around the limits, some of them exactly there
+            let dx = [0.0f32, 1.0, 1.01, 30.0, next_random(mut g) * 3.0][(next_random(mut g) * 4.99).to_u64()]
+            let dy = [0.0f32, 1.0, 1.01, 30.0, next_random(mut g) * 3.0][(next_random(mut g) * 4.99).to_u64()]
+            graphics.push(.Stroke { x1: x, y1: y, x2: x + dx, y2: y - dy, color: if next_random(mut g) < 0.6 { .Some("ffffffff") } else { .None }, width: 0.1 })
+        }
+        let kept = graphics.filter { p => !is_never_a_rule(p) }
+        let (all, some) = (page_rules(graphics), page_rules(kept))
+        assert all.0.map { r => (r.at, r.from, r.to) } == some.0.map { r => (r.at, r.from, r.to) }
+        assert all.1.map { r => (r.at, r.from, r.to) } == some.1.map { r => (r.at, r.from, r.to) }
+        specks += graphics.len() - kept.len()
+        rules += all.0.len() + all.1.len()
+    }
+    assert specks > 500 && rules > 2000
+}
+
+priv fn drawn_line(dx: f32, dy: f32) -> GraphicPrimitive { .Stroke { x1: 10.0, y1: 10.0, x2: 10.0 + dx, y2: 10.0 + dy, color: .None, width: 1.0 } }
+
+test "a short or slanting line is never a rule, a longer one along an axis may be" {
+    assert is_never_a_rule(drawn_line(0.5, 0.5)) && is_never_a_rule(drawn_line(1.0, 0.0)) && is_never_a_rule(drawn_line(9.0, 9.0))
+    assert !is_never_a_rule(drawn_line(9.0, 1.0)) && !is_never_a_rule(drawn_line(1.0, -9.0))
+    assert !is_never_a_rule(.Rect { bbox: Rect { x: 0.0, y: 0.0, width: 0.1, height: 0.1 }, fill: .None, stroke: .None })
+}

@@ -20,7 +20,7 @@ if [ ! -f "$work/lib/libpdfium.a" ]; then
 fi
 
 python3 wasm/gen_shim.py src/pdf/pdfium.blood > "$work/shim.c"
-for name in shim libc_stubs save_copy; do
+for name in shim libc_stubs save_copy no_font_subsets; do
   source=wasm/$name.c
   [ -f "$source" ] || source=$work/$name.c
   clang --target=wasm32 -O2 -Wall -Werror -c "$source" -o "$work/$name.o"
@@ -28,7 +28,7 @@ done
 mkdir -p "$work/own"
 cp "$work/lib/libc.a" "$work/own/libc.a"
 llvm-ar d "$work/own/libc.a" dlmalloc.o
-wasm-ld -r --fatal-warnings -o "$work/all.o" "$work/shim.o" "$work/libc_stubs.o" "$work/save_copy.o" -L"$work/own" -L"$work/lib" \
+wasm-ld -r --fatal-warnings -o "$work/all.o" "$work/shim.o" "$work/libc_stubs.o" "$work/save_copy.o" "$work/no_font_subsets.o" -L"$work/own" -L"$work/lib" \
   -lpdfium -lc++ -lc++abi -lc -lwasi-emulated-mman -lwasi-emulated-signal -lsetjmp
 python3 wasm/hide_symbols.py "$work/all.o" 'blood$' "$work/pdfium.o"
 

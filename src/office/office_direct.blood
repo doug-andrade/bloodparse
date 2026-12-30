@@ -50,11 +50,16 @@ fn parse_office(data: [u8], c: LiteParseConfig) -> Option<ParseResult> needs { s
         for n in document.notes { std.sys.Stdio.eprintln("$LOG_PREFIX note: $n") }
         std.sys.Stdio.eprintln("$LOG_PREFIX total: ${millis(std.sys.Clock.now() - start)}ms")
     }
-    .Some(office_result(move document, options.markdown, c.pages_unused))
+    .Some(office_result(move document, options, c.pages_unused))
 }
 
 /// Each sheet or slide as a page without text items. It has a size if the file says one.
-priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unused: bool) -> ParseResult {
+priv fn office_result(move document: OfficeDocument, options: OfficeOptions, pages_unused: bool) -> ParseResult {
+    let markdown = options.markdown
+    // only sheets have names
+    let what = if (document.pages.any { p => p.label.is_some() }) { "sheets" } else { "slides" }
+    let warnings: Vec<ParseWarning> = []
+    if page_limit_warning(options.max_pages, document.total_pages, what) is .Some(w) { warnings.push(w) }
     let whole = ""
     let pages: Vec<ParsedPage> = []
     let last = document.pages.len()
@@ -73,12 +78,16 @@ priv fn office_result(move document: OfficeDocument, markdown: bool, pages_unuse
             markdown: if markdown { content.clone() } else { "" }, text: content, text_items: []
         })
     }
-    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole, has_places: false }
+    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole, has_places: false, warnings }
 }
 
 /// A few pages of a whole parse, for `ParseSession`. Both pages are counted from 1 and included.
 fn office_pages(whole: ParseResult, first: u32, last: u32) -> ParseResult {
     let pages: Vec<ParsedPage> = []
     for i in first.to_u64() - 1..last.to_u64() { pages.push(whole.pages[i].clone()) }
-    ParseResult { total_pages: whole.total_pages, has_places: false, markdown: if whole.markdown.is_empty() { "" } else { std.text.join(pages.map { p => p.markdown.clone() }, "\n") }, pages }
+    ParseResult {
+        total_pages: whole.total_pages, has_places: false, markdown: if whole.markdown.is_empty() { "" } else { std.text.join(pages.map { p => p.markdown.clone() }, "\n") }, pages
+        // said once, with the last pages
+        warnings: if last.to_u64() == whole.pages.len() { whole.warnings.clone() } else { [] }
+    }
 }

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "bloodparse"
-version = "0.1.0"
+version = "0.1.1"
 description = "Text, layout, tables and Markdown from PDF and Office files, with the interface of LiteParse"
 readme = "README.md"
 license = "Apache-2.0"

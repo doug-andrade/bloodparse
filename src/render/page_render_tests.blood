@@ -64,3 +64,47 @@ test "a page for OCR is at most 4096 pixels long" {
         assert ocr_pixels(page, .None, options)?.dpi == 100.0
     }
 }
+
+test "a page is drawn on white, with every row in its place" {
+    provide { std.sys.Host, Pdfium } {
+        let data = pdf_of([
+            "<< /Type /Catalog /Pages 2 0 R >>"
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 30 20] /Contents 4 0 R >>"
+            stream_of("1 0 0 rg 0 10 10 10 re f")
+        ])
+        defer keep(data)
+        Pdfium.init()
+        let doc = open_document(.Bytes(data), LiteParseConfig {})?
+        defer Pdfium.close(doc)
+        let .Some(page) = Pdfium.load_page(doc, 0) else { assert false; return }
+        defer Pdfium.close_page(page)
+        let drawn = render_page(page, 72.0, .None)?
+        assert drawn.width == 30 && drawn.height == 20 && drawn.data.len() == 30 * 20 * 4
+        for i in 0..600u64 {
+            let (x, y) = (i % 30, i / 30)
+            // away from the edges, which may be mixed: blue, green, red
+            if x == 9 || x == 10 || y == 9 || y == 10 { continue }
+            let color: [u8; 3] = if x < 9 && y < 9 { [0, 0, 255] } else { [255, 255, 255] }
+            assert drawn.data[i * 4..i * 4 + 3] == color
+        }
+    }
+}
+
+test "a page whose picture would be too large is refused before any memory is taken" {
+    provide { std.sys.Host, Pdfium } {
+        let data = pdf_of([
+            "<< /Type /Catalog /Pages 2 0 R >>"
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 14400 14400] >>"
+        ])
+        defer keep(data)
+        Pdfium.init()
+        let doc = open_document(.Bytes(data), LiteParseConfig {})?
+        defer Pdfium.close(doc)
+        let .Some(page) = Pdfium.load_page(doc, 0) else { assert false; return }
+        defer Pdfium.close_page(page)
+        // 57,600 pixels each way would take 13 GB
+        assert (try render_page(page, 288.0, .None)).is_err()
+    }
+}

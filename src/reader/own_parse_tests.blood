@@ -1,0 +1,61 @@
+/// Which files our own reader takes, and what it keeps while it reads a large one.
+namespace bloodparse;
+
+test "a large file is worth holding only for many pages, and up to 32 MB" {
+    // more than one page for each 40,000 bytes
+    assert has_light_pages(9_600_000, 241) && !has_light_pages(9_600_000, 240)
+    // the Intel manual with all its pages, with 1000 and with one
+    assert has_light_pages(26_664_929, 5364) && has_light_pages(26_664_929, 1000) && !has_light_pages(26_664_929, 1)
+    assert !has_light_pages(8_000_001, 0)
+    assert has_light_pages(MOST_LIGHT_FILE_BYTES, std.u64.MAX) && !has_light_pages(MOST_LIGHT_FILE_BYTES + 1, std.u64.MAX)
+}
+
+test "parts of a file with an object every few KB and no picture are pages of text" {
+    assert !is_heavy_part(b"endstream endobj 5 0 obj << /Length 80 >>")
+    assert is_heavy_part(b"") && is_heavy_part(b"endstream end obj")
+    assert is_heavy_part(b"endobj 5 0 obj << /Type/XObject/Subtype/Image >>") && is_heavy_part(b"endobj << /Subtype /Image >>")
+}
+
+/// `text_parts` of the 32 places that are looked at have small objects, the others are one stream.
+priv fn mixed_file(text_parts: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..32u64 { out.append_move(Vec.filled(300_000, 32u8)) }
+    for i in 0..text_parts {
+        let at = (out.len() - 32 * 1024) / 31 * i + 100
+        let word = b"endobj"
+        for k in 0..word.len() { out[at + k] = word[k] }
+    }
+    out
+}
+
+test "a file is light if no more than 10 of 32 places in it are heavy" {
+    provide { std.sys.MemFs } {
+        for (parts, is_light) in [(32u64, true), (22, true), (21, false), (0, false)] {
+            std.sys.Fs.write("a.pdf", mixed_file(parts))?
+            assert "$parts ${is_light_file(.File("a.pdf"), 1000)}" == "$parts $is_light"
+        }
+        std.sys.Fs.write("a.pdf", mixed_file(32))?
+        assert !is_light_file(.File("a.pdf"), 200) && !is_light_file(.File("b.pdf"), 1000)
+        assert !is_light_file(.Bytes(mixed_file(32)), 1000)
+    }
+}
+
+test "a worker that forgets what it kept every few pages reads the same" {
+    provide { std.sys.Host, SystemAngle.Of(.Exact) } {
+        let doc = OwnDocument.open(numbered_pages(Numbered {}), .None)?
+        let options = PageOptions.from_config(LiteParseConfig {})
+        let texts: Vec<Vec<str>> = []
+        for most in [std.u64.MAX, 1, 2] {
+            let reader = doc.worker()
+            reader.most_pages = most
+            let found: Vec<str> = []
+            for i in 0..doc.pages.len() {
+                let (page, _) = reader.page(doc, i, options, false)?
+                for t in page.page.text_items { found.push(t.text.clone()) }
+            }
+            assert !found.is_empty()
+            texts.push(move found)
+        }
+        assert texts[1] == texts[0] && texts[2] == texts[0]
+    }
+}

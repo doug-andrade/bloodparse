@@ -39,9 +39,11 @@ test("import and require have a types file each", () => {
 
 test("import and require give the same", async () => {
   assert.deepEqual(Object.keys(cjs).sort(), Object.keys(esm).filter((name) => name !== "module.exports").sort());
-  assert.equal(esm.default, esm.LiteParse);
+  for (const lib of [esm, cjs]) assert.equal(lib.LiteParse, lib.BloodParse);
+  assert.equal(esm.default, esm.BloodParse);
+  assert.equal(esm.BloodParse.name, "BloodParse");
   const results = [];
-  for (const { LiteParse } of [esm, cjs]) results.push(await new LiteParse(QUIET).parse(pdf("sample")));
+  for (const { BloodParse } of [esm, cjs]) results.push(await new BloodParse(QUIET).parse(pdf("sample")));
   assert.ok(results[0].text.length > 0);
   assert.deepEqual(results[0], results[1]);
 });

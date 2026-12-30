@@ -5,17 +5,46 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+- JSON of Word, Excel and PowerPoint files comes straight from the file, as Markdown and text do, in milliseconds and without LibreOffice.
+  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer a size and text items**, as
+  such a file doesn't say where its words stand: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
+  "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
+  LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
+
+## 0.1.1 - 2026-12-30
+
+### Added
+- `BloodParse` is the main name of the class in the Python, Node and browser packages. `LiteParse` keeps working: it is the same
+  class
+- A warning when a document has more pages, sheets or slides than are read, 1,000 unless `--max-pages` says otherwise: on stderr, in the
+  JSON output and in the packages. Before, the rest was left out without a word
+
+### Changed
+- **More pages at once go to an OCR server (`--ocr-server-url`) by default.** The number begins as before, with one for each processor core
+  but one, and doubles up to 32 while the server answers as fast as at first and no more memory is needed. It goes back when the server
+  slows down or refuses a page. If yours limits or bills by the number of requests at a time, `--num-workers` keeps a fixed one. The
+  Python and Node packages always have a fixed number
+
 ### Fixed
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
+- LibreOffice no longer runs on by itself when bloodparse is stopped in the moment it starts it, which happened now and then on a
+  busy machine
 
-### Changed
-- JSON of Word, Excel and PowerPoint files comes straight from the file, as Markdown and text do, in milliseconds and without LibreOffice.
-  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer text items**, and a size only for slides and Word documents, as
-  such a file doesn't say where its words stand. The JSON then has `"has_places": false`, and code that looks into the text items in Python
-  or Node gets a warning: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
-  "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
-  LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
+### Speed
+- The package for the browser is smaller: 11.9 MB in place of 13.5, or 3.9 in place of 4.3 compressed with Brotli
+- Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from
+  6.9 to 3.3, with the same output. Long scans with stored text take 10 to 15% less with PDFium
+- Less memory with the built-in OCR on Linux: 10% over 70 real PDFs, and up to 20% for a paper of 15 pages, for 3% more processor time
+- Long manuals and standards of 8 to 32 MB take about half the processor time to plain text and JSON, and less memory: the Intel manual of
+  5,364 pages went from 9.1 to 4.0 seconds and from 373 to 331 MB, with the same output
+- Pages on which only some text has no meaning, such as the letters of one font, take the built-in OCR less time, on some a quarter of
+  what it was: it leaves out lines whose text the page keeps anyway. The output is the same
+- Less memory with an OCR server: a quarter less with 3 requests at once, and about a third of what it was with 32. The next
+  page is drawn while the server reads
+- The Python and Node packages make the text items of a page only when they are asked for. Several PDFs to Markdown at once in
+  Python (`pool_size`) take about half the time, and the calling program needs about half the memory
 
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.

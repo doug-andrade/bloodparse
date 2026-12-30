@@ -97,7 +97,7 @@ pub struct LiteParseConfig {
     tessdata_path: Option<str> = .None
     ocr_backend: Option<OcrBackend> = .None
     ocr_tiling: bool = false
-    max_pages: u64 = 1000
+    max_pages: u64 = DEFAULT_MAX_PAGES
     /// Such as "1-5,10,15-20". `.None` is every page.
     target_pages: Option<str> = .None
     extract_screenshots: bool = false

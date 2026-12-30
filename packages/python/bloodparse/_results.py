@@ -1,8 +1,11 @@
 """Turns answers of the program, which library_json.blood writes, into the types of this package."""
 
+import json
 import warnings
+from functools import partial
 from typing import Any, Dict, Iterator, List, Optional
 
+from ._f32 import f32_of
 from .types import (
     AnnotationRect,
     DocumentAnnotation,
@@ -29,13 +32,14 @@ from .types import (
     VectorShape,
     WordBox,
     XfaPacket,
+    _Unread,
 )
 
 Json = Dict[str, Any]
 
 
 class Files:
-    """The pictures of an answer, which follow each other without a gap."""
+    """The pictures and text items of an answer, which follow each other without a gap."""
 
     def __init__(self, data: memoryview):
         self._data = data
@@ -55,7 +59,7 @@ class _NoTextItems(List[TextItem]):
     def _warn() -> None:
         warnings.warn(
             "This Office file was read without LibreOffice, so its pages have text but no text_items. If you need the place of "
-            'each word, use LiteParse(office_reader="libreoffice"). With office_reader="direct" this warning doesn\'t come.',
+            'each word, use BloodParse(office_reader="libreoffice"). With office_reader="direct" this warning doesn\'t come.',
             stacklevel=3,
         )
 
@@ -158,7 +162,13 @@ def page_complexity(stats: Json) -> PageComplexityStats:
     )
 
 
-def _page(page: Json) -> ParsedPage:
+def _text_items(data: bytes) -> List[TextItem]:
+    return [_text_item(item) for item in json.loads(data, parse_float=f32_of)]
+
+
+def _page(page: Json, files: Files) -> ParsedPage:
+    # as JSON they take a tenth of the memory, and most callers only want the text
+    items: Any = _Unread(partial(_text_items, files.take(page["text_items_size"])))
     result = ParsedPage(
         page_num=page["page_num"],
         width=page["width"],
@@ -166,7 +176,7 @@ def _page(page: Json) -> ParsedPage:
         text=page["text"],
         markdown=page["markdown"],
         page_label=page.get("page_label"),
-        text_items=[_text_item(item) for item in page["text_items"]],
+        text_items=items,
     )
     if "complexity" in page:
         result.complexity = page_complexity(page["complexity"])
@@ -227,7 +237,8 @@ def parse_result(result: Json, data: memoryview, office_reader: str = "auto") ->
         )
     doc_meta = result.get("doc_meta")
     xfa_packets = result.get("xfa_packets")
-    pages = [_page(page) for page in result["pages"]]
+    shots = screenshots(result["screenshots"], files)
+    pages = [_page(page, files) for page in result["pages"]]
     has_places = result.get("has_places", True)
     if not has_places and office_reader != "direct":
         for page in pages:
@@ -237,7 +248,7 @@ def parse_result(result: Json, data: memoryview, office_reader: str = "auto") ->
         text=result["text"],
         total_pages=result["total_pages"],
         images=images,
-        screenshots=screenshots(result["screenshots"], files),
+        screenshots=shots,
         image_error_count=result["image_error_count"],
         page_errors=[PageError(**error) for error in result["page_errors"]],
         warnings=[ParseWarning(**warning) for warning in result["warnings"]],

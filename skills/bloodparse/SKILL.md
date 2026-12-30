@@ -44,7 +44,7 @@ bloodparse parse report.pdf --target-pages 34 --format markdown -q
 
 - `--target-pages` takes lists and ranges, such as `30-32,40`. Pages are counted from 1 at the start of the file, and the number printed on
   the page is often another one. A page that the file doesn't have gives no text and no error.
-- Only the first 1,000 pages are read, without a message, unless `--max-pages` says more.
+- Only the first 1,000 pages are read, unless `--max-pages` says more. A warning on stderr says so, which versions up to 0.1.0 don't give.
 - In Markdown, a line of exactly `-----` stands between two pages. One of `---` is a line drawn on the page.
 - `--target-pages` is for PDFs. Read an Office file whole: it takes milliseconds, and `-----` stands between sheets or slides.
 
