@@ -44,6 +44,8 @@ priv struct RequestFailure {
     wait: RetryWait
     /// Nothing takes connections at the server's address, or its name isn't known.
     refused: bool = false
+    /// The answer was a status of 500 or more. Some, such as 529, LiteParse doesn't send a page again for.
+    is_server_error: bool = false
 }
 
 /// What the pages of a run, which can be a whole batch, saw of the server. LiteParse has each page find out by itself
@@ -126,28 +128,39 @@ pub layer OcrEngine.Server(move server: OcrServer, health: OcrServerHealth): Ocr
 /// The same as `send_page` where the program chooses how many pages to send at once. `pace` learns from the first attempt.
 priv fn send_at_pace(server: OcrServer, health: OcrServerHealth, pace: std.sync.Mutex<RequestPace>, request: PageRequest) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
     let sent = std.sys.Clock.now()
-    let soon = pace.with { mut p => p.soon() }
-    let failure = match (try send_after(0, health, request)) {
-        .Ok(body) => {
-            let now = std.sys.Clock.now()
-            pace.with { mut p => p.answered(sent, now) }
-            health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
-            return read_server_answer(body)?
+    let failure: RequestFailure = RequestFailure { message: "", wait: .Never }
+    {
+        let is_one_more = pace.with { mut p => p.begin() }
+        defer pace.with { mut p => p.end() }
+        match (try send_after(0, health, request)) {
+            .Ok(body) => {
+                let now = std.sys.Clock.now()
+                pace.with { mut p => p.answered(sent, now) }
+                health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
+                return read_server_answer(body)?
+            }
+            .Err(e) => failure = e
         }
-        .Err(e) => e
-    }
-    if failure.wait != .Never {
         let now = std.sys.Clock.now()
-        pace.with { mut p => p.failed(sent, now) }
-        health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
-        if soon is .Some(ms) && !failure.refused {
-            // that the server had no room for one more says nothing of the page, which still gets all its attempts
-            try { std.tasks.sleep(std.time.millis(ms.to_i64()))? } catch { _ => fail OcrFailure { message: failure.message.clone() } }
-            return send_page(server, health, request)?
+        // others, such as 400, are for this page whatever comes with it
+        let from_load = failure.wait != .Never || failure.is_server_error
+        let among_more = from_load && (is_one_more || pace.with { mut p => p.failed_among_more(sent) })
+        if from_load {
+            pace.with { mut p => p.failed(now) }
+            health.most_at_once.store(pace.with { mut p => p.most }, .SeqCst)
         }
+        if !among_more || failure.refused { return read_server_answer(send_with_retries(server.retry, health, request, .Some(failure))?)? }
     }
-    read_server_answer(send_with_retries(server.retry, health, request, .Some(failure))?)?
+    // The page has all its attempts yet, and has them where LiteParse would: with no more others beside it
+    while !(pace.with { mut p => p.begin_again() }) {
+        try { std.tasks.sleep(std.time.millis(WAIT_FOR_TURN_MS))? } catch { _ => fail OcrFailure { message: failure.message.clone() } }
+    }
+    defer pace.with { mut p => p.end() }
+    send_page(server, health, request)?
 }
+
+/// How often a page looks whether it can be sent again. A server takes many times as long for a page.
+priv const WAIT_FOR_TURN_MS: i64 = 20
 
 priv fn ask_server(server: OcrServer, health: OcrServerHealth, image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> needs { http.Client, std.tasks.Tasks, std.sys.Clock } fails { OcrFailure } {
     send_page(server, health, page_request(server, image, options)?)?
@@ -348,7 +361,7 @@ priv fn status_failure(url: str, status: u16) -> RequestFailure {
     let reason = "<unknown status code>"
     for r in STATUS_REASONS { if r.0 == status { reason = r.1.clone() } }
     let again = status == 408 || status == 425 || status == 429 || status == 500 || (status >= 502 && status <= 504)
-    RequestFailure { message: "HTTP status $kind error ($status $reason) for url ($url)", wait: if again { .Backoff } else { .Never } }
+    RequestFailure { message: "HTTP status $kind error ($status $reason) for url ($url)", wait: if again { .Backoff } else { .Never }, is_server_error: status >= 500 }
 }
 
 /// Why there was no answer. A dropped connection is often a single accident; one that can't be made is not.
