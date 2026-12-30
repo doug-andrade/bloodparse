@@ -316,6 +316,13 @@ def test_excel_files_without_libreoffice(tmp_path):
         LiteParse(office_reader="excel")
 
 
+def test_the_language_data_for_ocr():
+    assert LiteParse().config.ocr_data == "best"
+    assert LiteParse(ocr_data="fast").config.ocr_data == "fast"
+    with pytest.raises(ValueError, match="invalid ocr_data: small"):
+        LiteParse(ocr_data="small")
+
+
 def test_the_reader_of_pdfs(pdfs):
     def read(name, reader, **options):
         parser = LiteParse(ocr_enabled=False, quiet=True, include_complexity=True, pdf_reader=reader, **options)

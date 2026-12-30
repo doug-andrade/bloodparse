@@ -165,7 +165,7 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         let dir = try { checked_nano_dir()? } catch { e => fail .Ocr(e.message) }
         return provide { OcrEngine.Nano(dir) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
     }
-    provide { OcrEngine.Tesseract(tessdata_dir(config), config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
+    provide { OcrEngine.Tesseract(tessdata_dir(config), config.ocr_data, config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_engine(input, config, net, range, mut open, mut outside)? }
 }
 
 /// The same with the OCR engine that is in place, whichever the configuration names, or with `outside`.

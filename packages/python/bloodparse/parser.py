@@ -63,6 +63,7 @@ class BloodParse:
         ocr_page_request_fields: Optional[Dict[int, Dict[str, str]]] = None,
         ocr_language: Optional[str] = None,
         tessdata_path: Optional[str] = None,
+        ocr_data: Optional[str] = None,
         ocr_backend: Optional[str] = None,
         max_pages: Optional[int] = None,
         target_pages: Optional[str] = None,
@@ -125,6 +126,10 @@ class BloodParse:
                 (default: none)
             ocr_language: Language code for OCR (e.g., "eng", "fra")
             tessdata_path: Path to tessdata directory for Tesseract
+            ocr_data: Language data for Tesseract: ``"best"``, or ``"fast"``,
+                smaller files that read almost twice as fast, but worse on old
+                scans and tiny print. Those are in the folder ``fast`` of
+                ``tessdata_path``. Default ``"best"``.
             ocr_backend: Built-in OCR engine when no ``ocr_server_url`` is set:
                 ``"tesseract"`` or ``"ocria-nano"``, which needs LlamaIndex's
                 models. Default: ocria-nano where those are installed

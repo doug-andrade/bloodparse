@@ -22,6 +22,7 @@ _DEFAULTS: Dict[str, Any] = {
     "ocr_request_fields": {},
     "ocr_page_request_fields": {},
     "tessdata_path": None,
+    "ocr_data": "best",
     "ocr_backend": None,
     "max_pages": 1000,
     "target_pages": None,
@@ -135,6 +136,12 @@ def _image_mode(value: Any) -> str:
     return "embed" if value == "embed" else "placeholder"
 
 
+def _ocr_data(value: Any) -> str:
+    if value not in ("best", "fast"):
+        raise ValueError(f"invalid ocr_data: {value} (expected 'best' or 'fast')")
+    return str(value)
+
+
 def _office_reader(value: Any) -> str:
     if value not in ("auto", "direct", "libreoffice"):
         raise ValueError(
@@ -175,6 +182,7 @@ _CHECKS: Dict[str, Callable[[Any], Any]] = {
     "table_model": _path,
     "ocr_hedge_delays_ms": lambda value: [_int(_U64)(delay) for delay in value],
     "crop_box": _crop_box,
+    "ocr_data": _ocr_data,
     "office_reader": _office_reader,
     "pdf_reader": _pdf_reader,
     "page_orientation_corrections": _corrections,

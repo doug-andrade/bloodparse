@@ -31,6 +31,15 @@ pub enum OfficeReader {
     Libreoffice
 }
 
+/// Which of the two sets of language data by Tesseract's makers the built-in OCR reads with.
+@derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
+pub enum OcrData {
+    /// The larger networks of tessdata_best, as in LiteParse.
+    Best
+    /// The smaller ones of tessdata_fast.
+    Fast
+}
+
 /// What reads the text of PDFs.
 @derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
 pub enum PdfReader {
@@ -95,6 +104,8 @@ pub struct LiteParseConfig {
     /// Page number to form fields that go over `ocr_request_fields`.
     ocr_page_request_fields: Map<str, Map<str, str>> = []
     tessdata_path: Option<str> = .None
+    /// The language data for Tesseract. The other engines have models of their own.
+    ocr_data: OcrData = OcrData.Best
     ocr_backend: Option<OcrBackend> = .None
     ocr_tiling: bool = false
     max_pages: u64 = DEFAULT_MAX_PAGES

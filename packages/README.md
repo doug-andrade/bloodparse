@@ -85,6 +85,8 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
 - `officeReader` / `office_reader` and `includeHiddenCells` / `include_hidden_cells` are new. For Markdown and text a
   Word, Excel or PowerPoint file is read without LibreOffice, unless `libreoffice` is asked for. A Word document is one page, and
   each sheet or slide is one, all without a size or text items. The name of a sheet is in `pageLabel` / `page_label`.
+- `ocrData` / `ocr_data` is new: `fast` has Tesseract read with smaller language data, almost twice as fast. The default, `best`, is
+  what LiteParse reads with. [docs/usage.md](../docs/usage.md#with-smaller-language-data) says what it costs. The browser package has no Tesseract, so no such option.
 - `pdfReader` / `pdf_reader` is new: `auto` reads PDFs with bloodparse's own reader where it can, and PDFium
   does the rest. `blood` raises an error for a page or an option that needs PDFium. Pictures for OCR come from PDFium with
   each. The default is `auto`, but `pdfium` in the package for the browser. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.

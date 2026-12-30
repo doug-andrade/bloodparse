@@ -39,6 +39,8 @@ struct ParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read almost twice as fast, worse on old scans and tiny print)
+    @cli.Command(default: "best") ocr_data: str = "best"
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse
@@ -119,6 +121,8 @@ struct BatchParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read almost twice as fast, worse on old scans and tiny print)
+    @cli.Command(default: "best") ocr_data: str = "best"
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse per file
@@ -321,6 +325,13 @@ priv fn backend(name: Option<str>) -> Option<OcrBackend> fails { CommandError } 
     }
 }
 
+priv fn ocr_data(s: str) -> OcrData fails { CommandError } {
+    let name = std.text.ascii_lower_str(s)
+    if name == "best" { return .Best }
+    if name == "fast" { return .Fast }
+    fail .Usage("invalid value '$s' for '--ocr-data <OCR_DATA>': expected best or fast")
+}
+
 priv fn office_reader(s: str) -> OfficeReader fails { CommandError } {
     let name = std.text.ascii_lower_str(s)
     if name == "auto" { return .Auto }
@@ -353,6 +364,7 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
         max_pages: c.max_pages
@@ -399,6 +411,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
         max_pages: c.max_pages
