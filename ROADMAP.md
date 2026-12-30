@@ -431,6 +431,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
   - [x] PowerPoint (`.pptx`, `.pptm`): titles, lists with their bullets and numbers, tables, links, charts with their numbers,
         the words of diagrams, speaker notes and comments. Tried on 99 files from Apache POI's tests: 87 are read, and the
         12 others are damaged or made to do harm
+  - [x] Excel 97 to 2003 (`.xls`): the same as for `.xlsx`, but for descriptions of pictures. Tried on 403 files from Apache POI's
+        tests: 382 are read, and the 21 others are damaged, protected or older
 - [x] A page that can't be drawn costs only its OCR, not the document (`program/draw_guard.blood`). Of pdf.js's 1,136 test files,
       PDFium crashes on `jpx_numcomps.pdf` while it draws it for OCR, and takes longer than two minutes for
       `tiling-pattern-tiny-steps.pdf` and `tiling-pattern-tiny-steps-large.pdf`, in LiteParse too. The program then starts itself again

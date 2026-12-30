@@ -13,7 +13,7 @@ many: on stderr, also with `--quiet`, in the list `warnings` of the JSON output,
 stays 0. A limit below 1,000 gives no warning, as whoever sets it wants just the first pages.
 
 ## Office files
-Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file for
+Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xls`, `.pptx`, `.pptm`) are read straight from the file for
 Markdown and text, without LibreOffice and in milliseconds.
 
 JSON has a place for each word, so there LibreOffice makes a PDF first, as for [all others](#all-others). So it does with an option
@@ -42,6 +42,10 @@ printing are left out.
 Files written by a program other than a spreadsheet, such as a script, often have formulas without results. If LibreOffice is
 installed, it reads them, as it works the results out. If not, the formulas themselves are shown, with a message that says so.
 
+Files of Excel 97 to 2003 (`.xls`) are read the same way. Those of Excel 95 and before, and those with a password, still go to LibreOffice.
+Formulas show the results that were saved in the file, where LibreOffice worked them out anew, so `TODAY()` is the day it was saved. The
+descriptions of pictures aren't read.
+
 ### PowerPoint
 Each slide is a page. Its title is a heading; a slide without one is called "Slide 7" in Markdown. Then come its texts, from the
 top and from the left, with bullets and numbers as the slide, its layout or its master has them, and tables, links and equations.
@@ -52,7 +56,7 @@ The number and date of each slide are left out, and a footer comes only once. Hi
 and so are hidden shapes; `--include-hidden` reads both.
 
 ### All others
-LibreOffice makes a PDF of an OpenDocument, RTF, CSV or older Word, Excel or PowerPoint file first, as in LiteParse. Install it with
+LibreOffice makes a PDF of an OpenDocument, RTF, CSV, older Word or PowerPoint file first, as in LiteParse. Install it with
 `apt-get install libreoffice` or `brew install --cask libreoffice`. Each file takes a few seconds, and
 one that takes over two minutes is given up, or over four if it needs a password. Files on stdin work too, but CSV and
 other plain text need a file name. `--password` opens most Word and Excel files that need one, but no old `.ppt` files.
