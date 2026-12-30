@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Checks that a page which PDFium can't draw for OCR costs only its own OCR (program/draw_guard.blood), with a PDF made
 here: it has pages that take minutes to draw. While PDFium is at one, this sends ./bp the signal of a crash, for the
-command line, batches, and `serve`, which the packages run. For the time limit, that is a second here."""
-import json, os, pathlib, signal, struct, subprocess, sys, tempfile, time
+command line, batches, and `serve`, which the packages run. For the time limit, that is a second here.
+
+It also crashes a batch while it reads files ahead (program/batch_ahead.blood): that must lose and repeat nothing."""
+import ctypes, json, os, pathlib, platform, signal, struct, subprocess, sys, tempfile, time
 
 BP = str(pathlib.Path(__file__).resolve().parent.parent / "bp")
 PAGES = ["text", "endless", "text", "endless", "text"]
@@ -130,6 +132,45 @@ def check_pages(pages, warnings, numbers, *why):
     assert [(w.get("page", w.get("page_num")), w["message"]) for w in warnings] == want, warnings
 
 
+def check_reading_ahead(folder, signals):
+    """A crash in any thread, while tasks read files before their turn."""
+    source = folder / "ahead"
+    source.mkdir()
+    for i in range(400):
+        # from time to time one that the others wait for
+        (source / f"{i:03}.pdf").write_bytes(made_pdf(["text"] * (400 if i % 100 == 50 else 5 + i % 7)))
+    command = ["batch-parse", "--no-ocr", "--format", "text", str(source)]
+    want = folder / "ahead-want"
+    assert start([*command, "--num-workers", "1", str(want)]).communicate(timeout=100) and len(list(want.iterdir())) == 400
+    tgkill = ctypes.CDLL(None).syscall
+    crashed = 0
+    for n, sign in enumerate(signals):
+        to = folder / f"ahead-{n}"
+        process = start([*command, str(to)])
+        while process.poll() is None and (not to.exists() or len(list(to.iterdir())) < 10 + 37 * n % 300):
+            time.sleep(0.001)
+        try:
+            threads = sorted(int(t) for t in os.listdir(f"/proc/{process.pid}/task"))
+            tgkill(234, process.pid, threads[n % len(threads)], int(sign))  # tgkill on x86-64
+        except OSError:
+            pass
+        while process.poll() is None:
+            try:
+                if b"BLOODPARSE_ONE_BY_ONE" in pathlib.Path(f"/proc/{process.pid}/environ").read_bytes():
+                    crashed += 1
+                    break
+            except OSError:
+                pass
+            time.sleep(0.001)
+        errors = process.communicate(timeout=100)[1].decode()
+        assert process.returncode == 0 and "400 succeeded, 0 failed" in errors and errors.count("found 400 files") == 1, errors[-2000:]
+        assert [line.split("/")[-1].split(" ")[0][:3] for line in errors.splitlines() if "→" in line] == [f"{i:03}" for i in range(400)]
+        for f in want.iterdir():
+            assert (to / f.name).read_bytes() == f.read_bytes(), f.name
+    assert crashed > len(signals) / 2, crashed
+    print(f"ok   {crashed} crashes while files are read ahead")
+
+
 def main():
     if not sys.platform.startswith("linux"):
         sys.exit("this check needs /proc")
@@ -229,6 +270,8 @@ def main():
         service.process.stdin.close()
         assert service.process.wait(10) == 0
         print("ok   serve: documents and batches of pages")
+        if (os.cpu_count() or 1) > 1 and platform.machine() == "x86_64":
+            check_reading_ahead(folder, [signal.SIGSEGV, signal.SIGTRAP, signal.SIGABRT] * 5)
         code, out, errors = run(["parse", "-q", "--format", "json", str(many)], signal.SIGSEGV, 16)
         found = json.loads(out)
         assert code == 0 and len(found["pages"]) == len(found["warnings"]) == 18, errors

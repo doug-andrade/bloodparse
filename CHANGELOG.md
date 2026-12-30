@@ -3,13 +3,6 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
-
-### Added
-- `--ocr-cache DIR` (`ocr_cache` in Python, `ocrCache` in Node) keeps what OCR read in a folder of your choice, so that parsing the same
-  pages again takes a fraction of the time: 25 scanned pages took 24.8 seconds and then 0.4. Off by default, as the files have the text
-  of your documents
-
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

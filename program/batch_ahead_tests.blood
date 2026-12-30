@@ -1,0 +1,104 @@
+namespace bloodparse;
+
+priv fn taken(mut a: FilesAhead, sizes: [u64]) -> Option<u64> {
+    let .Some((file, size)) = a.take(false, { i => sizes[i] }) else { return .None }
+    assert size == sizes[file]
+    .Some(file)
+}
+
+test "files are read at once as long as they are small together" {
+    let sizes = [MOST_BYTES_AT_ONCE / 2, MOST_BYTES_AT_ONCE / 2, 1, 1]
+    let a = FilesAhead { files: 4, next: 0, readers: 9 }
+    assert taken(mut a, sizes) == .Some(0) && taken(mut a, sizes) == .Some(1)
+    assert taken(mut a, sizes).is_none()
+    a.end(sizes[0])
+    assert taken(mut a, sizes) == .Some(2) && taken(mut a, sizes) == .Some(3)
+    assert taken(mut a, sizes).is_none()
+}
+
+test "a large file is read, but no other beside it" {
+    let sizes = [1u64, MOST_BYTES_AT_ONCE * 10, 1]
+    let a = FilesAhead { files: 3, next: 0, readers: 9 }
+    assert taken(mut a, sizes) == .Some(0)
+    assert taken(mut a, sizes).is_none()
+    a.end(sizes[0])
+    assert taken(mut a, sizes) == .Some(1)
+    assert taken(mut a, sizes).is_none()
+    a.end(sizes[1])
+    assert taken(mut a, sizes) == .Some(2)
+}
+
+test "no file is begun while too much waits for a slow one, or after the batch has ended" {
+    let sizes = [1u64, 1, 1]
+    let a = FilesAhead { files: 3, next: 0, readers: 9 }
+    assert taken(mut a, sizes) == .Some(0)
+    a.waiting_bytes = MOST_BYTES_WAITING + 1
+    assert taken(mut a, sizes).is_none()
+    a.waiting_bytes = 0
+    a.readers = 1
+    assert taken(mut a, sizes).is_none()
+    a.readers = 2
+    assert taken(mut a, sizes) == .Some(1)
+    assert taken(mut a, sizes).is_none()
+    a.end(1)
+    // the memory is only full because of those that are being read
+    assert a.take(true, { i => sizes[i] }).is_none()
+    a.end(1)
+    assert a.take(true, { i => sizes[i] }).is_some()
+    a.end(1)
+    a.files = 4
+    a.has_stopped = true
+    assert taken(mut a, sizes).is_none()
+}
+
+/// Goes through the PDFs in `fixtures/pdf` with these names. Gives what was written and which files were left to the main
+/// thread, in the order of the calls. Writing the file with the number `broken` fails.
+priv fn read_in_order(names: [str], readers: u64, c: LiteParseConfig, broken: u64) -> (Vec<str>, Option<str>) needs { std.sys.Host, std.tasks.Tasks, OnnxRuntime, BatchMemory } {
+    let files: Vec<str> = []
+    for n in names { files.push("fixtures/pdf/$n.pdf") }
+    let out: Vec<str> = []
+    let why: Option<str> = .None
+    try {
+        read_ahead(readers, files, 1, c, .Exact, { i, read =>
+            if i == broken { .Err(.Failed("disk full")) } else {
+                out.push(if read is .Some(r) { "$i ${std.text.from_utf8_lossy(r.messages)}${std.text.from_utf8_lossy(r.result ?? [])}" } else { "$i left" })
+                .Ok(())
+            }
+        })?
+    } catch {
+        CommandError.Failed(m) => why = .Some(m)
+        CommandError.Usage(m) => why = .Some(m)
+    }
+    (move out, why)
+}
+
+test "results are written in the order of the files, and the others are left to the main thread" {
+    provide { std.sys.Host, std.tasks.PoolTasks, OnnxRuntime.Missing, BatchMemory } {
+        let c = LiteParseConfig { quiet: true, ocr_enabled: false, output_format: .Text }
+        let sample = std.sys.Fs.read_text("fixtures/expected/sample.txt")?.trim_end().clone()
+        // the first is before the place to start at
+        let names = ["sample", "sample", "no such file", "sample", "sample", "no such file", "sample"].to_vec()
+        for _ in 0..20 {
+            let (out, why) = read_in_order(names, 3, c, 99)
+            assert why.is_none()
+            assert (out.map { o => o.trim_end().clone() }) == ["1 $sample", "2 left", "3 $sample", "4 $sample", "5 left", "6 $sample"]
+            // nothing after a result that can't be written
+            let (before, failure) = read_in_order(names, 3, c, 4)
+            assert before.len() == 3 && failure == .Some("disk full")
+        }
+    }
+}
+
+test "a task that finds no file ends, and another is added when there is one" {
+    let sizes = [1u64, MOST_BYTES_AT_ONCE, 1]
+    let a = FilesAhead { files: 3, next: 0, readers: 2 }
+    assert a.add_tasks() == 2 && a.add_tasks() == 0
+    assert a.take_or_end(false, { i => sizes[i] }).is_some() && a.take_or_end(false, { i => sizes[i] }).is_none()
+    assert a.tasks == 1 && a.add_tasks() == 1
+    a.end(sizes[0])
+    assert taken(mut a, sizes) == .Some(1)
+    a.end(sizes[1])
+    assert taken(mut a, sizes) == .Some(2)
+    a.tasks = 0
+    assert a.add_tasks() == 0
+}

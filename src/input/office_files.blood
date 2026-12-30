@@ -46,7 +46,7 @@ priv fn is_picture(path: str) -> bool {
 /// Whether our own reader knows this format, see `office_direct.blood`.
 fn is_direct_format(path: str) -> bool {
     let ext = file_extension(path)
-    ext == "xlsx" || ext == "xlsm" || ext == "docx" || ext == "docm" || ext == "pptx" || ext == "pptm"
+    ext == "xlsx" || ext == "xlsm" || ext == "docx" || ext == "docm" || ext == "pptx" || ext == "pptm" || ext == "csv" || ext == "tsv"
 }
 
 /// The bytes of the file at `path`.

@@ -218,7 +218,7 @@ priv fn close_job(move copy: std.sys.IoChild) -> str needs { std.sys.Process } {
 
 /// While there are copies a signal doesn't end the program when nobody reads its stderr any more, as in `2>&1 | head`, so
 /// it ends here.
-priv fn tell(messages: [u8]) needs { std.sys.Process, std.sys.Stdio } {
+fn tell(messages: [u8]) needs { std.sys.Process, std.sys.Stdio } {
     if messages.is_empty() { return }
     try { std.sys.Stdio.write_err_bytes(messages)? } catch { e => if e.kind is .BrokenPipe { std.sys.Process.exit(141) } }
 }

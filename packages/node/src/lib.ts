@@ -44,6 +44,18 @@ function defaultBackend(): "tesseract" | "ocria-nano" {
   return runs ? "ocria-nano" : "tesseract";
 }
 
+let hasWarned = false;
+
+/** Said once in a program, as whoever counts on places would only see empty lists. */
+function warnOfNoPlaces(): void {
+  if (hasWarned) return;
+  hasWarned = true;
+  process.emitWarning("An Office file was read without LibreOffice, so its pages have text but no textItems", {
+    code: "BLOODPARSE_NO_PLACES",
+    detail: 'If you need the place of each word, use new LiteParse({ officeReader: "libreoffice" }). With officeReader: "direct" this warning doesn\'t come.',
+  });
+}
+
 /**
  * A document parser with the options and results of LiteParse's own class.
  *
@@ -54,10 +66,13 @@ export class BloodParse {
   private readonly config: LiteParseConfig;
   private readonly engineConfig: EngineConfig;
   private readonly pool: WorkerPool | undefined;
+  /** Who chose `direct` knows that it gives no places. */
+  private readonly onNoPlaces: (() => void) | undefined;
 
   constructor(userConfig: Partial<LiteParseConfig> & PoolOptions = {}) {
     this.config = resolveConfig(userConfig, availableParallelism(), defaultBackend());
     this.engineConfig = engineConfig(this.config);
+    this.onNoPlaces = this.config.officeReader === "direct" ? undefined : warnOfNoPlaces;
     if (userConfig.parseTimeoutMs !== undefined && userConfig.poolSize === undefined) {
       throw new Error("parseTimeoutMs requires poolSize");
     }
@@ -83,7 +98,7 @@ export class BloodParse {
     const source = typeof input === "string" ? input : `<${input.byteLength} bytes>`;
     const { result, files } = await (this.pool?.request(request, data, source) ??
       this.request(request, data));
-    return toParseResult(result, files);
+    return toParseResult(result, files, this.onNoPlaces);
   }
 
   /**
@@ -143,7 +158,7 @@ export class BloodParse {
           startPage: batch.start_page,
           endPage: batch.end_page,
           totalPages,
-          result: toParseResult(batch.result, files),
+          result: toParseResult(batch.result, files, this.onNoPlaces),
         };
       }
     } finally {

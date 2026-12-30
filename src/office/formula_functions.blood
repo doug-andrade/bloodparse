@@ -1,0 +1,615 @@
+/// The functions of formulas that scripts write into Excel files, such as SUM, IF and VLOOKUP.
+namespace bloodparse;
+
+/// What the functions over ranges need to know of one, all in one go.
+@derive(Copy)
+struct RangeTally {
+    sheet: u32 = NO_NODE
+    range: CellRange = CellRange { top: 0, left: 0, bottom: 0, right: 0 }
+    /// Each number is added to the sum of those before it, as in Excel, whose saved results have the same last digits.
+    /// LibreOffice adds what rounding takes from it at the end, so its last digit may be another.
+    sum: f64 = 0.0
+    /// The sum of all sizes.
+    size: f64 = 0.0
+    /// Whether all numbers are whole.
+    whole: bool = true
+    numbers: u64 = 0
+    /// Cells that hold anything.
+    filled: u64 = 0
+    least: f64 = 0.0
+    most: f64 = 0.0
+    error: Option<u64> = .None
+    several_errors: bool = false
+    bools: bool = false
+    inherits: u8 = 0
+}
+
+/// How many ranges are remembered, each for one or more columns of formulas.
+priv const TALLIES: u64 = 16
+
+@inline
+priv fn RangeTally.add(mut t: RangeTally, n: f64) {
+    t.sum += n
+    t.size += n.abs()
+    t.whole = t.whole && is_whole(n)
+    if t.numbers == 0 || n < t.least { t.least = n }
+    if t.numbers == 0 || n > t.most { t.most = n }
+    t.numbers += 1
+}
+
+priv fn RangeTally.add_error(mut t: RangeTally, e: u64) {
+    if t.error is .Some(before) && before != e { t.several_errors = true }
+    t.error = .Some(e)
+}
+
+/// Goes through a range, on from an earlier one that started at the same place if there is one.
+priv fn FormulaWork.tally(mut w: FormulaWork, sheet: u32, range: CellRange) -> RangeTally fails { NotWorkedOut } {
+    let slot = w.tallies.len()
+    let t = RangeTally { sheet, range }
+    for i in 0..w.tallies.len() {
+        let o = w.tallies[i]
+        if o.sheet == sheet && o.range.top == range.top && o.range.left == range.left && o.range.right == range.right && o.range.bottom <= range.bottom {
+            t = o
+            slot = i
+            break
+        }
+    }
+    w.spend(1)?
+    if slot < w.tallies.len() && t.range.bottom == range.bottom { return t }
+    let rest = range
+    if slot < w.tallies.len() { rest.top = t.range.bottom + 1 }
+    t.range = range
+    let at = sheet.to_u64()
+    let walk = w.book.sheets[at].walk(rest)
+    while walk.next(w.book.sheets[at]) is .Some(k) {
+        let c = w.book.sheets[at].cells[k]
+        let v = w.held_value(c)?
+        // LibreOffice takes over the format of any cell of a range, also of one without a number
+        if c.look != .General && c.look != .Plain { t.inherits = t.inherits | FROM_FORMAT }
+        if v.kind != .Nothing { t.filled += 1 }
+        match v.kind {
+            .Number => {
+                t.add(v.number)
+                t.inherits = t.inherits | (v.inherits & OF_RESULTS)
+            }
+            .Error => t.add_error(v.error)
+            .Bool => t.bools = true
+            _ => {}
+        }
+    }
+    w.spend(walk.steps)?
+    if slot < w.tallies.len() { w.tallies[slot] = t }
+    else if slot < TALLIES { w.tallies.push(t) }
+    else {
+        w.tallies[w.next_tally] = t
+        w.next_tally = (w.next_tally + 1) % TALLIES
+    }
+    t
+}
+
+/// SUM and the like over all that they are given.
+priv fn FormulaWork.over_all(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellValue fails { NotWorkedOut } {
+    let all = RangeTally {}
+    let node = first
+    while node != NO_NODE {
+        let n = w.reader.nodes[node.to_u64()]
+        let one = RangeTally {}
+        if n.part == .Cell || n.part == .Range { one = w.tally(n.sheet, n.place)? }
+        else {
+            let v = w.value(node)?
+            match v.kind {
+                .Number => {
+                    one.add(v.number)
+                    one.filled = 1
+                    one.inherits = v.inherits & OF_RESULTS
+                }
+                .Error => {
+                    one.add_error(v.error)
+                    one.filled = 1
+                }
+                _ => fail unlike()
+            }
+        }
+        if one.error is .Some(e) { all.add_error(e) }
+        all.several_errors = all.several_errors || one.several_errors
+        all.bools = all.bools || one.bools
+        all.inherits = all.inherits | one.inherits
+        all.filled += one.filled
+        if one.numbers > 0 {
+            if all.numbers == 0 { all = RangeTally { error: all.error, several_errors: all.several_errors, bools: all.bools, inherits: all.inherits, filled: all.filled, ..one } } else {
+                let (count, least, most, size) = (all.numbers + one.numbers, std.num.min(all.least, one.least), std.num.max(all.most, one.most), all.size + one.size)
+                // Excel adds the numbers of a second range one by one too, not their sum, which matters only for the last digits
+                if n.part == .Range && !(all.whole && one.whole && is_whole(all.size + one.size)) {
+                    let at = n.sheet.to_u64()
+                    let walk = w.book.sheets[at].walk(n.place)
+                    while walk.next(w.book.sheets[at]) is .Some(k) {
+                        let c = w.book.sheets[at].cells[k]
+                        if c.kind == .Number { all.sum += std.f64.from_bits(c.value) }
+                    }
+                    w.spend(walk.steps)?
+                } else { all.sum += one.sum }
+                all.numbers = count
+                all.least = least
+                all.most = most
+                all.size = size
+                all.whole = all.whole && one.whole
+            }
+        }
+        node = n.next
+    }
+    if f == .CountAll { return a_number(all.filled.to_f64(), 0)? }
+    // LibreOffice counts TRUE as 1
+    if all.bools { fail unlike() }
+    if f == .Count { return a_number(all.numbers.to_f64(), 0)? }
+    if all.several_errors { fail unlike() }
+    if all.error is .Some(e) { return an_error(e) }
+    match f {
+        .Sum => checked_sum(all.sum, all.size, all.whole, all.inherits)?
+        .Average => {
+            if all.numbers == 0 { return an_error(DIVISION_ERROR) }
+            let sum = checked_sum(all.sum, all.size, all.whole, all.inherits)?
+            a_number(sum.number / all.numbers.to_f64(), all.inherits)?
+        }
+        .Min => a_number(all.least, all.inherits)?
+        _ => a_number(all.most, all.inherits)?
+    }
+}
+
+/// The value of a function. `first` is what it is given.
+fn FormulaWork.call(mut w: FormulaWork, f: FormulaFunction, first: u32) -> CellValue fails { NotWorkedOut } {
+    let second = w.reader.nodes[first.to_u64()].next
+    let third = if second == NO_NODE { NO_NODE } else { w.reader.nodes[second.to_u64()].next }
+    match f {
+        .Sum | .Average | .Min | .Max | .Count | .CountAll => w.over_all(f, first)?
+        .SumProduct => w.sum_product(first)?
+        .SumIf | .CountIf => w.over_fitting(f, first, second, third)?
+        .Round => {
+            let v = w.value(first)?
+            let a = w.as_number(v)?
+            let b = w.number_of(second)?
+            if either_error(a, b)? is .Some(e) { return e }
+            if b.number.floor() != b.number || b.number.abs() > 20.0 { fail unlike() }
+            // by the 15 digits that Excel shows, so 1.005 is 1.01
+            let .Some(d) = Decimal.parse(number_text(a.number)) else { fail NotWorkedOut { why: "a number" } }
+            // a half that only the 15 digits have, such as 5.015*100: LibreOffice rounds it down to a whole number, but up in decimals
+            let keep = d.point + b.number.to_i64()
+            if b.number <= 0.0 && keep >= 0 && keep + 1 == d.len.to_i64() && d.digits[keep.to_u64()] == 5 && d.to_f64() != a.number { fail unlike() }
+            d.round(b.number.to_i64())
+            a_number(d.to_f64(), a.inherits)?
+        }
+        .Abs | .Int | .Not => {
+            let given = w.value(first)?
+            // a text isn't taken for a truth value everywhere
+            if f == .Not && given.kind == .Text { fail unlike() }
+            let v = w.as_number(given)?
+            if v.kind == .Error { return v }
+            if f == .Abs { return a_number(v.number.abs(), v.inherits)? }
+            if f == .Not { return a_bool(v.number == 0.0) }
+            a_number(whole_part(v.number)?, v.inherits)?
+        }
+        .Mod => {
+            let a = w.number_of(first)?
+            let b = w.number_of(second)?
+            if either_error(a, b)? is .Some(e) { return e }
+            if b.number == 0.0 { return an_error(DIVISION_ERROR) }
+            let q = a.number / b.number
+            if q.abs() > 1e9 { fail unlike() }
+            let rest = a.number - whole_part(q)? * b.number
+            // what is left has the sign of the divisor, or rounding made it
+            if rest != 0.0 && (rest.abs() < 1e-10 * a.number.abs() || (rest < 0.0) != (b.number < 0.0)) { fail unlike() }
+            a_number(rest, a.inherits | b.inherits)?
+        }
+        .If => {
+            let c = w.value(first)?
+            if c.kind == .Error { return c }
+            if c.kind == .Text { fail unlike() }
+            if c.number != 0.0 { w.value(second)? } else if third == NO_NODE { a_bool(false) } else { w.value(third)? }
+        }
+        .IfError => {
+            let v = w.value(first)?
+            let r = if v.kind == .Error { w.value(second)? } else { v }
+            // Excel says that an empty cell gives an empty text here, but shows 0
+            if r.kind == .Nothing { fail unlike() }
+            r
+        }
+        .And | .Or => w.all_or_any(f == .And, first)?
+        .Concatenate => {
+            let out = CellValue { kind: .Text }
+            let node = first
+            while node != NO_NODE {
+                let v = w.value(node)?
+                // of several errors one would be the first
+                if v.kind == .Error { fail unlike() }
+                let t = w.as_text(v)?
+                out = w.joined(out, t)?
+                node = w.reader.nodes[node.to_u64()].next
+            }
+            out
+        }
+        .Left | .Right | .Mid | .Len | .Upper | .Lower | .Trim => w.of_text(f, first, second, third)?
+        .Vlookup => w.looked_up(first, second, third)?
+        .Match => w.matched(first, second, third)?
+        .Index => w.indexed(first, second, third)?
+    }
+}
+
+/// The whole number at or below this one. Gives up if it is nearly the next one, which LibreOffice takes instead.
+priv fn whole_part(n: f64) -> f64 fails { NotWorkedOut } {
+    let near = n.round()
+    if near != n && (near - n).abs() < 1e-11 * std.num.max(1.0, n.abs()) { fail unlike() }
+    n.floor()
+}
+
+priv fn FormulaWork.all_or_any(mut w: FormulaWork, all: bool, first: u32) -> CellValue fails { NotWorkedOut } {
+    let result = all
+    let error = CellValue {}
+    let node = first
+    while node != NO_NODE {
+        let n = w.reader.nodes[node.to_u64()]
+        if n.part == .Range {
+            let t = w.tally(n.sheet, n.place)?
+            // only numbers, as texts and TRUE are taken differently
+            if t.numbers != t.filled || t.numbers == 0 { fail unlike() }
+            let walk = w.book.sheets[n.sheet.to_u64()].walk(n.place)
+            while walk.next(w.book.sheets[n.sheet.to_u64()]) is .Some(k) {
+                let c = w.book.sheets[n.sheet.to_u64()].cells[k]
+                if c.kind == .Nothing { continue }
+                let on = std.f64.from_bits(c.value) != 0.0
+                result = if all { result && on } else { result || on }
+            }
+            w.spend(walk.steps)?
+        } else {
+            let v = w.value(node)?
+            if v.kind == .Text || v.kind == .Nothing { fail unlike() }
+            if v.kind == .Error {
+                let _ = either_error(error, v)?
+                error = v
+            } else {
+                let on = v.number != 0.0
+                result = if all { result && on } else { result || on }
+            }
+        }
+        node = n.next
+    }
+    if error.kind == .Error { error } else { a_bool(result) }
+}
+
+/// The cells that a node names. Functions over cells take nothing else here.
+priv fn FormulaWork.cells_of(w: FormulaWork, node: u32) -> (u32, CellRange) fails { NotWorkedOut } {
+    let n = w.reader.nodes[node.to_u64()]
+    if n.part != .Cell && n.part != .Range { fail NotWorkedOut { why: "a list that isn't in cells" } }
+    (n.sheet, n.place)
+}
+
+priv fn same_shape(a: CellRange, b: CellRange) -> bool { a.bottom - a.top == b.bottom - b.top && a.right - a.left == b.right - b.left }
+
+priv fn FormulaWork.sum_product(mut w: FormulaWork, first: u32) -> CellValue fails { NotWorkedOut } {
+    let (sheet, place) = w.cells_of(first)?
+    // for Excel a text is 0 in a range, but an error in a single cell
+    if place.top == place.bottom && place.left == place.right { fail unlike() }
+    let total = RangeTally {}
+    let node = w.reader.nodes[first.to_u64()].next
+    let others: Vec<(u32, CellRange)> = []
+    while node != NO_NODE {
+        let (s, p) = w.cells_of(node)?
+        if !same_shape(place, p) { fail unlike() }
+        others.push((s, p))
+        // an error or TRUE beside an empty cell counts too
+        let t = w.tally(s, p)?
+        if t.bools || t.error.is_some() { fail unlike() }
+        node = w.reader.nodes[node.to_u64()].next
+    }
+    let t = w.tally(sheet, place)?
+    if t.bools || t.error.is_some() { fail unlike() }
+    let at = sheet.to_u64()
+    let walk = w.book.sheets[at].walk(place)
+    while walk.next(w.book.sheets[at]) is .Some(k) {
+        let c = w.book.sheets[at].cells[k]
+        if c.kind != .Number { continue }
+        let v = w.held_value(c)?
+        let row = w.book.sheets[at].rows[walk.row - 1].row - place.top
+        let column = c.column.to_u32() - place.left
+        let product = v.number
+        for (s, p) in others {
+            // a text counts as 0
+            let o = w.cell_value(s, p.top + row, p.left + column)?
+            product *= if o.kind == .Number { o.number } else { 0.0 }
+            v.inherits = v.inherits | o.inherits
+        }
+        total.add(product)
+        total.inherits = total.inherits | (v.inherits & OF_RESULTS)
+    }
+    w.spend(walk.steps)?
+    checked_sum(total.sum, total.size, total.whole, total.inherits)?
+}
+
+/// What cells have to be like for SUMIF and COUNTIF.
+@derive(Copy)
+priv struct Criterion { part: FormulaPart, number: Option<f64> = .None, text: CellValue = CellValue {} }
+
+/// Reads a criterion such as 5, ">=10", "<>x" or "apples".
+priv fn FormulaWork.criterion(w: FormulaWork, v: CellValue) -> Criterion fails { NotWorkedOut } {
+    if v.inherits & FROM_EMPTY != 0 { fail unlike() }
+    if v.kind == .Number { return Criterion { part: .Equal, number: .Some(v.number) } }
+    if v.kind != .Text { fail unlike() }
+    let t = w.text_of(v)
+    let (part, size) = (FormulaPart.Equal, 0u64)
+    for (sign, p) in [("<>", FormulaPart.NotEqual), ("<=", .LessOrEqual), (">=", .MoreOrEqual), ("<", .Less), (">", .More), ("=", .Equal)] {
+        if size == 0 && t.starts_with(std.bytes.of_str(sign)) {
+            part = p
+            size = sign.len()
+        }
+    }
+    let rest = t[size..]
+    if plain_numeral(rest) is .Some(n) { return Criterion { part, number: .Some(n) } }
+    if part != .Equal && part != .NotEqual || !means_itself(rest) { fail unlike() }
+    Criterion { part, text: CellValue { kind: .Text, from: v.from + size, len: v.len - size } }
+}
+
+/// Whether a text that is looked for means only itself: it has no wildcards, and is no number, date or truth value.
+priv fn means_itself(t: [u8]) -> bool {
+    // Excel looks for no text of more than 255 letters
+    if t.is_empty() || t.len() > 255 || is_xml_space(t[0]) || is_xml_space(t[t.len() - 1]) { return false }
+    if t.any({ c => c == '*' || c == '?' || c == '~' }) || same_letters(t, b"true") || same_letters(t, b"false") { return false }
+    if !(t.any({ c => std.text.is_ascii_digit(c) })) { return true }
+    // "May 3" is a date, and so may others be in other languages
+    let first = std.text.ascii_lower(t[0])
+    if first < 'a' || first > 'z' || t.len() < 3 { return false }
+    for month in ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"] { if same_letters(t[..3], std.bytes.of_str(month)) { return false } }
+    true
+}
+
+priv fn FormulaWork.fits(mut w: FormulaWork, c: Criterion, v: CellValue) -> bool fails { NotWorkedOut } {
+    if v.kind != .Number && v.kind != .Text || v.inherits & FROM_EMPTY != 0 { fail unlike() }
+    if c.number is .Some(n) {
+        if v.kind == .Number { return fits_number(c.part, v.number, n)? }
+        // for Excel the text "5" equals 5
+        if c.part == .NotEqual || may_be_value(w.text_of(v)) { fail unlike() }
+        return false
+    }
+    if v.kind == .Number { return c.part == .NotEqual }
+    w.equal_texts(v, c.text)? == (c.part == .Equal)
+}
+
+priv fn FormulaWork.over_fitting(mut w: FormulaWork, f: FormulaFunction, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
+    let (sheet, place) = w.cells_of(first)?
+    let v = w.value(second)?
+    let c = w.criterion(v)?
+    let (sum_sheet, sum_place) = if third == NO_NODE { (sheet, place) } else { w.cells_of(third)? }
+    if !same_shape(place, sum_place) { fail unlike() }
+    let at = sheet.to_u64()
+    let total = RangeTally {}
+    let count: u64 = 0
+    let walk = w.book.sheets[at].walk(place)
+    while walk.next(w.book.sheets[at]) is .Some(k) {
+        let cell = w.book.sheets[at].cells[k]
+        if cell.kind == .Nothing { continue }
+        let one = w.held_value(cell)?
+        total.filled += 1
+        if !w.fits(c, one)? { continue }
+        count += 1
+        if f == .CountIf { continue }
+        let n = one
+        if third != NO_NODE {
+            let row = w.book.sheets[at].rows[walk.row - 1].row - place.top
+            n = w.cell_value(sum_sheet, sum_place.top + row, sum_place.left + (cell.column.to_u32() - place.left))?
+        }
+        if n.kind == .Bool || n.kind == .Error { fail unlike() }
+        if n.kind == .Number {
+            total.add(n.number)
+            total.inherits = total.inherits | (n.inherits & OF_RESULTS)
+        }
+    }
+    w.spend(walk.steps)?
+    // empty cells are unlike anything too
+    let all = (place.bottom - place.top + 1).to_u64() * (place.right - place.left + 1).to_u64()
+    if c.part == .NotEqual && total.filled < all { fail unlike() }
+    if f == .CountIf { a_number(count.to_f64(), 0)? } else { checked_sum(total.sum, total.size, total.whole, total.inherits)? }
+}
+
+/// A whole number of at least `least`, such as the count of letters that LEFT takes.
+priv fn FormulaWork.count_of(mut w: FormulaWork, node: u32, least: f64) -> u64 fails { NotWorkedOut } {
+    let v = w.value(node)?
+    if v.kind != .Number || v.number < least || v.number > 2e6 || v.number.floor() != v.number { fail unlike() }
+    v.number.to_u64()
+}
+
+priv fn FormulaWork.of_text(mut w: FormulaWork, f: FormulaFunction, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
+    let v = w.value(first)?
+    let (from, count) = (0u64, 1u64)
+    if f == .Mid {
+        from = w.count_of(second, 1.0)? - 1
+        count = w.count_of(third, 0.0)?
+    } else if second != NO_NODE { count = w.count_of(second, 0.0)? }
+    if v.kind == .Error { return v }
+    let text = w.as_text(v)?
+    let t = w.text_of(text).to_vec()
+    // it may be a long text of the file
+    w.spend_text(t.len())?
+    // Excel counts letters beyond the first 65,536 as two
+    if t.any({ c => c >= 0xF0 }) { fail unlike() }
+    if f == .Upper || f == .Lower {
+        if t.any({ c => c >= 0x80 }) { fail unlike() }
+        for i in 0..t.len() { t[i] = if f == .Upper { std.text.ascii_upper(t[i]) } else { std.text.ascii_lower(t[i]) } }
+        return w.made_text(t)?
+    }
+    if f == .Trim {
+        let out: Vec<u8> = []
+        for c in t { if c != ' ' || !out.is_empty() && out[out.len() - 1] != ' ' { out.push(c) } }
+        if !out.is_empty() && out[out.len() - 1] == ' ' { out.truncate(out.len() - 1) }
+        return w.made_text(out)?
+    }
+    let letters: u64 = 0
+    for c in t { if !continues_letter(c) { letters += 1 } }
+    if f == .Len { return a_number(letters.to_f64(), 0)? }
+    if f == .Right { from = letters - std.num.min(count, letters) }
+    // from which byte to which
+    let (a, b) = (t.len(), t.len())
+    let n: u64 = 0
+    for i in 0..t.len() {
+        if continues_letter(t[i]) { continue }
+        if n == from { a = i }
+        if n == from + count {
+            b = i
+            break
+        }
+        n += 1
+    }
+    if count == 0 { return CellValue { kind: .Text } }
+    w.made_text(t[a..b])?
+}
+
+@inline
+priv fn continues_letter(c: u8) -> bool { c >= 0x80 && c < 0xC0 }
+
+/// What is looked for exactly. A text that could be a number finds other things in LibreOffice.
+priv fn FormulaWork.key(mut w: FormulaWork, node: u32) -> CellValue fails { NotWorkedOut } {
+    let v = w.value(node)?
+    if v.inherits & FROM_EMPTY != 0 { fail unlike() }
+    if v.kind == .Number || v.kind == .Error || v.kind == .Text && means_itself(w.text_of(v)) { v } else { fail unlike() }
+}
+
+/// Fails unless a node says FALSE or 0: other ways to look something up need sorted cells.
+priv fn FormulaWork.need_exact(mut w: FormulaWork, node: u32) fails { NotWorkedOut } {
+    let v = w.value(node)?
+    if v.kind != .Number && v.kind != .Bool || v.number != 0.0 { fail NotWorkedOut { why: "how it looks for a value" } }
+}
+
+/// Where to find values in a column, so that looking up many of them doesn't take the square of the time.
+struct LookupTable {
+    sheet: u32
+    place: CellRange
+    /// Only made when a second value is looked up.
+    made: bool = false
+    /// Whether it has only texts in ASCII and whole numbers, which are equal or clearly not.
+    simple: bool = false
+    /// A number for each value, equal for equal values, and the row, in order.
+    rows: Vec<(u64, u32)> = []
+}
+
+/// How many columns are remembered.
+priv const LOOKUPS: u64 = 4
+
+/// Whether a value can be found in a table: the number that stands for it there, if so.
+priv fn FormulaWork.lookup_number(w: FormulaWork, v: CellValue) -> Option<u64> {
+    if v.inherits & FROM_EMPTY != 0 { return .None }
+    if v.kind == .Number { return if is_whole(v.number) { .Some(v.number.to_bits()) } else { .None } }
+    if v.kind != .Text { return .None }
+    let h: u64 = 0xCBF2_9CE4_8422_2325
+    for c in w.text_of(v) {
+        if c >= 0x80 { return .None }
+        h = (h ^ std.text.ascii_lower(c).to_u64()).wrapping_mul(0x100_0000_01B3)
+    }
+    .Some(h)
+}
+
+/// The table for a column, made if this isn't the first value that is looked up there. Gives nothing if there is none.
+priv fn FormulaWork.lookup_table(mut w: FormulaWork, sheet: u32, place: CellRange) -> Option<u64> fails { NotWorkedOut } {
+    for i in 0..w.lookups.len() {
+        if w.lookups[i].sheet != sheet || w.lookups[i].place != place { continue }
+        if !w.lookups[i].made {
+            let rows: Vec<(u64, u32)> = []
+            let simple = true
+            let walk = w.book.sheets[sheet.to_u64()].walk(place)
+            while simple && walk.next(w.book.sheets[sheet.to_u64()]) is .Some(k) {
+                let v = w.held_value(w.book.sheets[sheet.to_u64()].cells[k])?
+                if v.kind == .Nothing { continue }
+                if w.lookup_number(v) is .Some(n) { rows.push((n, w.book.sheets[sheet.to_u64()].rows[walk.row - 1].row)) } else { simple = false }
+            }
+            // to sort them takes longer than to go through them
+            w.spend(4 * walk.steps)?
+            rows.sort_unstable()
+            w.lookups[i] = LookupTable { sheet, place, made: true, simple, rows: if simple { move rows } else { [] } }
+        }
+        return if w.lookups[i].simple { .Some(i) } else { .None }
+    }
+    if w.lookups.len() < LOOKUPS { w.lookups.push(LookupTable { sheet, place }) } else {
+        w.lookups[w.next_lookup] = LookupTable { sheet, place }
+        w.next_lookup = (w.next_lookup + 1) % LOOKUPS
+    }
+    .None
+}
+
+/// The place of the first cell in a row or column that equals `key`, counted from 0.
+priv fn FormulaWork.place_of(mut w: FormulaWork, key: CellValue, sheet: u32, place: CellRange) -> Option<u32> fails { NotWorkedOut } {
+    let at = sheet.to_u64()
+    if place.left == place.right && w.lookup_number(key) is .Some(n) && w.lookup_table(sheet, place)? is .Some(t) {
+        let (a, b) = (0u64, w.lookups[t].rows.len())
+        while a < b {
+            let m = (a + b) / 2
+            if w.lookups[t].rows[m].0 < n { a = m + 1 } else { b = m }
+        }
+        w.spend(1)?
+        while a < w.lookups[t].rows.len() && w.lookups[t].rows[a].0 == n {
+            let row = w.lookups[t].rows[a].1
+            let v = w.cell_value(sheet, row, place.left)?
+            if v.kind == key.kind && (v.kind == .Number || same_letters(w.text_of(v), w.text_of(key))) { return .Some(row - place.top) }
+            a += 1
+        }
+        return .None
+    }
+    let walk = w.book.sheets[at].walk(place)
+    let found: Option<u32> = .None
+    while walk.next(w.book.sheets[at]) is .Some(k) {
+        let c = w.book.sheets[at].cells[k]
+        if c.kind == .Bool || c.kind == .Error { fail unlike() }
+        let v = w.held_value(c)?
+        if v.kind != key.kind { continue }
+        if v.inherits & FROM_EMPTY != 0 { fail unlike() }
+        let same = if v.kind == .Number { same_number(v.number, key.number)? } else { w.equal_texts(v, key)? }
+        if !same { continue }
+        found = .Some(if place.left == place.right { w.book.sheets[at].rows[walk.row - 1].row - place.top } else { c.column.to_u32() - place.left })
+        break
+    }
+    w.spend(walk.steps)?
+    found
+}
+
+/// The value of a cell that was looked up. An empty one is 0 for some and nothing for others.
+priv fn FormulaWork.found(mut w: FormulaWork, sheet: u32, row: u32, column: u32) -> CellValue fails { NotWorkedOut } {
+    let v = w.cell_value(sheet, row, column)?
+    if v.kind == .Nothing { fail unlike() }
+    v
+}
+
+priv fn FormulaWork.looked_up(mut w: FormulaWork, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
+    let key = w.key(first)?
+    let (sheet, place) = w.cells_of(second)?
+    let column = w.count_of(third, 1.0)?
+    w.need_exact(w.reader.nodes[third.to_u64()].next)?
+    if column > (place.right - place.left + 1).to_u64() { fail unlike() }
+    if key.kind == .Error { return key }
+    let .Some(row) = w.place_of(key, sheet, CellRange { right: place.left, ..place })? else { return an_error(MISSING_ERROR) }
+    let v = w.found(sheet, place.top + row, place.left + column.to_u32() - 1)?
+    // this function alone takes over no number of decimals, and shows TRUE as 1
+    if v.kind == .Bool { fail unlike() }
+    v.inherits = v.inherits & ~FROM_CELL
+    v
+}
+
+priv fn FormulaWork.matched(mut w: FormulaWork, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
+    let key = w.key(first)?
+    let (sheet, place) = w.cells_of(second)?
+    w.need_exact(third)?
+    if place.left != place.right && place.top != place.bottom { fail unlike() }
+    if key.kind == .Error { return key }
+    let .Some(n) = w.place_of(key, sheet, place)? else { return an_error(MISSING_ERROR) }
+    a_number((n + 1).to_f64(), 0)?
+}
+
+priv fn FormulaWork.indexed(mut w: FormulaWork, first: u32, second: u32, third: u32) -> CellValue fails { NotWorkedOut } {
+    let (sheet, place) = w.cells_of(first)?
+    // such as #N/A from MATCH
+    let v = w.value(second)?
+    if v.kind == .Error && third == NO_NODE && (place.left == place.right || place.top == place.bottom) { return v }
+    let row = w.count_of(second, 1.0)?
+    let column: u64 = 1
+    if third != NO_NODE { column = w.count_of(third, 1.0)? }
+    else if place.top == place.bottom && place.left != place.right {
+        // a single number counts along a row
+        column = row
+        row = 1
+    } else if place.left != place.right { fail unlike() }
+    if row > (place.bottom - place.top + 1).to_u64() || column > (place.right - place.left + 1).to_u64() { fail unlike() }
+    w.found(sheet, place.top + row.to_u32() - 1, place.left + column.to_u32() - 1)?
+}

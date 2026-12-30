@@ -56,14 +56,17 @@ priv fn line_picture(crop: ScanImage, h: u64, stretch: f64, least: u64, most: u6
 struct NanoReading { text: str, confidence: f32, words: Vec<(f32, f32)> = [] }
 
 struct NanoReader {
-    model: OnnxModel
+    /// The model's file. It is opened for the first line that needs it: few documents have more than one script, and each
+    /// model takes time to open, and memory.
+    path: str
     /// What each number that the model gives stands for, from 1 on.
     charset: Vec<str>
     settings: ReaderSettings
     max_width: u64
-    /// Pixels of the picture for each step of the model's answer.
-    stride: u64
 }
+
+/// A reader's model, and the pixels of the picture for each step of its answer.
+priv struct ReaderModel { model: OnnxModel, stride: u64 }
 
 /// A reader's settings, from its `.meta.json`.
 @derive(Copy, Eq)
@@ -93,19 +96,26 @@ fn ReaderSettings.max_width(s: ReaderSettings) -> u64 fails { OcrFailure } {
     w.to_u64()
 }
 
-fn NanoReader.new(model: OnnxModel, charset: Vec<str>, settings: ReaderSettings) -> NanoReader needs { OnnxRuntime } fails { OcrFailure } {
-    let max_width = settings.max_width()?
-    let h = settings.height
+fn NanoReader.new(path: str, charset: Vec<str>, settings: ReaderSettings) -> NanoReader fails { OcrFailure } {
+    NanoReader { path: path.clone(), charset: charset.clone(), settings, max_width: settings.max_width()? }
+}
+
+/// Opens the model, or takes the one that is open, and tries it on a small picture, which takes about a millisecond.
+priv fn NanoReader.model(r: NanoReader) -> ReaderModel needs { OnnxRuntime } fails { OcrFailure } {
+    let model = open_nano_model(r.path)?
+    let h = r.settings.height
     let probe = run_nano_model(model, Vec.filled(h * 64, 1f32), [1, 1, h, 64], ["ids"])?.ids("ids")?
     if probe.shape.len() != 2 { fail unfit_output("ids") }
     let stride = 64 / std.num.max(probe.shape[1], 1u64)
     if stride == 0 { fail unfit_output("ids") }
-    NanoReader { model: model.clone(), charset: charset.clone(), settings, max_width, stride }
+    ReaderModel { model, stride }
 }
 
 /// Reads the lines `which` of `crops`. A reading depends on how wide the batch is that a line is in, so the batches are
 /// LiteParse's.
 fn NanoReader.read(r: NanoReader, crops: Vec<ScanImage>, which: Vec<u64>) -> Vec<NanoReading> needs { OnnxRuntime } fails { OcrFailure } {
+    if which.is_empty() { return [] }
+    let m = r.model()?
     let lines = which.map { i => line_picture(crops[i], r.settings.height, r.settings.stretch, READER_MIN_WIDTH, r.max_width) }
     let order = Vec.from_fn(lines.len()) { i => i }
     order.sort_by_key { i => lines[i].w }
@@ -113,14 +123,14 @@ fn NanoReader.read(r: NanoReader, crops: Vec<ScanImage>, which: Vec<u64>) -> Vec
     let from: u64 = 0
     while from < order.len() {
         let to = std.num.min(from + READER_BATCH, order.len())
-        r.read_batch(lines, order[from..to], mut out)?
+        r.read_batch(m, lines, order[from..to], mut out)?
         from = to
     }
     out
 }
 
 /// Reads the lines `which`, of which the last is the widest.
-priv fn NanoReader.read_batch(r: NanoReader, lines: Vec<ScanImage>, which: [u64], mut out: Vec<NanoReading>) needs { OnnxRuntime } fails { OcrFailure } {
+priv fn NanoReader.read_batch(r: NanoReader, m: ReaderModel, lines: Vec<ScanImage>, which: [u64], mut out: Vec<NanoReading>) needs { OnnxRuntime } fails { OcrFailure } {
     let h = r.settings.height
     let w = (lines[which[which.len() - 1]].w + READER_WIDTH_STEP - 1) / READER_WIDTH_STEP * READER_WIDTH_STEP
     let x = Vec.with_capacity<f32>(which.len() * h * w)
@@ -131,7 +141,7 @@ priv fn NanoReader.read_batch(r: NanoReader, lines: Vec<ScanImage>, which: [u64]
             for _ in l.w..w { x.push(1.0) }
         }
     }
-    let answer = run_nano_model(r.model, x, [which.len(), 1, h, w], ["ids", "conf"])?
+    let answer = run_nano_model(m.model, x, [which.len(), 1, h, w], ["ids", "conf"])?
     let ids = answer.ids("ids")?
     let sure = answer.numbers("conf")?
     if ids.shape.len() != 2 || ids.data.len() != which.len() * ids.shape[1] || sure.data.len() != ids.data.len() { fail unfit_output("conf") }
@@ -139,14 +149,14 @@ priv fn NanoReader.read_batch(r: NanoReader, lines: Vec<ScanImage>, which: [u64]
     for j in 0..which.len() {
         let width = lines[which[j]].w
         let from = j * steps
-        let to = from + std.num.min(width / r.stride, steps)
-        out[which[j]] = r.reading(ids.data[from..to], sure.data[from..to], width)
+        let to = from + std.num.min(width / m.stride, steps)
+        out[which[j]] = r.reading(ids.data[from..to], sure.data[from..to], width, m.stride)
     }
 }
 
-/// The text of the model's answer for a line that is `width` pixels wide. Each step gives a character or 0, and one that
+/// The text of the model's answer for a line that is `width` pixels wide, with `stride` pixels for each step. Each step gives a character or 0, and one that
 /// goes on over several steps is one character.
-priv fn NanoReader.reading(r: NanoReader, ids: [i64], sure: [f32], width: u64) -> NanoReading {
+priv fn NanoReader.reading(r: NanoReader, ids: [i64], sure: [f32], width: u64, stride: u64) -> NanoReading {
     let text = ""
     let (sum, count) = (0f64, 0u64)
     // the first and the last step of each word
@@ -170,7 +180,7 @@ priv fn NanoReader.reading(r: NanoReader, ids: [i64], sure: [f32], width: u64) -
         return NanoReading { text: undo_visual_order(text), confidence }
     }
     // a character reaches about a step to either side of the one it is given at
-    let (whole, step) = (std.num.max(width, 1u64).to_f32(), r.stride.to_f32())
+    let (whole, step) = (std.num.max(width, 1u64).to_f32(), stride.to_f32())
     let words = spans.map { s => ((s.0.to_f32() * step - step).max(0.0) / whole, ((s.1 + 1).to_f32() * step + step).min(whole) / whole) }
     NanoReading { text, confidence, words }
 }

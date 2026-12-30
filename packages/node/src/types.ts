@@ -43,6 +43,11 @@ export interface LiteParseConfig {
   ocrPageRequestFields?: Record<number, Record<string, string>>;
   tessdataPath?: string;
   /**
+   * Language data for Tesseract: `best`, or `fast`, smaller files that read scans in about half the processor
+   * time, but old scans and tiny print worse. Those are in the folder `fast` of {@link LiteParseConfig.tessdataPath}. Default `best`.
+   */
+  ocrData: "best" | "fast";
+  /**
    * Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. It is made if it
    * isn't there. Its files have the text of your documents, and nothing deletes them. Default: none.
    */
@@ -166,10 +171,10 @@ export interface LiteParseConfig {
    */
   svgLinkedPictures: boolean;
   /**
-   * What reads Word, Excel and PowerPoint files. `auto` reads them directly for Markdown and text,
-   * with one page for a document, a page for each sheet and no places on it, and has LibreOffice make a
-   * PDF for JSON and whatever needs pages. `direct` never uses LibreOffice, and
-   * `libreoffice` always does, as LiteParse. Default `auto`.
+   * What reads Office and CSV files. `auto` reads them directly, which takes milliseconds: one page for a
+   * document, a page for each sheet or slide, each with its text and no `textItems`. For whatever needs pages
+   * it has LibreOffice make a PDF, which takes seconds. `libreoffice` always does, as LiteParse, and gives the place of each
+   * word. With `direct` what needs pages is an error, but `screenshot` and `isComplex` still use LibreOffice. Default `auto`.
    */
   officeReader: "auto" | "direct" | "libreoffice";
   /** Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides. Default false. */
@@ -537,6 +542,11 @@ export interface OutlineTarget {
 export interface ParseResult {
   /** Total source-document pages before `targetPages` or `maxPages` filtering. */
   totalPages: number;
+  /**
+   * `false` for a Word, Excel or PowerPoint file that was read without LibreOffice: its pages have text, but no
+   * `textItems`. Left out for all others.
+   */
+  hasPlaces?: false;
   pages: ParsedPage[];
   /** Document bookmarks in tree order, including pages outside any selection. */
   outline: OutlineTarget[];
