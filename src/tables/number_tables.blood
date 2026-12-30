@@ -227,7 +227,10 @@ pub fn settled_words(move words: Vec<PageWord>, foot: Option<u64>) -> Vec<PageWo
 }
 
 /// Whether a text is nothing but dots.
-pub fn is_dots(text: str) -> bool { !text.is_empty() && to_chars(text).all { c => c == '.' } }
+pub fn is_dots(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) != 46 { return false } }
+    !text.is_empty()
+}
 
 /// Gives a table the dots between its cells, so that they aren't left over as text.
 pub fn take_leaders(mut table: NumberTable, words: Vec<PageWord>) {

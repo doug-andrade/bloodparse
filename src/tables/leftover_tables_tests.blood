@@ -109,3 +109,24 @@ test "a register with pages, and the head of a page above a table" {
     ]) == []
     assert is_page_reference("p. 12") && is_page_reference("pp. 3-9") && !is_page_reference("p. m.") && !is_page_reference("12")
 }
+
+priv fn piece(x: f32, right: f32, mid: f32) -> TextPiece { TextPiece { x, right, mid, high: 10.0, words: [] } }
+
+test "columns of running text aren't read as a table, names beside long texts are" {
+    let columns: Vec<Vec<TextPiece>> = []
+    let names: Vec<Vec<TextPiece>> = []
+    for k in 0..8u64 {
+        let y = 12.0 * k.to_f32()
+        columns.push([piece(72.0, 280.0, y), piece(300.0, if k == 5 { 340.0 } else { 520.0 }, y)])
+        names.push(if k % 2 == 0 { [piece(72.0, 120.0, y), piece(200.0, 520.0, y)] } else { [piece(200.0, 520.0, y)] })
+    }
+    assert is_long_lines(columns, LineStretch { from: 0, to: 8, cuts: 0 }, 10.0)
+    assert !is_long_lines(names, LineStretch { from: 0, to: 8, cuts: 0 }, 10.0)
+}
+
+test "the middle of numbers in any order" {
+    assert median_of_all([]) == 0.0 && median_of_all([3.0]) == 3.0 && median_of_all([2.0, 1.0]) == 2.0
+    assert median_of_all([5.0, 1.0, 4.0, 1.0, 3.0, 9.0, 1.0]) == 3.0
+    assert median_of_all([1.0, 1.0, 1.0, 1.0]) == 1.0
+    assert median_of_all(Vec.from_fn(101) { k => ((k * 37) % 101).to_f32() }) == 50.0
+}

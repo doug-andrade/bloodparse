@@ -28,6 +28,8 @@ const MOST_LOOSE_COST: f32 = 1.0
 const LEFT_LONG_TEXT: u64 = 14
 /// What a line costs at most in a table that takes the place of others.
 const MOST_JOINED_COST: f32 = 0.5
+/// A piece of text wider than this is seldom in a cell, in heights of a letter.
+const MOST_CELL_WIDTH: f32 = 14.0
 /// How much farther a line stands from those below than they do from each other if it isn't one of them.
 const LONE_LINE: f32 = 1.6
 /// The most tables to fill in on a page.
@@ -340,6 +342,28 @@ priv fn empty_form(rules: Vec<Rule>, lines: Vec<Vec<TextPiece>>, above: Rule, hi
     .Some(TextReading { rows: out, columns, cost: 0.0, lines: rows.len(), gutters: [], words, high })
 }
 
+priv fn is_long_piece(p: TextPiece, high: f32) -> bool { p.right - p.x > MOST_CELL_WIDTH * high }
+
+/// Whether most of these lines are only long pieces of text, and few have a short one where no long one starts, as in the columns of a paper. To read them as a table takes long
+/// and ends in none.
+priv fn is_long_lines(lines: Vec<Vec<TextPiece>>, s: LineStretch, high: f32) -> bool {
+    let n = s.to - s.from
+    if n < 6 || n > MOST_WHOLE_LINES { return false }
+    let long: u64 = 0
+    // where long pieces start
+    let starts: Vec<f32> = []
+    for l in lines.view_of()[s.from..s.to] {
+        if (l.all { p => is_long_piece(p, high) }) { long += 1 }
+        for p in l { if is_long_piece(p, high) && !(starts.any { x => (x - p.x).abs() < high }) { starts.push(p.x) } }
+    }
+    if 2 * long < n { return false }
+    let short: u64 = 0
+    for l in lines.view_of()[s.from..s.to] {
+        if l.len() > 1 && (l.any { p => !is_long_piece(p, high) && !(starts.any { x => (x - p.x).abs() < high }) }) { short += 1 }
+    }
+    6 * short <= n
+}
+
 /// Whether a page may have a table of so many columns among what isn't `gone`, by its rows alone: two rows with several parts and one
 /// with as many as columns. That is much quicker to tell than to read it.
 priv fn may_have_more(page: NumberPage, gone: Vec<bool>, least_columns: u64) -> bool {
@@ -398,11 +422,15 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         // one with three columns has a line with three parts
         if least_columns > 2 && !(lines.view_of()[s.from..s.to].any { l => l.len() >= least_columns }) { continue }
         if s.to < s.from + 2 || (!known.is_empty() && !has_more_beside(lines, s.from, s.to, known)) { continue }
+        if is_long_lines(lines, s, high) {
+            has_text_columns = true
+            continue
+        }
         let words: Vec<u64> = []
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
         state.own = words
         state.seen.clear()
-        let .Some(r) = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2) else { continue }
+        let .Some(r) = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2, most_cost.min(LEFT_MOST_COST)) else { continue }
         if row_across(state, r) is .Some(k) && s.cuts < LEFT_MOST_CUTS {
             let mids: Vec<f32> = []
             for c in r.rows[k] { for l in c.lines { for w in l { mids.push(mid_of(page.words[w])) } } }

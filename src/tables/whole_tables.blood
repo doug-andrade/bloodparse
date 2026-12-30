@@ -164,8 +164,27 @@ priv fn is_row_number(text: str) -> bool {
 
 /// The middle one of some numbers.
 priv fn median_of_all(move all: Vec<f32>) -> f32 {
-    all.sort_by { a, b => total_cmp(a, b) }
-    if all.is_empty() { 0.0 } else { all[all.len() / 2] }
+    if all.is_empty() { return 0.0 }
+    // sorts only the part that has the middle, which is much quicker
+    let k = all.len() / 2
+    let (low, high) = (0u64, all.len() - 1)
+    while low < high {
+        let middle = all[low + (high - low) / 2]
+        let (i, j) = (low, high)
+        while i <= j {
+            while total_cmp(all[i], middle) == .Less { i += 1 }
+            while total_cmp(all[j], middle) == .Greater { j -= 1 }
+            if i > j { break }
+            let x = all[i]
+            all[i] = all[j]
+            all[j] = x
+            i += 1
+            if j == 0 { break }
+            j -= 1
+        }
+        if k <= j { high = j } else if k >= i { low = i } else { break }
+    }
+    all[k]
 }
 
 /// How high the letters of these words are.
@@ -622,8 +641,8 @@ priv fn cells_of_row(t: TextLevels, from: u64, to: u64) -> Vec<PlacedCell> {
     }
 }
 
-/// Reads the words in a box as a table, in the way that costs least.
-priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3) -> Option<TextReading> {
+/// Reads the words in a box as a table, in the way that costs least, and no more than `most_cost` for each line.
+priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3, most_cost: f32 = std.f32.INFINITY) -> Option<TextReading> {
     let own = page.own.filter { w => is_word_in(page.words[w], box) }
     if own.len() < 6 || own.len() > MOST_WHOLE_WORDS { return .None }
     let rules = page.rules.filter { r => r.at > box.top - 3.0 && r.at < box.bottom + 3.0 }
@@ -641,7 +660,9 @@ priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3) -> Opt
     if page.looks > MOST_WHOLE_LOOKS { return .None }
     let spaces = column_spaces(lines, high)
     let tried: Vec<Vec<f32>> = []
-    let best: Option<TextReading> = .None
+    // the best way so far: its cost, its rows and which of `levels`
+    let best: Option<(f32, Vec<(u64, u64)>, u64)> = .None
+    let levels: Vec<(TextLevels, Vec<f32>)> = []
     let tenth = std.num.max(2, (lines.len() + 5) / 10)
     let quarter = std.num.max(2, (lines.len() + 2) / 4)
     for ratio in [4u64, 2, 1] {
@@ -655,16 +676,20 @@ priv fn read_whole(mut page: WholePage, box: RectF, least_lines: u64 = 3) -> Opt
             for step in t.steps {
                 for side in 0..3u64 {
                     if page.looks > MOST_WHOLE_LOOKS { return .None }
-                    let most = if best is .Some(b) { b.cost } else { std.f32.INFINITY }
+                    let most = if best is .Some(b) { b.0 } else { most_cost * lines.len().to_f32() }
                     let (cost, rows) = best_rows(mut page, t, side, step, .None, cuts, most)
-                    if best.is_some() && !is_less(cost, most) { continue }
-                    best = .Some(TextReading { rows: rows.map { r => cells_of_row(t, r.0, r.1) }, columns: t.columns, cost, lines: lines.len(), gutters: gutters.clone(), words: own.clone(), high })
+                    if (best.is_some() || most < std.f32.INFINITY) && !is_less(cost, most) { continue }
+                    best = .Some((cost, rows, levels.len()))
                 }
             }
+            levels.push((t, gutters))
         }
     }
-    if best is .Some(b) { page.seen.push(SeenReading { reading: b.clone(), rules, looks: page.looks - looks_before }) }
-    best
+    let .Some(b) = best else { return .None }
+    let (t, gutters): (view TextLevels, view Vec<f32>) = (levels[b.2].0, levels[b.2].1)
+    let reading = TextReading { rows: b.1.map { r => cells_of_row(t, r.0, r.1) }, columns: t.columns, cost: b.0, lines: lines.len(), gutters: gutters.to_owned(), words: own, high }
+    page.seen.push(SeenReading { reading: reading.clone(), rules, looks: page.looks - looks_before })
+    .Some(reading)
 }
 
 priv fn are_same_rules(a: Vec<Rule>, b: Vec<Rule>) -> bool {
