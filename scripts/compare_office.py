@@ -230,6 +230,12 @@ def other_words(want, got):
         or got == "Error: conversion error: SVG data parsing failed" and want.startswith(got)
 
 
+def through_libreoffice(case):
+    """The case for bp. It reads CSV and TSV files itself unless it is asked to do as LiteParse does."""
+    mode, name, args = case
+    return (mode, name, args + " --office-reader libreoffice") if name.endswith((".csv", ".tsv")) else case
+
+
 def main():
     args = sys.argv[1:]
     pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
@@ -258,7 +264,7 @@ def main():
     saved = json.loads(gzip.decompress(SAVED.read_bytes()))
     assert len(saved["cases"]) == len(CASES)
     bad = words = 0
-    for case, want, got in zip(CASES, map(without_password, saved["cases"]), pool.map(lambda c: run(ROOT / "bp", *c), CASES)):
+    for case, want, got in zip(CASES, map(without_password, saved["cases"]), pool.map(lambda c: run(ROOT / "bp", *c), map(through_libreoffice, CASES))):
         if want != got:
             bad += 1
             print("DIFFERS:", *case)
