@@ -49,6 +49,12 @@ test "values without a text are shown plainly" {
     // a formula that nobody has worked out goes to LibreOffice
     let d = made_open_sheet("<table:table-row><table:table-cell table:formula='of:=1+1'/></table:table-row>")
     assert (try read_office(d, text)) is .Ok(r) && r.unsaved == 1 && r.pages[0].content == "One\n\n=1+1\n"
+    // so does one that a script gave a type or a 0, but not text that is empty and says so
+    let of = "table:formula='of:=1+1' office:value-type"
+    let typed = made_open_sheet("<table:table-row><table:table-cell $of='float'/><table:table-cell $of='float' office:value='0'/><table:table-cell $of='string'/><table:table-cell $of='string' office:string-value=''/></table:table-row>")
+    assert (try read_office(typed, text)) is .Ok(t) && t.unsaved == 3 && t.pages[0].content == "One\n\n=1+1\t=1+1\t=1+1\n"
+    // XML may have spaces around =
+    assert read_open(made_open_sheet("<table:table-row><table:table-cell table:number-columns-repeated = '3' office:value-type = 'float' office:value= '7'/></table:table-row>"), text) == "One\n\n7\t7\t7\n"
 }
 
 test "repeated and merged cells of an OpenDocument sheet" {
