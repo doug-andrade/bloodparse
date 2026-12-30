@@ -39,7 +39,7 @@ parser.close();
 
 **Word, Excel and PowerPoint files** are read in milliseconds and without LibreOffice. Each page has its text, but no `textItems`, as
 such a file doesn't say where its words stand. If you need the places, `officeReader: "libreoffice"` has LibreOffice make a PDF first, which takes
-seconds. Other Office files always need LibreOffice.
+seconds. Otherwise `result.hasPlaces` is false, and a warning comes once when code looks into `textItems`. Other Office files always need LibreOffice.
 
 The type `LiteParseConfig` describes all options. The first parse with OCR downloads Tesseract's data for the language.
 The command `bloodparse` comes with the package too.

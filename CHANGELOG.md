@@ -11,8 +11,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - JSON of Word, Excel and PowerPoint files comes straight from the file, as Markdown and text do, in milliseconds and without LibreOffice.
-  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer a size and text items**, as
-  such a file doesn't say where its words stand: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
+  JSON is what the Python and Node packages give by default. **Each page has its text, but no longer text items**, and a size only for slides and Word documents, as
+  such a file doesn't say where its words stand. The JSON then has `"has_places": false`, and code that looks into the text items in Python
+  or Node gets a warning: `--office-reader libreoffice` (`office_reader="libreoffice"`, `officeReader:
   "libreoffice"`) gives them as before. Nine files took 0.002 to 0.032 s of processor time and 9 to 17 MB, where
   LibreOffice's way takes 0.5 to 7.2 s and 148 to 512 MB. `parse_batches` reads such a file directly too, in every format
 

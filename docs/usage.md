@@ -12,9 +12,15 @@ The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password
 Word, Excel and PowerPoint files (`.docx`, `.docm`, `.xlsx`, `.xlsm`, `.pptx`, `.pptm`) are read straight from the file, without
 LibreOffice and in milliseconds.
 
-An Office file doesn't say where its words stand. So in JSON each page has the text that `--format text` gives, `width` and `height` 0
-and an empty list `text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is
-one. `total_pages` counts them without the hidden ones.
+An Office file doesn't say where its words stand. So in JSON each page has the text that `--format text` gives and an empty list
+`text_items`, and a sheet has its name in `page_label`. A Word document is one page, and each sheet or slide is
+one. `total_pages` counts them without the hidden ones. `width` and `height` are those of the slides, or of the first page of a Word
+document. They are 0 for a sheet, and where the file doesn't say them.
+
+The JSON has `"has_places": false` then, which it doesn't have otherwise (`result.has_places` in Python, `result.hasPlaces` in Node),
+and the command line says so on stderr, once for a batch, unless `--quiet` is given. In the packages, code that looks into `text_items` / `textItems` of such a page gets a warning:
+`warnings.warn` in Python, and in Node once `process.emitWarning` with the code `BLOODPARSE_NO_PLACES`. Who only takes the text gets none, nor does
+who chooses `--office-reader direct`.
 
 **If you need the place of each word**, `--office-reader libreoffice` (`office_reader="libreoffice"` in Python, `officeReader:
 "libreoffice"` in Node) has LibreOffice make a PDF first, which takes seconds, as for [all others](#all-others) and as LiteParse does.

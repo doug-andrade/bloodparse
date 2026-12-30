@@ -208,6 +208,17 @@ test "the list of sections is no list of slides" {
     assert doc.pages.len() == 1 && doc.total_pages == 1 && doc.notes.is_empty()
 }
 
+priv fn slides_of_size(size: str) -> OfficeDocument { read_slides(made_presentation([slide_with("")], [], size), OfficeOptions {}) }
+
+test "the size of slides" {
+    let wide = slides_of_size("<p:sldSz cx='12192000' cy='6858000'/><p:notesSz cx='6858000' cy='9144000'/>")
+    assert wide.page_width == 960.0 && wide.page_height == 540.0
+    for wrong in ["", "<p:sldSz cx='-1' cy='x'/>", "<p:sldSz cx='99999999999999999999999' cy='18446744073709551615'/>"] {
+        let none = slides_of_size(wrong)
+        assert none.page_width == 0.0 && none.page_height == 0.0
+    }
+}
+
 test "what slides name but the file doesn't have is said" {
     let shapes = "<p:graphicFrame><c:chart r:id='c1'/></p:graphicFrame><p:graphicFrame><dgm:relIds r:dm='d1'/></p:graphicFrame>"
     let more: Vec<(str, str, str)> = [("chart", "c1", "<c/>"), ("diagramData", "d1", "<d/>"), ("notesSlide", "n1", "<n/>"), ("comments", "k1", "<k/>")]

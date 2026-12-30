@@ -9,6 +9,8 @@ pub struct ParseResult {
     /// The pages of the document, also those this parse left out.
     total_pages: u32
     pages: Vec<ParsedPage>
+    /// False if the pages don't say where their words stand, as an Office file was read without LibreOffice.
+    has_places: bool = true
     /// The document as Markdown, when that is the output format.
     markdown: str = ""
     /// Pages that failed, when the configuration says to go on after one.

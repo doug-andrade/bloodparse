@@ -328,6 +328,8 @@ export interface LayoutComplexityStats {
 export interface ParseResult {
   /** The pages of the document, also those that were left out. */
   totalPages: number;
+  /** `false` for a Word, Excel or PowerPoint file: its pages have text, but no `textItems`. Left out for all others. */
+  hasPlaces?: false;
   pages: ParsedPage[];
   /** The document as text, or as Markdown if that is the output format. */
   text: string;

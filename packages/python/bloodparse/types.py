@@ -378,6 +378,9 @@ class ParseResult:
     xfa_packets: Optional[List[XfaPacket]] = None
     #: Document bookmarks in tree order, including pages outside any selection.
     outline: List[OutlineTarget] = field(default_factory=list)
+    #: ``False`` for a Word, Excel or PowerPoint file that was read without
+    #: LibreOffice: its pages have text, but no ``text_items``.
+    has_places: bool = True
 
     @property
     def num_pages(self) -> int:

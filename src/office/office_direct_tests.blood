@@ -47,6 +47,8 @@ test "JSON read directly has plain text and no items" {
         let files: Vec<u8> = []
         assert library_result(r, c, mut files).text == "${r.pages[0].text}\n\n${r.pages[1].text}" && files.is_empty()
         assert format_json(r, false).contains("\"text_items\": []")
+        // who reads the JSON can tell that places are missing
+        assert !r.has_places && format_json(r, false).contains("\"has_places\": false") && library_result(r, c, mut files).has_places == .Some(false)
         // a limit leaves the count alone
         let .Some(one) = parse_office(two_sheets(), LiteParseConfig { max_pages: 1, ..c.clone() })? else { fail ParseError.Other("not read") }
         assert one.total_pages == 2 && one.pages.len() == 1

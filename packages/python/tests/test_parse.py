@@ -1,10 +1,13 @@
 """What the class LiteParse gives for documents of which fixtures has LiteParse's output."""
 
 import asyncio
+import copy
 import json
 import os
+import pickle
 import subprocess
 import sys
+import warnings
 import zipfile
 
 import pytest
@@ -269,8 +272,24 @@ def test_excel_files_without_libreoffice(tmp_path, monkeypatch):
         assert (page.page_num, page.page_label, page.width, page.height, page.text_items, page.markdown) == (1, "Costs", 0, 0, [], "")
         batches = list(parser.parse_batches(source, batch_size=1))
         assert [(b.start_page, b.end_page, b.result) for b in batches] == [(1, 1, result)]
+        assert not result.has_places
     with LiteParse(quiet=True, pool_size=1) as pool:
         assert pool.parse(file) == result
+
+    # who looks for places is told that there are none, and who only takes the text isn't
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = parser.parse(file)
+        assert pickle.loads(pickle.dumps(result)) == copy.deepcopy(result) == result and "Costs" in repr(result)
+        assert json.loads(json.dumps(result.pages[0].__dict__))["text_items"] == []
+        page = LiteParse(quiet=True, office_reader="direct").parse(file).pages[0]
+        assert [item.x for item in page.text_items] == []
+    for look in (len, bool, list, lambda items: [item.x for item in items], lambda items: items[:3]):
+        with pytest.warns(UserWarning, match='office_reader="libreoffice"') as found:
+            assert not look(result.pages[0].text_items)
+        assert found[0].filename == __file__
+    with pytest.warns(UserWarning), pytest.raises(ValueError):
+        max(item.x for item in result.pages[0].text_items)
     with pytest.raises(ParseError, match="an option about pages needs LibreOffice, so office_reader can't be direct"):
         LiteParse(quiet=True, office_reader="direct", extract_blocks=True).parse(file)
 

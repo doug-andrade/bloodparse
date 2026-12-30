@@ -137,12 +137,31 @@ export function toScreenshots(shots: Json[], data: Buffer): ScreenshotResult[] {
   return shots.map((shot) => toScreenshot(shot, files));
 }
 
-export function toParseResult(result: Json, data: Buffer): ParseResult {
+/** Has the first look at the text items of a page call `told`. */
+function watchTextItems(page: ParsedPage, told: () => void): void {
+  const { textItems } = page;
+  Object.defineProperty(page, "textItems", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      told();
+      return textItems;
+    },
+    set(value) {
+      Object.defineProperty(page, "textItems", { value, configurable: true, enumerable: true, writable: true });
+    },
+  });
+}
+
+/** `onNoPlaces` is called when someone looks for text items in a file that was read without places. */
+export function toParseResult(result: Json, data: Buffer, onNoPlaces?: () => void): ParseResult {
   const files = new Files(data);
-  const { pages, images, screenshots, ...rest } = result;
+  const { pages: found, images, screenshots, ...rest } = result;
+  const pages: ParsedPage[] = found.map(toPage);
+  if (rest.has_places === false && onNoPlaces) pages.forEach((page) => watchTextItems(page, onNoPlaces));
   return {
     ...camel(rest),
-    pages: pages.map(toPage),
+    pages,
     images: toImages(images, files),
     screenshots: screenshots.map((shot: Json) => toScreenshot(shot, files)),
   };

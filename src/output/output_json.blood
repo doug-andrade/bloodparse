@@ -60,6 +60,8 @@ priv struct JsonImage {
 @derive(std.Json)
 priv struct JsonResult {
     total_pages: u32
+    /// False where the pages have no text items, as an Office file was read without LibreOffice, or else left out. LiteParse has no such thing.
+    @std.Json(omit_empty) has_places: Option<bool>
     pages: Vec<JsonPage>
     outline: Vec<OutlineTarget>
     @std.Json(omit_empty) page_errors: Vec<PageError>
@@ -121,6 +123,7 @@ priv fn json_page(page: ParsedPage, metadata: bool) -> JsonPage {
 pub fn format_json(result: ParseResult, metadata: bool) -> str {
     let compact = std.json.encode(JsonResult {
         total_pages: result.total_pages
+        has_places: if result.has_places { .None } else { .Some(false) }
         pages: result.pages.map { p => json_page(p, metadata) }
         outline: result.outline.clone()
         page_errors: result.page_errors.clone()
