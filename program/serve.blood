@@ -5,7 +5,8 @@
 /// Requests and answers are framed alike: two numbers of 8 bytes, big-endian, then as many bytes of JSON as the first
 /// says and as many other bytes as the second says. The JSON of a request is a `Request`; its other bytes are the
 /// document, unless `path` names one. An answer is `{"result": ...}` or `{"error": "..."}`, and its other bytes are the
-/// files of its images, then those of its screenshots, one after the other.
+/// files of its images, then those of its screenshots, one after the other, and then the text items of each page as JSON
+/// if the request has `text_items_apart`.
 ///
 /// library_json.blood says what an answer holds.
 namespace bloodparse;
@@ -23,6 +24,8 @@ struct Request {
     page_numbers: Option<Vec<u32>> = .None
     /// For `parse_pages`.
     pages: Vec<Page> = []
+    /// For `parse`, `next` and `parse_pages`: see `put_text_items_apart`.
+    text_items_apart: bool = false
 }
 
 @derive(std.Json)
@@ -65,7 +68,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
     }
     if op == "parse" {
         let r = if request.path is .Some(p) { parse_file_with(p, c, s.table_model, OcrServerHealth.new())? } else { parse_data_with(data, c, s.table_model)? }
-        return std.json.encode(library_result(r, c, mut files))
+        return std.json.encode(result_for(request, r, c, mut files))
     }
     if op == "open" {
         let size = request.batch_size ?? DEFAULT_PAGE_BATCH_SIZE
@@ -79,7 +82,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
         let batch = try session.next_batch_kept(s.table_model, mut s.kept)
         s.session = .Some(move session)
         let .Some(b) = (match move batch { .Ok(b) => move b, .Err(e) => fail e }) else { return "null" }
-        return std.json.encode(LibraryBatch { start_page: b.start_page, end_page: b.end_page, result: library_result(b.result, c, mut files) })
+        return std.json.encode(LibraryBatch { start_page: b.start_page, end_page: b.end_page, result: result_for(request, b.result, c, mut files) })
     }
     if op == "is_complex" { return std.json.encode(if request.path is .Some(p) { file_complexity(p, c)? } else { data_complexity(data, c)? }) }
     if op == "screenshot" {
@@ -106,8 +109,14 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
         files.append_copy(std.bytes.of_str(format_result(r, c)))
         return "true"
     }
-    if op == "parse_pages" { return std.json.encode(library_result(parse_from_pages(request.pages.clone(), c)?, c, mut files)) }
+    if op == "parse_pages" { return std.json.encode(result_for(request, parse_from_pages(request.pages.clone(), c)?, c, mut files)) }
     fail .Other("unknown request: $op")
+}
+
+priv fn result_for(request: Request, r: ParseResult, c: LiteParseConfig, mut files: Vec<u8>) -> LibraryResult {
+    let result = library_result(r, c, mut files)
+    if request.text_items_apart { put_text_items_apart(mut result, mut files) }
+    result
 }
 
 @derive(std.Json)

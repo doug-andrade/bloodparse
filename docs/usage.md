@@ -106,6 +106,13 @@ As in LiteParse, this engine is used once both are there, and so is the table mo
 that has the page's picture (`file`, a PNG) and `language`, and answers with JSON.
 `--ocr-server-header "Name: Value"`, `--ocr-language`, `--num-workers` and
 `--dpi` work as in LiteParse. A request that fails is sent up to 10 times, which can take over a minute.
+
+Without `--num-workers`, the server first gets as many pages at once as in LiteParse: one for each core but one. While it
+answers as fast as with those, the number doubles, up to 32, as far as the memory goes that LiteParse's way would need.
+If the server slows down, refuses a page (such as with status 429 or 503) or drops a connection, the number goes back to
+what worked, at the lowest the first one, and doesn't grow past that again in the run. Give `--num-workers` for a server
+that should never get more pages at once than that. The packages for Node and Python, and `--jobs`, always give a number.
+
 `--num-workers` also limits how many pages are laid out at once, and read at once by bloodparse's own reader (two at most), without OCR too.
 
 **Don't use an `https` server for documents that matter.** Such requests go through the TLS package that comes with

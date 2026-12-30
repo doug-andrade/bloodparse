@@ -185,7 +185,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Limits on time and memory | `program/limits.blood` and `program/limits.c`, which looks at both from a thread of its own. It starts the program again in the same place (`program/draw_guard.c`) to go on after a document that was stopped |
 | Memory that goes back to the system during OCR | `program/large_blocks.c`, called in `program/draw_guard.blood` |
 | Why a page needs OCR | `page_complexity.blood`, `garbled_text.blood`, `layout_complexity.blood` |
-| OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood`, `ocr_nano.blood` with `nano_*.blood` |
+| OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood` and `request_pace.blood`, ours: how many pages a server gets at once (`native/heap.c` has large blocks of memory given back meanwhile), `ocr_nano.blood` with `nano_*.blood` |
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood` |
 | Markdown text | `inline.blood`, `paragraphs.blood`, `headings.blood`, `lists.blood`, `running_lines.blood`, `horizontal_rules.blood`, `code_*.blood`, `typewritten.blood` |
 | Blocks of a page | `block_types.blood`, `block_passes.blood` |

@@ -76,3 +76,26 @@ test "what goes wrong is told, and the service goes on" {
         assert answered(mut service, "{\"op\":\"parse_pages\"}", [], mut files).starts_with("{")
     }
 }
+
+test "text items come beside the JSON, after the pictures, where a request wants them there" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let service = Service {}
+        let files: Vec<u8> = []
+        let _ = answered(mut service, "{\"op\":\"configure\",\"config\":{\"quiet\":true,\"ocr_enabled\":false,\"extract_images\":true}}", [], mut files)
+        let request = "\"path\":\"fixtures/extras/mixed_1.pdf\""
+        let whole = std.json.decode<LibraryResult>(answered(mut service, "{\"op\":\"parse\",$request}", [], mut files))?
+        let pictures = files.len()
+        assert pictures > 0
+        assert answered(mut service, "{\"op\":\"open\",\"batch_size\":1000,$request}", [], mut files).contains("total_pages")
+        for op in ["\"op\":\"parse\",$request", "\"op\":\"next\""] {
+            let beside: Vec<u8> = []
+            let answer = answered(mut service, "{$op,\"text_items_apart\":true}", [], mut beside)
+            assert !answer.contains("\"text_items\"")
+            assert beside[0..pictures] == files[0..pictures]
+            let rest = whole.pages.map { p => std.json.encode(p.text_items) }
+            assert std.text.from_utf8(beside[pictures..].to_vec())? == std.text.join(rest, "")
+            for json in rest { assert answer.contains("\"text_items_size\":${json.len()}") }
+            let _ = answered(mut service, "{\"op\":\"open\",\"batch_size\":1000,$request}", [], mut files)
+        }
+    }
+}

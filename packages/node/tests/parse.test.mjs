@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { inspect } from "node:util";
 import { LiteParse } from "bloodparse";
 import { expected, FIXTURES, noProgramLeft, pdf, programs, PUNCTUATION, QUIET } from "./support/shared.mjs";
 
@@ -46,6 +47,31 @@ for (const name of NAMES) {
     );
   });
 }
+
+test("text items are read when somebody asks for them", async () => {
+  const parser = new LiteParse({ ...QUIET, outputFormat: "markdown" });
+  const unread = async () => (await parser.parse(pdf("sample"))).pages[0];
+  const { textItems, ...rest } = await unread();
+  const page = { ...rest, textItems };
+  assert.ok(textItems[0].words.length > 0);
+  assert.deepEqual(await unread(), page);
+  assert.deepEqual(page, await unread());
+  assert.deepEqual(Object.keys(await unread()), Object.keys(await unread().then((p) => ({ ...p }))));
+  assert.deepEqual(JSON.parse(JSON.stringify(await unread())), JSON.parse(JSON.stringify(page)));
+  assert.deepEqual(structuredClone(await unread()), page);
+  assert.ok(!inspect(await unread(), { depth: 9 }).includes("Getter"));
+  const changed = await unread();
+  changed.textItems.pop();
+  assert.equal(changed.textItems.length, textItems.length - 1);
+  assert.deepEqual(Reflect.ownKeys(changed).filter((key) => typeof key === "symbol"), []);
+  const replaced = await unread();
+  replaced.textItems = [];
+  assert.deepEqual(Object.getOwnPropertyDescriptor(replaced, "textItems").value, []);
+  const frozen = Object.freeze(await unread());
+  assert.throws(() => (frozen.textItems = []), TypeError);
+  assert.deepEqual(frozen.textItems, textItems);
+  assert.equal(frozen.textItems, frozen.textItems);
+});
 
 test("returns the document outline for paths, bytes and selected pages", async () => {
   const fixture = pdf("outline");

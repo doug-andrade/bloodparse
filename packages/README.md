@@ -35,6 +35,10 @@ The program stops a document at its [limits on time and memory](../docs/usage.md
 the parse then fails with its message. The program itself goes on, in a pool too. `BLOODPARSE_TIMEOUT` and `BLOODPARSE_MAX_MEMORY` set
 others. In a pool with `parse_timeout` / `parseTimeoutMs`, that takes the place of the limit on time.
 
+The text items of a page come beside the rest of the answer, and both packages make objects of them only when somebody
+asks for `text_items` or `textItems`: with the box of every word they are over four fifths of an answer in Markdown. A
+caller sees no difference (`_TextItems` in `types.py`, `addTextItems` in `convert.ts`).
+
 The program ends when nobody can read its answers any more, however its caller ended and also in the middle of a parse
 (`program/caller_watch.blood`). A LibreOffice that it had started for an Office file is stopped a few seconds later.
 
