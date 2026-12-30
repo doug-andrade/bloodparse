@@ -550,6 +550,15 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         if table_of_reading(state, r, [], true) is .Some(t) && !(forms.any { f => f.words.contains(r.words[0]) }) { forms.push(found_table(t, r)) }
     }
     let left = line_stretches(lines, high, taken)
+    // rows far apart, with parts of a known table in each
+    if !known.is_empty() {
+        let joined: Vec<LineStretch> = []
+        for s in left {
+            let n = joined.len()
+            if n > 0 && has_known(lines, s, known) && (has_known(lines, joined[n - 1], known) || lines[joined[n - 1].to - 1].len() > 3) && s.from <= joined[n - 1].to { joined[n - 1].to = s.to } else { joined.push(s.clone()) }
+        }
+        left = joined
+    }
     left.reverse()
     let out: Vec<NumberTable> = []
     let small: Vec<bool> = []
@@ -624,6 +633,10 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     for k in 0..out.len() { if !small[k] { kept.push(out[k].clone()) } }
     kept.append_move(forms)
     kept
+}
+
+priv fn has_known(lines: Vec<Vec<TextPiece>>, s: LineStretch, known: Vec<bool>) -> bool {
+    (Vec.from_fn(s.to - s.from) { k => s.from + k }).any { k => lines[k].any { p => known[p.words[0]] } }
 }
 
 /// Whether some of these lines are in tables that are `known`, and others that are not stand between them or are whole rows.
@@ -800,6 +813,7 @@ pub fn add_leftover_tables(mut found: Vec<NumberTable>, page: ParsedPage, parts:
         found.append_move(more)
     }
     if parts.len() > 1 && parts[0].gutter is .Some(g) { join_halves(mut found, parts[0], rules, g.x) }
+    if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
     open
 }
 

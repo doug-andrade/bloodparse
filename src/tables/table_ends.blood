@@ -1,0 +1,81 @@
+/// The last rows of our own tables: a row below that stands just as those above it is one of theirs. Not in LiteParse.
+namespace bloodparse;
+
+/// How far the edges of a column's cells may stand apart, in points.
+const EDGE_SLACK: f32 = 1.5
+
+/// How much further than the others the next row may stand below the last.
+const NEXT_ROW_STEP: f32 = 1.3
+
+/// The edges of the cells in a column.
+priv struct CellEdges { left: f32, right: f32 }
+
+/// Adds the rows right below the tables in `found` that have a cell in each of their columns, at the same edges.
+pub fn add_last_rows(mut found: Vec<NumberTable>, page: NumberPage) {
+    let taken = Vec.filled(page.words.len(), false)
+    for t in found { for w in t.words { taken[w] = true } }
+    for t in mut found {
+        let .Table { header, rows } = t.block.block.clone() else { continue }
+        if rows.len() < 2 { continue }
+        let columns = rows[0].len()
+        if columns < 2 || (rows.any { r => r.len() != columns || (r.any { c => c.covered }) }) { continue }
+        let mids: Vec<f32> = []
+        for r in rows { if middle_of_row(r) is .Some(m) { mids.push(m) } }
+        if mids.len() < 2 { continue }
+        let step = 0.0f32
+        for k in 1..mids.len() { step = step.max(mids[k] - mids[k - 1]) }
+        let edges = Vec.from_fn(columns) { c => edges_of_column(rows, c) }
+        let last = mids[mids.len() - 1]
+        let is_longer = false
+        for row in page.rows {
+            if row.is_empty() { continue }
+            let mid = (row[0].top + row[0].bottom) / 2.0
+            if mid <= last + 0.3 * step { continue }
+            if mid > last + NEXT_ROW_STEP * step { break }
+            let pieces = row.filter { p => !taken[p.words[0]] && p.right > edges[0].left - 3.0 && p.x < edges[columns - 1].right + 3.0 }
+            if pieces.len() != columns || !(Vec.from_fn(columns) { c => c }.all { c => stands_in_column(rows, c, pieces[c]) }) { break }
+            let cells: Vec<Cell> = []
+            for p in pieces {
+                cells.push(cell_of_words(page.words, p.words))
+                for w in p.words {
+                    taken[w] = true
+                    t.words.push(w)
+                    if page.words[w].item is .Some(i) { t.items.insert(i) }
+                }
+                Rect.extend(mut t.block.bbox, Rect { x: p.x, y: p.top, width: p.right - p.x, height: p.bottom - p.top })
+            }
+            rows.push(cells)
+            last = mid
+            is_longer = true
+        }
+        if is_longer { t.block.block = .Table { header, rows } }
+    }
+}
+
+priv fn middle_of_row(row: Vec<Cell>) -> Option<f32> {
+    let box: Option<Rect> = .None
+    for c in row { if c.bbox is .Some(b) && !is_blank(c.text) { Rect.extend(mut box, b) } }
+    if box is .Some(b) { .Some(b.y + 0.5 * b.height) } else { .None }
+}
+
+priv fn edges_of_column(rows: Vec<Vec<Cell>>, c: u64) -> CellEdges {
+    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for r in rows { if r[c].bbox is .Some(b) && !is_blank(r[c].text) {
+        left = left.min(b.x)
+        right = right.max(b.x + b.width)
+    } }
+    CellEdges { left, right }
+}
+
+/// Whether a piece stands at the left or right edge or the middle of most cells in a column, and is no longer than they are.
+priv fn stands_in_column(rows: Vec<Vec<Cell>>, c: u64, p: PagePiece) -> bool {
+    let (all, at_left, at_right, at_middle, widest) = (0u64, 0u64, 0u64, 0u64, 0.0f32)
+    for r in rows { if r[c].bbox is .Some(b) && !is_blank(r[c].text) {
+        all += 1
+        widest = widest.max(b.width)
+        if (b.x - p.x).abs() < EDGE_SLACK { at_left += 1 }
+        if (b.x + b.width - p.right).abs() < EDGE_SLACK { at_right += 1 }
+        if (b.x + 0.5 * b.width - (p.x + p.right) / 2.0).abs() < EDGE_SLACK { at_middle += 1 }
+    } }
+    all > 1 && 3 * std.num.max(at_left, std.num.max(at_right, at_middle)) >= 2 * all && p.right - p.x < 1.5 * widest + 10.0
+}
