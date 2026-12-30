@@ -442,6 +442,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
         saved as `.odt`: 160 are read, one has a password and one is no such file. For 150 the Markdown is the same as from the `.docx` that
         LibreOffice made of them
   - [x] OpenDocument spreadsheets (`.ods`). Tried on 399 of those files, which LibreOffice saved as `.ods`
+  - [x] OpenDocument presentations (`.odp`): the same as for `.pptx`. Tried on 208 files, most of them PowerPoint files from Apache POI's
+        tests that LibreOffice saved as `.odp`: all are read. For 197 the Markdown is the same as from the `.pptx` that LibreOffice made of them
   - [x] PowerPoint 97 to 2003 (`.ppt`): the same as for `.pptx`, but for the numbers of charts. Tried on 147 files from Apache POI's tests:
         125 are read, and the others are older, have a password or are damaged. For 102 the Markdown is the same as from the `.pptx` that
         LibreOffice made of them

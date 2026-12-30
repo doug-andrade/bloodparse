@@ -6,6 +6,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Changed
+- **OpenDocument presentations (`.odp`) are read directly for Markdown and text,** without LibreOffice, as `.pptx` files are. Titles, lists,
+  tables, links, charts with their numbers, speaker notes and comments are kept. A typical file takes 0.003 s where it took 0.64.
+  `--office-reader libreoffice` gives what it gave before
 - **Files of PowerPoint 97 to 2003 (`.ppt`) are read directly for Markdown and text,** without LibreOffice, as `.pptx` files are. Titles, lists
   with their bullets and numbers, tables, links, speaker notes and comments are kept. A typical file takes 0.002 s where it took 0.45, and one of 2.6 MB 0.013 s where it took 5.
   `--office-reader libreoffice` gives what it gave before

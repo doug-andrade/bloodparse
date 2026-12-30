@@ -97,7 +97,7 @@ bloodparse parse budget.xlsx --format markdown -o /tmp/budget.md
   Tell the user, or read them with `--include-hidden`.
 - A spreadsheet written by a script may have formulas without results. LibreOffice then works them out, if it is
   installed, but the table can come out badly. `--office-reader direct` keeps the table and shows the formulas.
-- `.doc`, `.xls` and `.ppt` of Office 95 and before, `.odp` and `.csv`, JSON output and `--target-pages` need LibreOffice.
+- `.doc`, `.xls` and `.ppt` of Office 95 and before, `.csv`, JSON output and `--target-pages` need LibreOffice.
 
 ## Many files
 

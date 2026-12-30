@@ -159,6 +159,7 @@ PDF if the file can't be read. These files have no pages and no places in points
 5. `slides.blood` reads a presentation slide by slide, with the same writer. `slide_looks.blood` knows what layouts and masters
    say about bullets and places, `slide_order.blood` decides which shape comes first, and `chart_data.blood` makes tables of charts.
    `old_slides.blood` writes a `.ppt` file as the parts of such a presentation, in memory, and has the same reader read them.
+   `open_slides.blood` does so with an OpenDocument presentation (`.odp`).
 
 None of this needs PDFium, files or other services: it goes from bytes to text.
 

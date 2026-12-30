@@ -145,7 +145,7 @@ priv fn OpenSlides.read_styles(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails
             .End => return
             .Text => {}
             .Start => {
-                if x.is(s, "style") { r.read_style(s, mut x)? }
+                if x.is(s, "style") { r.read_style(s, mut x) }
                 else if x.is(s, "list-style") {
                     let name = x.text_of(s, "name")
                     let marks = read_open_marks(s, mut x)
@@ -156,7 +156,7 @@ priv fn OpenSlides.read_styles(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails
     }
 }
 
-priv fn OpenSlides.read_style(mut r: OpenSlides, s: [u8], mut x: XmlScan) fails { OfficeError } {
+priv fn OpenSlides.read_style(mut r: OpenSlides, s: [u8], mut x: XmlScan) {
     let family = x.text_of(s, "family")
     if family != "paragraph" && family != "text" && family != "drawing-page" {
         x.skip(s)
@@ -716,7 +716,7 @@ priv fn column_of_range(t: str) -> u64 {
     for end in t.split(":") {
         let n: u64 = 0
         let known = false
-        for b in std.bytes.of_str(end.clone()) {
+        for b in std.bytes.of_str(end) {
             if b == '.' {
                 n = 0
                 known = true
