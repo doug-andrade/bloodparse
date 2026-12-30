@@ -23,7 +23,7 @@ pub enum OutputFormat { Json, Text, Markdown }
 
 @derive(Copy, Eq, Show, std.Json) @std.Json(rename_all: "lowercase")
 pub enum OfficeReader {
-    /// Our own reader for Markdown and text, where it knows the format, and LibreOffice for all else.
+    /// Our own reader where it knows the format, for each output, and LibreOffice for all else and for options about pages.
     Auto
     /// Our own reader, or an error. JSON then has the text of each page, but no text items.
     Direct

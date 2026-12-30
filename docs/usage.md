@@ -32,8 +32,6 @@ That also happens by itself with an option about pages, such as `--target-pages`
 with a password or one that is damaged; the JSON has places then. `is-complex` and `screenshot` need pages, so they always use LibreOffice.
 With `--office-reader direct` LibreOffice is never used to parse: options about pages and files that can't be read directly are errors.
 A file whose text would take more than 256 MB is not read.
-The Python and Node packages give JSON unless you ask for another format, so there an Office file needs LibreOffice by default:
-`output_format="markdown"` in Python, or `outputFormat: "markdown"` in Node, reads it directly.
 
 ### Word
 The whole document is one page, as the file doesn't say where its pages end. Headings come from the styles, lists have the
