@@ -4,7 +4,7 @@ namespace bloodparse;
 /// A document that was opened, with what each part of a parse needs of it. The parts of one parse can share it.
 pub struct OwnFile {
     /// Without the bytes, if the `PdfInput` holds them.
-    priv doc: OwnDocument
+    doc: OwnDocument
     /// It is larger than `MOST_SHARED_FILE_BYTES`, whether or not all of it is held.
     priv is_large: bool = false
     creator: Option<str>
@@ -49,9 +49,14 @@ priv const MOST_HEAVY_LOOKS: u64 = 10
 /// `MOST_SHARED_FILE_BYTES`, although it holds all of it. That is told from a few parts of it, as nobody knows yet how many pages it
 /// has: where an object ends every few KB, there are pages of text. Large streams are pictures and drawings.
 fn is_light_file(input: PdfInput, pages: u64) -> bool needs { std.sys.Fs } {
+    has_light_pages(input.len(), pages) && has_little_but_text(input)
+}
+
+/// Whether parts of a file all over it show objects that end, and few pictures.
+fn has_little_but_text(input: PdfInput) -> bool needs { std.sys.Fs } {
     let .File(path) = input else { return false }
     let len = input.len()
-    if len < LOOKS * LOOK_BYTES || !has_light_pages(len, pages) { return false }
+    if len < LOOKS * LOOK_BYTES { return false }
     let heavy: u64 = 0
     let part = std.bytes.Bytes.new()
     try {
@@ -132,7 +137,7 @@ fn OwnFile.held_len(f: OwnFile) -> u64 { f.doc.data.len() }
 /// How many pages the document has.
 fn OwnFile.page_count(f: OwnFile) -> u64 { f.doc.pages.len() }
 
-priv fn file_bytes(input: PdfInput, doc: OwnDocument) -> [u8] from { input, doc } {
+fn file_bytes(input: PdfInput, doc: OwnDocument) -> [u8] from { input, doc } {
     match input {
         .Bytes(data) => data
         .File(_) => doc.data

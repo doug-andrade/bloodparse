@@ -447,3 +447,80 @@ test "with few pages asked for, their damage is still found" {
         assert parse_bytes(data, LiteParseConfig { quiet: true, ocr_enabled: false, max_pages: 1 })?.warnings.is_empty()
     }
 }
+
+/// Whether page 1 of `data` is proven sound by what it uses. Without `with_tags`, tags don't matter.
+priv fn is_first_page_sound(data: [u8], with_tags: bool) -> bool needs { std.sys.Fs } {
+    let .Ok(.Some(f)) = (try OwnFile.open(.Bytes(data), LiteParseConfig {})) else { return false }
+    f.has_sound_pages(.Bytes(data), .None, 1, with_tags)
+}
+
+test "what one page uses is enough to know that it is sound" {
+    provide { std.sys.Host } {
+        let sound = four_pages()
+        assert is_first_page_sound(sound, true)
+        // what is damaged belongs to another page
+        assert is_first_page_sound(with_change(sound, "Page number 2", "Page \u{0}umber 2"), true)
+        assert is_first_page_sound(wiped_at(sound, "(Page number 3", 40), true)
+        // an object that the table doesn't have
+        let sparse = four_pages_of("/F1 3 0 R /F2 99 0 R", [stream_of(line_of(1)), NOISE.clone(), stream_of(line_of(3)), stream_of(line_of(4))])
+        assert is_first_page_sound(sparse, true)
+        // space at the end
+        for end in ["", "\n", "\r\n \n"] {
+            let data = sound.clone()
+            data.push_bytes(std.bytes.of_str(end))
+            assert is_first_page_sound(data, true)
+        }
+    }
+}
+
+test "damage to anything that a page uses is a reason to go through the whole file" {
+    provide { std.sys.Host } {
+        let sound = four_pages()
+        // its font, its own object, its contents, the list of pages, the catalog, and the table of contents
+        for mark in ["3 0 obj", "/BaseFont", "4 0 obj", "/MediaBox", "5 0 obj", "(Page number 1", "2 0 obj", "/Kids", "/Catalog", "xref", "trailer", "startxref"] {
+            let hurt = wiped_at(sound, mark, 64)
+            assert "$mark ${is_first_page_sound(hurt, false)}" == "$mark false"
+        }
+        // a packed stream that doesn't unpack, and one whose length is wrong
+        assert !is_first_page_sound(four_pages_of("/F1 3 0 R", [NOISE.clone(), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]), false)
+        assert !is_first_page_sound(with_change(sound, "/Length 6", "/Length 5"), false)
+        // cut off, with something behind the end, and with a change that wasn't saved to its end
+        assert !is_first_page_sound(cut_before(sound, "11 0 obj"), false) && !is_first_page_sound(cut_before(sound, "%%EOF"), false)
+        let changed = with_saved_change(sound, [(5, stream_of("BT /F1 12 Tf 72 700 Td (Newer words) Tj ET"))])
+        assert is_first_page_sound(changed, false) && !is_first_page_sound(cut_before(changed, "(Newer"), false)
+        for end in ["\n42", "\n<html>Thanks</html>\n"] {
+            let data = sound.clone()
+            data.push_bytes(std.bytes.of_str(end))
+            assert !is_first_page_sound(data, false)
+        }
+    }
+}
+
+test "a link that is lost and a picture without its end are damage too" {
+    provide { std.sys.Host } {
+        let picture = "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 64 >>\nstream\n${std.text.repeat("x", 64)}\nendstream"
+        let objects: Vec<str> = [
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /X 6 0 R >> >> /Contents 4 0 R /Annots [5 0 R] >>"
+            stream_of("q 100 0 0 100 0 0 cm /X Do Q"), "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /P 3 0 R >>", picture, "(the last)"
+        ]
+        let sound = pdf_of(objects)
+        assert is_first_page_sound(sound, false)
+        assert !is_first_page_sound(wiped_at(sound, "5 0 obj", 30), false)
+        // the end of the picture, and the start of the object behind it
+        assert !is_first_page_sound(wiped_at(sound, "xxxx\nendstream", 24), false)
+    }
+}
+
+test "tags matter only where they are read" {
+    provide { std.sys.Host } {
+        let objects: Vec<str> = [
+            "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Contents 4 0 R /StructParents 0 >>", stream_of("/H1 << /MCID 0 >> BDC EMC")
+            "<< /Type /StructTreeRoot /K [6 0 R] /ParentTree 7 0 R >>", "<< /Type /StructElem /S /H1 /P 5 0 R /Pg 3 0 R /K 0 >>", "<< /Nums [0 [6 0 R]] >>"
+        ]
+        let sound = pdf_of(objects)
+        let hurt = wiped_at(sound, "6 0 obj", 64)
+        assert is_first_page_sound(sound, true) && is_first_page_sound(hurt, false) && !is_first_page_sound(hurt, true)
+    }
+}

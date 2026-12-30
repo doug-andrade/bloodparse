@@ -275,11 +275,14 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         // without PDFium, so it can run beside it
         let scan: Option<PdfScan> = .None
         let first: Option<Result<ReadDocument, ParseError>> = .None
-        scope {
+        if !repaired && opens_with_sound_pages(input, config, mut open) {
+            // the rest of the file doesn't matter
+            first = .Some(try read_document(input, original, repaired, config, net.is_some(), range, Set.new(), mut open))
+        } else { scope {
             let check: std.tasks.Task<Option<PdfScan>, std.tasks.NoError> = fork { checked_pages(original, config) }
             first = .Some(try read_document(input, original, repaired, config, net.is_some(), range, Set.new(), mut open))
             scan = std.tasks.Task.join_ok(move check)
-        }
+        } }
         let has_failed = false
         if first is .Some(.Err(e)) {
             if !is_damage(e) { fail e.clone() }
@@ -571,6 +574,28 @@ priv fn ReadPages.add_own_pages(mut r: ReadPages, move pages: Vec<ExtractedPage>
     r.complexity.sort_by { a, b => a.page_number.cmp(b.page_number) }
 }
 
+/// Whether only a few pages are wanted and our own reader finds all that they use to be sound. What it opened stays in `open`.
+priv fn opens_with_sound_pages(input: PdfInput, config: LiteParseConfig, mut open: OpenDocument) -> bool needs { std.sys.Fs } {
+    if config.pdf_reader == .Pdfium || open.own.is_some() { return false }
+    let .Ok(targets) = (try target_pages(config)) else { return false }
+    if !wants_few_pages(targets, config.max_pages) { return false }
+    if input is .Bytes(data) && data.len() > MOST_SHARED_BYTES { return false }
+    let opened = try OwnFile.open(input, config, if config.pdf_reader == .Blood { MOST_OWN_BYTES } else { most_held_for_few(input) })
+    match move opened {
+        .Ok(.Some(f)) => {
+            let is_sound = f.has_sound_pages(input, targets, config.max_pages, PageOptions.from_config(config).struct_nodes)
+            open.own = .Some(.Ok(move f))
+            is_sound
+        }
+        // it needn't be tried again
+        .Err(why) => {
+            open.own = .Some(.Err(why))
+            false
+        }
+        .Ok(.None) => false
+    }
+}
+
 /// What our own reader finds, `.None` if the file is damaged or something is asked for that needs PDFium. That is an error if
 /// the configuration wants no other reader. What it opened stays in `open`.
 priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_model: bool, targets: Option<Set<u32>>, max_pages: u64, mut open: OpenDocument) -> Option<OwnParts> needs { Pdfium, GlyphShapes, std.tasks.Tasks, std.sys.Fs } fails { ParseError } {
@@ -614,7 +639,7 @@ priv fn own_parts(input: PdfInput, repaired: bool, config: LiteParseConfig, for_
     }
     match open.own {
         .Some(.Ok(f)) => {
-            if asked is .Some(n) && f.held_len() > MOST_SHARED_FILE_BYTES && !has_light_pages(input.len(), std.num.min(n, f.page_count())) {
+            if asked is .Some(n) && !wants_few_pages(targets, max_pages) && f.held_len() > MOST_SHARED_FILE_BYTES && !has_light_pages(input.len(), std.num.min(n, f.page_count())) {
                 open.own = .None
                 return .None
             }

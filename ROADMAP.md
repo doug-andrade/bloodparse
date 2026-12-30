@@ -453,6 +453,10 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
         20.6 to 14.1 s and 929 to 811 MB; ISO 32000 as text 1.7 to 0.7 s and 81 to 77 MB. Of 55 files of 8 to 48 MB, 8 real ones and 2 made-up
         ones go to our reader now, with 1.9 to 3.0 times less processor time as text, with less memory in every format, and the others stay with PDFium.
         Fewer than one page for each 40,000 bytes asked for, such as one page of a manual, stays with it too
+  - [x] A few pages of a large file (fewer than 100): only what they use is checked for damage, not the whole file, and files of up to 48 MB that are
+        mostly text are read by our reader. Page 3 without OCR, as text, in time and peak memory: a yearbook of 32 MB 0.78 s and 290 MB before, 0.08 s
+        and 68 MB after; the Intel manual 0.31 to 0.09 s and 110 to 68 MB; a file of 47.6 MB 0.15 to 0.05 s and 130 to 62 MB. The text was the same
+        for 9,893 PDFs, and for 5,800 damaged at random
   - [ ] Files over 32 MB, and large ones with many pictures, without more memory than PDFium takes. A document of 1,131 pages and 47.6 MB would take
         1.2 s of processor time in place of 3.9 as text, but 139 MB in place of 119, as our reader holds the whole file. For papers with
         pictures it would be enough to leave the pictures out

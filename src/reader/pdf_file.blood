@@ -44,7 +44,7 @@ priv struct ObjectStream {
 
 /// Of an object that has been read, its number, and how many objects inside each other that took.
 @derive(Copy)
-priv struct ReadNote { number: u32, height: u32 }
+struct ReadNote { number: u32, height: u32 }
 
 /// A page, with what it takes over from the groups it is in.
 @derive(Copy)
@@ -75,7 +75,7 @@ pub struct PdfFile {
     priv read: Vec<u32> = []
     priv objects: Vec<PdfValue> = []
     /// For each of `objects`.
-    priv notes: Vec<ReadNote> = []
+    notes: Vec<ReadNote> = []
     /// Those that opening the file unpacked, and those since.
     priv first_streams: Option<[ObjectStream]> = .None
     priv object_streams: Vec<ObjectStream> = []
@@ -240,7 +240,7 @@ const LARGEST_OWN_FILE: u64 = 1 << 30
 priv const HIGHEST_OBJECT: u64 = 4_194_304
 priv const MOST_TABLES: u64 = 1000
 priv const DEEPEST_OBJECT: u64 = 16
-priv const DEEPEST_PAGE_GROUP: u64 = 64
+const DEEPEST_PAGE_GROUP: u64 = 64
 /// The most that one stream may hold.
 priv const MOST_STREAM_BYTES: u64 = 1 << 28
 /// How much may be unpacked to open a small file.
@@ -317,7 +317,7 @@ priv fn PdfFile.held_place(mut f: PdfFile, at: u64) -> u64 fails { Refusal } {
 }
 
 /// The place in the file that is `len` bytes behind the place `at` of `data`, as a place in `data`.
-priv fn PdfFile.held_end(mut f: PdfFile, at: u64, len: u64) -> u64 fails { Refusal } {
+fn PdfFile.held_end(mut f: PdfFile, at: u64, len: u64) -> u64 fails { Refusal } {
     let n = f.cuts_before(at, true)
     if n == 0 { return f.held_place(at + len)? }
     let c = f.cuts[n - 1]
@@ -325,7 +325,7 @@ priv fn PdfFile.held_end(mut f: PdfFile, at: u64, len: u64) -> u64 fails { Refus
 }
 
 /// Refuses what was read from `from` to `to` in `data` if a part between them isn't held.
-priv fn PdfFile.check_uncut(mut f: PdfFile, from: u64, to: u64) fails { Refusal } {
+fn PdfFile.check_uncut(mut f: PdfFile, from: u64, to: u64) fails { Refusal } {
     let n = f.cuts_before(from, true)
     if n < f.cuts.len() && f.cuts[n].held < to {
         f.met_cut = true
@@ -771,6 +771,18 @@ fn PdfFile.object(mut f: PdfFile, number: u32) -> PdfValue fails { Refusal } {
 }
 
 priv fn PdfFile.place(f: PdfFile, n: u64) -> EntryPlace { if f.places is .Some(all) { all[n] } else { f.new_places[n] } }
+
+/// Where the table says that object `number` is, and whether that is the number of the stream that holds it. `None` if it says nothing.
+fn PdfFile.stated_place(mut f: PdfFile, number: u32) -> Option<(u64, bool)> fails { Refusal } {
+    let n = number.to_u64()
+    if n == 0 || n >= f.read.len() { return .None }
+    let p = f.place(n)
+    match p.kind {
+        .Missing | .Free => .None
+        .InFile => .Some((f.held_place(p.at)?, false))
+        .InStream => .Some((p.at, true))
+    }
+}
 
 /// Counts what has been read before as if it were read now, inside the objects that are being read: `height` more.
 priv fn PdfFile.count_height(mut f: PdfFile, height: u64) fails { Refusal } {

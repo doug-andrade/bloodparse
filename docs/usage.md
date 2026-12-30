@@ -198,8 +198,8 @@ A warning on stderr says which pages may lack text or have wrong letters. `--qui
 ```
 
 One without a page is about the whole file. In Python, Node and the browser the result has them as `warnings`, which is
-empty for a sound file. With `--target-pages`, or `--max-pages` under 100, only the text of those pages is checked, unless the
-file's structure is damaged. A warning means that something in the file is damaged, not that text is surely lost: the damage may be
+empty for a sound file. With `--target-pages`, or `--max-pages` under 100, only what those pages use is checked. If that is damaged, or
+the end or the table of contents of the file, the whole file is. A warning means that something in the file is damaged, not that text is surely lost: the damage may be
 in a part that doesn't show. Some damage isn't noticed: within the text of an encrypted file, and wrong letters or fewer than 64
 zeros within text that isn't compressed, and zeros within a table of contents that is an uncompressed stream, which is rare. An encrypted file that lost the key at its end can't be read. If nothing at all can be read, the
 command fails as before, with "invalid PDF format".
