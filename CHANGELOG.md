@@ -9,6 +9,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A PDF with the same logo, or note in the margin that is a picture, on page after page isn't read by the built-in OCR for it on each:
   NIST SP 800-53 with its 492 pages takes under half the time. Few files gain
 
+## 0.1.2 - 2026-12-30
+
+### Fixed
+- With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
+  most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
+  and the number stays at the first one for the rest of the run
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
