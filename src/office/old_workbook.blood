@@ -94,6 +94,8 @@ priv struct OldWorkbook {
     sheets: Vec<OldSheet> = []
     strings: SharedStrings = SharedStrings {}
     formats: CellFormats = CellFormats {}
+    /// LibreOffice wrote it, which gives 0 as the result of formulas that it hasn't worked out.
+    by_calc: bool = false
 }
 
 priv fn open_old_workbook(d: [u8]) -> OldWorkbook fails { OfficeError } {
@@ -112,6 +114,8 @@ priv fn open_old_workbook(d: [u8]) -> OldWorkbook fails { OfficeError } {
                 break
             }
             0x2F => fail .Unreadable("the file is protected by a password")
+            // who wrote the file: a name, after its length and how wide it is
+            0x5C => out.by_calc = r.to - r.from >= 7 && d[r.from..r.from + 7] == b"\x04\x00\x00Calc"
             0x22 => {
                 r.need(2)?
                 out.formats.from_1904 = le16(d, r.from) == 1
@@ -194,6 +198,10 @@ priv struct OldExtras {
     comments: Vec<SheetComment> = []
     drawing: std.bytes.Bytes = std.bytes.Bytes.new()
     chart_sheet: bool = false
+    /// How long the texts of the comments are, as many cells may name the same.
+    comments_size: u64 = 0
+    /// Where its records end.
+    end: u64 = 0
 }
 
 priv fn read_old_cells(d: [u8], at: u64, book: OldWorkbook, options: OfficeOptions, mut sheet: SheetData, mut extras: OldExtras) fails { OfficeError } {
@@ -314,7 +322,7 @@ priv fn read_old_cells(d: [u8], at: u64, book: OldWorkbook, options: OfficeOptio
                         if le16(d, v + 6) != 0xFFFF {
                             let n = f64_at(d, v)
                             // programs that don't work out formulas write 0, and ask for it to be done when the file is opened
-                            if n == 0.0 && d[r.from + 14] & 2 != 0 { sheet.unsaved += 1 }
+                            if n == 0.0 && (d[r.from + 14] & 2 != 0 || book.by_calc) { sheet.unsaved += 1 }
                             sheet.push_old_number(row, column, book.formats.of(style), n, book.formats.from_1904)
                         } else if d[v] == 0 { waiting = .Some((row, column, style)) }
                         else if d[v] < 3 { sheet.push_truth_or_error(row, column, book.formats.of(style), d[v + 2], d[v] == 2) }
@@ -354,12 +362,15 @@ priv fn read_old_cells(d: [u8], at: u64, book: OldWorkbook, options: OfficeOptio
                     let by = short_name(if author.to - author.from > 2 { author.text(d, 2)? } else { "" })
                     // Excel starts a comment with its author's name
                     if !by.is_empty() && text.starts_with("$by:") { text = text[by.len() + 1..].trim().clone() }
+                    extras.comments_size += by.len() + text.len() + 32
+                    check_written(extras.comments_size)?
                     extras.comments.push(SheetComment { row: le16(d, r.from).to_u32() + 1, column: le16(d, r.from + 2).to_u32() + 1, by, text })
                 }
             }
             _ => {}
         }
     }
+    extras.end = r.to
     if depth != 0 { fail .Unreadable("the workbook ends early") }
 }
 
@@ -498,6 +509,7 @@ fn read_old_office(file: [u8], options: OfficeOptions) -> OfficeDocument fails {
     let book = open_old_workbook(d)?
     let out = OfficeDocument {}
     let (hidden_sheets, hidden_cells, written): (u64, u64, u64) = (0, 0, 0)
+    let read: u64 = 0
     for entry in book.sheets {
         if entry.hidden && !options.hidden {
             hidden_sheets += 1
@@ -505,7 +517,7 @@ fn read_old_office(file: [u8], options: OfficeOptions) -> OfficeDocument fails {
         }
         out.total_pages += 1
         if out.total_pages > options.max_pages { continue }
-        let (content, unseen, unsaved) = read_old_sheet(d, book, entry, options)?
+        let (content, unseen, unsaved) = read_old_sheet(d, book, entry, options, mut read)?
         hidden_cells += unseen
         out.unsaved += unsaved
         written += content.len()
@@ -517,10 +529,12 @@ fn read_old_office(file: [u8], options: OfficeOptions) -> OfficeDocument fails {
 }
 
 /// The text of a sheet, how many cells with text are hidden in it, and how many formulas have no result.
-priv fn read_old_sheet(d: [u8], book: OldWorkbook, entry: OldSheet, options: OfficeOptions) -> (str, u64, u64) fails { OfficeError } {
+priv fn read_old_sheet(d: [u8], book: OldWorkbook, entry: OldSheet, options: OfficeOptions, mut read: u64) -> (str, u64, u64) fails { OfficeError } {
     let sheet = SheetData {}
     let extras = OldExtras {}
     read_old_cells(d, entry.at, book, options, mut sheet, mut extras)?
+    read += extras.end - entry.at
+    if read > d.len() { fail .Unreadable("the sheets of the workbook lie over each other") }
     let hidden = if options.hidden { HiddenPlaces {} } else { hidden_places(sheet) }
     let cells = std.mem.take(mut sheet.cells)
     sort_cells(mut cells)

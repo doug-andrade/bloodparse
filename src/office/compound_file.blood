@@ -90,13 +90,16 @@ fn CompoundFile.entry(c: CompoundFile, name: str) -> Option<u64> {
     .None
 }
 
+/// Shorter streams are small ones. The file says it once more, but no other number is allowed.
+priv const SMALL_STREAM: u64 = 4096
+
 /// The bytes of a stream, in `held` if they aren't one after another in the file.
 fn CompoundFile.stream(c: CompoundFile, d: [u8], entry: u64, mut held: std.bytes.Bytes) -> [u8] fails { OfficeError } {
     let e: [u8] = c.directory
     let first = le32(e, entry + 116).to_u32()
     let len = le32(e, entry + 120)
     // small streams share the sectors of one that belongs to the root
-    if len < le32(d, 56) {
+    if len < SMALL_STREAM {
         let small: std.bytes.Bytes = std.bytes.Bytes.new()
         c.read_chain(d, le32(e, 116).to_u32(), le32(e, 120), mut small)?
         let next: std.bytes.Bytes = std.bytes.Bytes.new()
