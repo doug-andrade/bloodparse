@@ -3,6 +3,13 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.1.2 - 2026-12-30
+
+### Fixed
+- With an OCR server and no `--num-workers`, 0.1.1 could lose pages when the server refused requests because too many came at once,
+  most of all with status 529 (overloaded). Now a page that the server refuses while there are more at once than at first is sent again,
+  and the number stays at the first one for the rest of the run
+
 ## 0.1.1 - 2026-12-30
 
 ### Added
