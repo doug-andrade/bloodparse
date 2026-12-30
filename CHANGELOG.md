@@ -16,6 +16,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   links, notes and comments are kept. A report of 2.9 MB takes 0.02 seconds in place of 7, and 12 MB in place of 237.
   `--office-reader libreoffice` gives what it gave before
 
+### Fixed
+- Ticked and empty boxes of older forms in Word files, and what was chosen from a list, no longer vanish from Markdown and text where the
+  program that saved the file also marked an empty text for them
+
 ## 0.1.2 - 2026-12-30
 
 ### Fixed

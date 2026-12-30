@@ -323,7 +323,7 @@ test "pictures, text boxes and forms of a .doc file" {
     data.append_copy(one_after_another([made32([90]), made16([68]), Vec.filled(62, 0), made32([0xFFFF_FFFF]), made16([0x65, 0, 0]), made_counted("Box", true), made16([1])]))
     let text: Vec<(str, Vec<u8>)> = [
         ("a", plain.clone()), ("\u{1}", b"\x03\x6A\x00\x00\x00\x00\x55\x08\x01".to_vec()), ("b\r", plain.clone()), ("\u{8}", sign.clone()), ("c\r", plain.clone()), ("\u{13}", sign.clone()), (" FORMCHECKBOX ", plain.clone())
-        ("\u{1}", b"\x03\x6A\xC8\x00\x00\x00\x06\x08\x01\x55\x08\x01".to_vec()), ("\u{15}", sign), (" yes\r", plain.clone()), ("boxed\r\r", plain)
+        ("\u{1}", b"\x03\x6A\xC8\x00\x00\x00\x06\x08\x01\x55\x08\x01".to_vec()), ("\u{14}\u{15}", sign), (" yes\r", plain.clone()), ("boxed\r\r", plain)
     ]
     let anchor: Vec<u8> = Vec.filled(26, 0)
     put_at32(mut anchor, 0, 1026)
@@ -331,8 +331,8 @@ test "pictures, text boxes and forms of a .doc file" {
     put_at32(mut box, 14, 1026)
     let page = made_shape_part(15, 0xF002, made_shape_part(15, 0xF003, one_after_another([made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1024, 5]))), made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1026, 0])))])))
     let m = MadeDoc {
-        text, data, lens: [29, 0, 0, 0, 0, 0, 7]
-        parts: [(40, one_after_another([made32([4, 29]), anchor])), (50, one_after_another([made_shape_part(15, 0xF000, []), [0], page])), (56, one_after_another([made32([0, 7]), box]))]
+        text, data, lens: [30, 0, 0, 0, 0, 0, 7]
+        parts: [(40, one_after_another([made32([4, 30]), anchor])), (50, one_after_another([made_shape_part(15, 0xF000, []), [0], page])), (56, one_after_another([made32([0, 7]), box]))]
     }
     assert doc_markdown(m) == "ab\n\n*Picture: A ct*\n\nc\n\nboxed\n\n☒ yes\n"
 }
@@ -352,4 +352,51 @@ test "a .doc file that isn't read here" {
     put_at32(mut d, 512 * 3 + 0x9E + 8 * 3, 99_999)
     let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions {})
     assert r is .Err(_)
+}
+
+test "a row of a .doc file whose shape is elsewhere" {
+    let cell = b"\x16\x24\x01".to_vec()
+    let shape = made_row(false, [0, 1000, 2000, 3000], [])
+    let away = one_after_another([b"\x16\x24\x01\x17\x24\x01\x6B\x64".to_vec(), made32([0])])
+    let wide = made_row(false, [0, 2000, 3000], [])
+    let m = MadeDoc {
+        text: [("a\u{7}b\u{7}c\u{7}\u{7}both\u{7}d\u{7}\u{7}", no_change())]
+        paragraphs: [(0, cell.clone()), (0, cell.clone()), (0, cell.clone()), (0, shape), (0, cell.clone()), (0, cell), (0, away)]
+        data: one_after_another([made16([wide.len()]), wide])
+    }
+    assert doc_markdown(m) == "| a | b | c |\n|---|---|---|\n| both |  | d |\n"
+}
+
+test "text boxes of a .doc file within each other" {
+    // each box has the mark of the next one in its text
+    let count: u64 = 300
+    let marks: Vec<u64> = [0]
+    let anchors: Vec<u8> = []
+    let shapes: Vec<Vec<u8>> = []
+    let ends: Vec<u64> = [0]
+    let boxes: Vec<u8> = []
+    let words = ""
+    for k in 0..count {
+        if k > 0 { marks.push(2 + 2 * (k - 1)) }
+        let anchor: Vec<u8> = Vec.filled(26, 0)
+        put_at32(mut anchor, 0, 1026 + k)
+        anchors.append_copy(anchor)
+        shapes.push(made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1026 + k, 0]))))
+        ends.push(2 * (k + 1))
+        let box: Vec<u8> = Vec.filled(22, 0)
+        put_at32(mut box, 14, 1026 + k)
+        boxes.append_copy(box)
+        words.push("\u{8}x")
+    }
+    marks.push(2 + 2 * count)
+    let page = made_shape_part(15, 0xF002, one_after_another(shapes))
+    let m = MadeDoc {
+        text: [("\u{8}\r$words", b"\x55\x08\x01".to_vec())]
+        lens: [2, 0, 0, 0, 0, 0, 2 * count]
+        parts: [(40, one_after_another([made32(marks), anchors])), (50, one_after_another([made_shape_part(15, 0xF000, []), [0], page])), (56, one_after_another([made32(ends), boxes]))]
+    }
+    let boxed = doc_markdown(m)
+    assert boxed.starts_with("x")
+    // thousands of them would need too much of the stack
+    assert boxed.split("x").len() < 100
 }

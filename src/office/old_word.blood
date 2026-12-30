@@ -567,7 +567,7 @@ priv fn DocReader.change_paragraph(mut r: DocReader, mut p: DocParagraph, g: [u8
             0x6649 => p.depth = .Some(if le32(g, s.at) > 1000 { 1 } else { le32(g, s.at) })
             0x244B => p.inner_cell = v != 0
             0x244C => p.inner_row_end = v != 0
-            0x6645 | 0x6646 => {
+            0x6645 | 0x6646 | 0x646B => {
                 // more of them than fit here
                 let at = le32(g, s.at)
                 if outer && holds(data, at, 2) && holds(data, at + 2, le16(data, at)) { r.change_paragraph(mut p, data[at + 2..at + 2 + le16(data, at)], data, false)? }
@@ -1037,6 +1037,8 @@ priv fn DocReader.take_sign(mut r: DocReader, d: [u8], data: [u8], c: u32, cp: u
             let .Some(id) = r.anchors.get_cloned(cp) else { return }
             for k in r.groups.remove(id) ?? [] {
                 if r.boxes.remove(k) is .Some(s) {
+                    // a box may lie in the text of another one
+                    if r.w.stories.len() > 2 * MOST_NESTED { continue }
                     let story = r.read_story(d, data, s, .Box)?
                     r.w.place_story(.Box, story)?
                     continue
