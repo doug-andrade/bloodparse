@@ -284,10 +284,12 @@ one it is only the beginning (`request_pace.blood`):
 
 - **It doubles, up to 32,** after a round of pages (at least three) that took at most 1.5 times as long as with the first
   number, by the middle one, and none over 15 seconds.
-- **It goes back to half,** never below the first number, when pages take over 1.75 times as long, or one is refused
-  (such as with status 429 or 503), dropped or timed out. It doesn't grow past that again in the run, in later files too.
-- **A page that was refused while there were more than the first number** is sent again after about the time of a page, and
-  still gets its ten attempts then. So a server can see more requests than LiteParse sends, up to eleven for a page.
+- **It goes back to half,** never below the first number, when pages take over 1.75 times as long, and doesn't grow past that
+  again in the run, in later files too. When the server refuses a page (status 429, or 500 and more), drops it or times out, it
+  goes back to the first number for good.
+- **A page that failed like that while there were more than the first number** is sent again once fewer than that are on their way,
+  and has all its attempts then. That goes for statuses such as 529 (overloaded) too, for which LiteParse sends a page once. So a
+  server can see more requests than LiteParse sends, up to eleven for a page.
 - **Pictures and requests together take no more memory** than LiteParse's way with its number, which kept each picture and
   its copies until the answer. That can hold the number under 32: dense scans get about 5 to 8 at once on 4 cores, pages with
   little on them all 32.
