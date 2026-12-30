@@ -9,6 +9,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `brew install` no longer asks for a current Xcode on a Mac
 - `install.sh` puts the old installation back when an update is interrupted between moving it away and moving the new one in
 
+### Added
+- Excel files whose formulas have no saved results, as scripts write them: common formulas, such as SUM, IF and VLOOKUP, are worked
+  out without LibreOffice. A file with any other formula still goes to LibreOffice
+
 ## 0.1.0 - 2026-12-29
 The first version, with the behaviour of LiteParse 2.26.0. [ROADMAP.md](ROADMAP.md) has what is missing.
 

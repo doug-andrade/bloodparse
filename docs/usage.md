@@ -33,8 +33,13 @@ in the system's own short format, which come out as 2026-03-04. Links, comments,
 Hidden sheets, rows and columns are left out, with a note that says so; `--include-hidden` reads them. Headers and footers for
 printing are left out.
 
-Files written by a program other than a spreadsheet, such as a script, often have formulas without results. If LibreOffice is
-installed, it reads them, as it works the results out. If not, the formulas themselves are shown, with a message that says so.
+Files written by a program other than a spreadsheet, such as a script, often have formulas without results. bloodparse works them
+out itself if it understands every one of them: `+ - * / ^ & %` and comparisons, cells and ranges of any sheet, and SUM, AVERAGE,
+MIN, MAX, COUNT, COUNTA, SUMIF, COUNTIF, SUMPRODUCT, ROUND, ABS, INT, MOD, IF, IFERROR, AND, OR, NOT, CONCATENATE, CONCAT, LEFT,
+RIGHT, MID, LEN, UPPER, LOWER, TRIM, INDEX, and VLOOKUP and MATCH for exact matches. It never guesses. With any other function,
+with a name, or where Excel and LibreOffice give different results, LibreOffice reads the file, as it works the results out. That
+is also so for a total without a number format over cells with a currency, a date or a percentage: give the total a format of its own.
+If LibreOffice isn't installed, the formulas themselves are shown then, with a message that says so.
 
 ### PowerPoint
 Each slide is a page. Its title is a heading; a slide without one is called "Slide 7" in Markdown. Then come its texts, from the
