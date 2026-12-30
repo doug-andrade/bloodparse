@@ -143,6 +143,12 @@ Done when `.txt` and `.json` match `fixtures/expected`, or each difference is ex
       real scans went from 213 to 175 MiB (LiteParse 187), Apple's 10-K as Markdown from 51 to 47 (50), 11 documents in one
       run from 107 to 96 (98) and a volume of the CFR from 359 to 275 (296). That takes 1 to 3% more time for Markdown of the
       11 documents and of a file of 13 MB, and none that could be measured for the others
+- [x] Less memory while an OCR server reads, with the output unchanged. A page's picture and PNG are let go of once its
+      request is written, the request isn't copied for each attempt, and PDFium draws into the picture that is sent, where
+      a copy was made. With more than one request at once, the next page is drawn while the server reads. A made-up scan
+      of 30 pages, with a server that takes half a second a page, went from 79-83 to 58-59 MiB with 3 requests at once and
+      from 46-48 to 36-37 MiB with one; 300 pages with 32 at once went from 620 to 223 MiB. With 3 at once the 30 pages took
+      5.7 s in place of 6.1
 - [x] A run no longer waits for hours for an OCR server that is down: once the server has refused every connection for five
       minutes, the pages left are sent once instead of ten times. A scan of 100 pages fails after 312 seconds, not 2,291;
       one of 12 pages takes the same 270 as before. Any answer, error or dropped connection in the run turns this off;

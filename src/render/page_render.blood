@@ -142,13 +142,20 @@ pub fn render_page(page: PageH, dpi: f32, form: Option<FormEnvironment>) -> Page
     let scale = dpi / 72.0 * page_user_unit(page)
     let width = (Pdfium.width(page) * scale).round().to_i32()
     let height = (Pdfium.height(page) * scale).round().to_i32()
-    let .Some(bitmap) = Pdfium.create_bitmap(width, height, FORMAT_BGRA, .None, 0) else { fail .Pdf(.OperationFailed) }
+    if width <= 0 || height <= 0 { fail .Pdf(.OperationFailed) }
+    // white. PDFium draws right into it, as its own bitmap and a copy of that would take twice the memory
+    let size = width.to_u64() * height.to_u64() * 4
+    // PDFium's own limit for a picture, without which a page that says it is huge would take all memory
+    if size > std.i32.MAX.to_u64() { fail .Pdf(.OperationFailed) }
+    let data = Vec.filled(size, 255u8)
+    let .Some(bitmap) = Pdfium.create_bitmap(width, height, FORMAT_BGRA, mut data, width * 4) else { fail .Pdf(.OperationFailed) }
     defer Pdfium.close_bitmap(bitmap)
-    let _ = Pdfium.fill_bitmap(bitmap, 0, 0, width, height, 0xFFFFFFFF)
     Pdfium.render(bitmap, page, 0, 0, width, height, 0, RENDER_FLAGS)
     if form is .Some(f) { f.draw(page, bitmap, width, height) }
-    let .Some(pixels) = read_bitmap(bitmap) else { fail .Pdf(.OperationFailed) }
-    pixels
+    let .Some(drawn) = Pdfium.bitmap_buffer(bitmap) else { fail .Pdf(.OperationFailed) }
+    // Blood doesn't know that PDFium has changed `data`. A copy onto itself tells it, so that nobody gets a white page.
+    let _ = Pdfium.copy_memory(mut data, drawn, size)
+    PageBitmap { data, width: width.to_u32(), height: height.to_u32() }
 }
 
 /// Renders the page for OCR, at a lower resolution than asked for where it would get too large.

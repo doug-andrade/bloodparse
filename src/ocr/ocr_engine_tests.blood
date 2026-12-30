@@ -36,7 +36,7 @@ priv fn picture(i: u64, dpi: f32) -> OcrPage {
 /// Reads `count` pictures, two at a time, and merges the outcomes into `pages`.
 priv fn read_and_merge(mut pages: Vec<Page>, count: u64, fail_fatal: bool) needs { OcrEngine, std.tasks.Tasks, std.sys.Stdio } fails { ParseError } {
     let sent: u64 = 0
-    let outcomes = run_ocr(2, { can_send =>
+    let outcomes = run_ocr(2, 0, { can_send =>
         if can_send { sent += 1 }
         if !can_send || sent > count { .Ok(.None) } else { .Ok(.Some(picture(sent - 1, 72.0))) }
     })?
@@ -76,7 +76,7 @@ test "a failure of OCR leaves the text of the pages" {
 test "outcomes come in the order that pages were sent" {
     provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.ReverseLatency } {
         let sent: u64 = 0
-        let outcomes = run_ocr(2, { can_send =>
+        let outcomes = run_ocr(2, 0, { can_send =>
             if can_send { sent += 1 }
             if !can_send || sent > 5 { .Ok(.None) } else { .Ok(.Some(picture(sent - 1, 72.0 + (sent - 1).to_f32() * 4.0))) }
         })?
@@ -92,7 +92,7 @@ test "a page that can't be rendered stops the others" {
     provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.ReverseLatency } {
         let sent: u64 = 0
         let start = std.sys.Clock.now()
-        let result = try run_ocr(4, { can_send =>
+        let result = try run_ocr(4, 0, { can_send =>
             if can_send { sent += 1 }
             // the first page would take over 8 minutes
             if sent > 1 { .Err(ParseError.Pdf(.PageNotFound)) } else { .Ok(.Some(picture(0, -100000.0))) }
@@ -136,7 +136,7 @@ priv fn count_kept(workers: u64, sent_before_stop: Option<u64>) -> KeptCounts ne
     let counts: std.sync.Shared<std.sync.Mutex<KeptCounts>> = std.sync.Shared.new_mutex<KeptCounts>(KeptCounts {})
     provide { OcrEngine.Counted(counts.share()) } {
         let sent: u64 = 0
-        let result = try run_ocr(workers, { can_send =>
+        let result = try run_ocr(workers, 0, { can_send =>
             if can_send { sent += 1 }
             if sent_before_stop is .Some(n) && sent > n { .Err(ParseError.Pdf(.PageNotFound)) }
             else if !can_send || sent > 20 { .Ok(.None) }
@@ -165,6 +165,56 @@ test "what is kept serves one page at a time and is closed" {
             let c = count_kept(4, .Some(sent))
             assert c.pages.len() <= 4 && c.closed.len() == c.pages.len() && c.mistakes == 0
         }
+    }
+}
+
+/// How many pages were read, are being read, and were at most read at once.
+@derive(Copy, std.Default)
+priv struct Reading { done: u64 = 0, now: u64 = 0, most: u64 = 0 }
+
+/// Takes 20 ms a page.
+layer OcrEngine.Slow(move reading: std.sync.Shared<std.sync.Mutex<Reading>>): OcrEngine needs { std.tasks.Tasks } {
+    fn recognize(_image: OcrPixels, _options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
+        std.sync.Shared.with_mutex<Reading, ()>(reading, |mut r: Reading| {
+            r.now += 1
+            r.most = std.num.max(r.most, r.now)
+        })
+        let _ = try std.tasks.sleep(std.time.millis(20))
+        std.sync.Shared.with_mutex<Reading, ()>(reading, |mut r: Reading| {
+            r.now -= 1
+            r.done += 1
+        })
+        []
+    }
+}
+
+/// The most pages that were read at once, and the most that were drawn and not read yet, of 12.
+priv fn drawn_and_read(workers: u64, ahead: u64) -> (u64, u64) needs { std.tasks.Tasks } {
+    let reading: std.sync.Shared<std.sync.Mutex<Reading>> = std.sync.Shared.new_mutex<Reading>(Reading {})
+    let (sent, unread): (u64, u64) = (0, 0)
+    provide { OcrEngine.Slow(reading.share()) } {
+        let result = try run_ocr(workers, ahead, { can_send =>
+            if !can_send || sent == 12 { .Ok(.None) } else {
+                sent += 1
+                let done = std.sync.Shared.with_mutex<Reading, u64>(reading, |mut r: Reading| r.done)
+                unread = std.num.max(unread, sent - done)
+                .Ok(.Some(picture(sent - 1, 72.0)))
+            }
+        })
+        assert result.is_ok()
+        if result is .Ok(outcomes) { assert outcomes.len() == 12 && (outcomes.all { o => o.error.is_none() }) }
+    }
+    let most = std.sync.Shared.with_mutex<Reading, u64>(reading, |mut r: Reading| r.most)
+    std.sync.Shared.release_mutex(move reading)
+    (most, unread)
+}
+
+test "a page is drawn ahead only where asked for, and no more are read at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert drawn_and_read(1, 0) == (1, 1)
+        assert drawn_and_read(1, 1) == (1, 2)
+        let (most, unread) = drawn_and_read(3, 1)
+        assert most <= 3 && unread <= 4
     }
 }
 

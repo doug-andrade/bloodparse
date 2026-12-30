@@ -31,6 +31,10 @@ pub shareable service OcrEngine {
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure };
     /// The same, for a caller that has more pages: what takes long to start may stay in `kept` for its next call.
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } { OcrEngine.recognize(image, options)? }
+    /// The same for the last use of a picture, which the engine can let go of before it is done.
+    fn recognize_last(move image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } { OcrEngine.recognize_next(image, options, mut kept)? }
+    /// Whether it mostly waits for another computer. The next picture is drawn meanwhile, and none is kept while it waits.
+    fn waits_elsewhere() -> bool { false }
     /// Closes what is in `kept`. The caller of `recognize_next` calls it after the last page, also when one failed.
     fn close_kept(mut _kept: OcrKept) {}
 }
@@ -91,13 +95,13 @@ struct OcrPage {
 }
 
 /// Has the engine read the pages that `next` gives, at most `workers` at once. `next` answers `.None` after the last
-/// one. A page is only rendered when it can be sent right away, always by the calling thread, as PDFium allows no
-/// other. The outcomes are in the order the pages were sent, whichever was read first. A page the engine fails on
-/// doesn't stop the others.
+/// one. A page is rendered when it can be sent right away, or when at most `ahead` pictures then wait for that, always by
+/// the calling thread, as PDFium allows no other. The outcomes are in the order the pages were sent, whichever was read
+/// first. A page the engine fails on doesn't stop the others.
 /// Before each wait for an answer, `next` is called with false: it must give no page then, but can use the time.
 /// Inlined, as Blood otherwise refuses a `next` that uses PDFium: it can't tell that no task runs it.
 @inline
-fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
+fn run_ocr(workers: u64, ahead: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) -> Vec<PageOcrOutcome> needs { OcrEngine, std.tasks.Tasks } fails { ParseError } {
     let jobs: std.sync.Channel<OcrJob> = std.sync.Channel.unbounded<OcrJob>()
     defer { jobs.release() }
     let finished: std.sync.Channel<OcrAnswer> = std.sync.Channel.unbounded<OcrAnswer>()
@@ -113,7 +117,7 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
                 record_answer(mut outcomes, move a)
                 running -= 1
             }
-            let can_send = more && running < workers
+            let can_send = more && running < workers + ahead
             let found = match move next(can_send) {
                 .Ok(p) => p
                 .Err(e) => {
@@ -135,7 +139,7 @@ fn run_ocr(workers: u64, next: (bool) -> Result<Option<OcrPage>, ParseError>) ->
             let _ = jobs.send(OcrJob { order: outcomes.len(), image: page.image, options: page.options, clear: page.clear })
             outcomes.push(page.outcome)
             running += 1
-            if tasks.len_linear() < running {
+            if tasks.len_linear() < std.num.min(running, workers) {
                 let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_jobs(jobs, finished) }
                 tasks.push_linear(move t)
             }
@@ -175,11 +179,11 @@ priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngi
         if c.alone { return OcrAnswer { order: j.order, read: .Ok([]), kept: true } }
         if c.masked { mask_native_text(mut j.image, c.page) }
         j.options.native_text = true
-        let read = try OcrEngine.recognize_next(j.image, j.options, mut kept)
+        let read = try OcrEngine.recognize_last(move j.image, j.options, mut kept)
         if read is .Ok(all) { read = .Ok(all.filter { r => adds_to_clear_text(r) }) }
         return OcrAnswer { order: j.order, read, kept: true }
     }
-    OcrAnswer { order: j.order, read: try OcrEngine.recognize_next(j.image, j.options, mut kept) }
+    OcrAnswer { order: j.order, read: try OcrEngine.recognize_last(move j.image, j.options, mut kept) }
 }
 
 /// Reads the pages of the PDF that need OCR. `pages` are the same pages as they were extracted, and
@@ -195,7 +199,10 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
     let most = std.tasks.Tasks.carrier_limit() / (2 + config.ocr_hedge_delays_ms.len())
     let workers = std.num.max(std.num.min(config.ocr_workers(std.tasks.Tasks.width()), most), 1u64)
     let at: u64 = 0
-    run_ocr(workers) { can_send =>
+    // The next picture is ready when an answer comes. Not with a table model, whose pictures are drawn between these: what
+    // PDFium drew before changes a picture a little. And not with one worker, as that would take more memory.
+    let ahead: u64 = if OcrEngine.waits_elsewhere() && inputs.is_empty() && workers > 1 { 1 } else { 0 }
+    run_ocr(workers, ahead) { can_send =>
         if can_send {
             try next_ocr_page(input, pages, mut at, flattened, known, config, options)
         } else { try add_passed_pictures(input, pages, at, config, mut inputs) }
