@@ -22,6 +22,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The package for the browser reads PDFs with bloodparse's own reader by default, with the same output: in Node the 11 PDFs of the
   benchmark take 27 to 57% of the processor time to plain text, and 500 other real files 59% (72% to Markdown). Small files that our
   reader has to leave to PDFium take about 5% longer. `pdfReader: "pdfium"` goes back to PDFium
+- The package for the browser needs less memory for long documents, as it no longer holds the whole answer twice: the module takes
+  239 MB in place of 315 for a volume of the Code of Federal Regulations to Markdown with PDFium, and the same with our reader
 
 ### Speed
 - Pages with dense charts and maps take about half the processor time to Markdown: one paper went from 22.3 to 11.6 seconds, another from

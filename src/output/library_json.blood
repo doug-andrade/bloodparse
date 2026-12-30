@@ -145,6 +145,13 @@ fn library_screenshot(s: Screenshot, mut files: Vec<u8>) -> LibraryScreenshot {
 
 /// The result as a caller gets it. The bytes of its pictures go to `files`.
 fn library_result(r: ParseResult, c: LiteParseConfig, mut files: Vec<u8>) -> LibraryResult {
+    let out = library_result_without_pages(r, c, mut files)
+    out.pages = r.pages.map { p => library_page(p, c) }
+    out
+}
+
+/// The same with `pages` empty, for who gives them one at a time.
+fn library_result_without_pages(r: ParseResult, c: LiteParseConfig, mut files: Vec<u8>) -> LibraryResult {
     let images: Vec<LibraryImage> = []
     for i in r.images {
         files.push_bytes(i.bytes)
@@ -166,7 +173,7 @@ fn library_result(r: ParseResult, c: LiteParseConfig, mut files: Vec<u8>) -> Lib
     for s in r.screenshots { screenshots.push(library_screenshot(s, mut files)) }
     LibraryResult {
         total_pages: r.total_pages
-        pages: r.pages.map { p => library_page(p, c) }
+        pages: []
         text: if c.output_format == .Markdown { r.markdown.clone() } else { std.text.join(r.pages.map { p => p.text.clone() }, "\n\n") }
         outline: r.outline.clone()
         page_errors: r.page_errors.map { e => LibraryPageError { page_num: e.page_number, message: e.message.clone() } }
