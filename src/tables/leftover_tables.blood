@@ -394,8 +394,8 @@ priv fn has_text_beside(page: WholePage, r: TextReading) -> bool {
     false
 }
 
-/// A line of text on one side of a table: its height, its words, and whether a cell starts with it.
-priv struct LineBeside { mid: f32, words: Vec<u64>, is_first: bool }
+/// A line of text on one side of a table: its height, its words, whether a cell starts with it, and whether it goes over several columns.
+priv struct LineBeside { mid: f32, words: Vec<u64>, is_first: bool, is_over: bool }
 
 /// Whether the cells in columns `from` to `to` are lines of one text: most are as long as any and go on in the next one, and hardly any has
 /// a wide space. In a table few lines go over the spaces between its columns. In a single column the text also has to go on from row to row.
@@ -408,11 +408,16 @@ priv fn is_running_side(page: WholePage, r: TextReading, from: u64, to: u64) -> 
         for n in 0..c.lines.len() {
             let box = box_of_words(page.words, c.lines[n])
             let mid = (box.top + box.bottom) / 2.0
-            if lines.find_index({ o => (o.mid - mid).abs() < 0.4 * r.high }) is .Some(k) { lines[k].words.append_copy(c.lines[n]) } else { lines.push(LineBeside { mid, words: c.lines[n].clone(), is_first: n == 0 }) }
+            if lines.find_index({ o => (o.mid - mid).abs() < 0.4 * r.high }) is .Some(k) {
+                lines[k].words.append_copy(c.lines[n])
+                if c.from < c.to { lines[k].is_over = true }
+            } else { lines.push(LineBeside { mid, words: c.lines[n].clone(), is_first: n == 0, is_over: c.from < c.to }) }
         }
     } }
     // a cell over two columns may have a few lines
     if lines.len() < LEAST_SIDE_LINES || (from < to && lines.len() < LEAST_WIDE_SIDE_LINES) { return false }
+    // a number and a long text beside it are two columns, not one text over both
+    if from < to && 4 * lines.count({ l => l.is_over }) < lines.len() { return false }
     lines.sort_by { a, b => total_cmp(a.mid, b.mid) }
     // the letters of a chart may be smaller
     let own: Vec<u64> = []

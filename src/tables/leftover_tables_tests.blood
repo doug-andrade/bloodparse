@@ -345,3 +345,12 @@ test "long cells of a table, each of which ends with its row, are no text beside
     ])
     assert !has_text_beside(page, r)
 }
+
+test "numbers and long descriptions in two columns of a table are no text beside its last column" {
+    let (page, r) = reading_of(3, [
+        [(0, 0, 9.0, [(100.0, 60.0, 68.0, "1.")]), (1, 1, 9.0, [(100.0, 90.0, 372.0, "The Supplier shall deliver the goods to the place that is named by the"), (110.5, 90.0, 374.0, "Buyer within the time that both parties have agreed on in writing and all"), (121.0, 90.0, 370.0, "records of the service are kept for at least five years and shown to the"), (131.5, 90.0, 250.0, "auditor of the Buyer when asked for.")]), (2, 2, 9.0, [(100.0, 440.0, 475.0, "Supplier")])]
+        [(0, 0, 9.0, [(148.0, 60.0, 68.0, "2.")]), (1, 1, 9.0, [(148.0, 90.0, 372.0, "The Supplier shall deliver the goods to the place that is named by the"), (158.5, 90.0, 374.0, "Buyer within the time that both parties have agreed on in writing and all"), (169.0, 90.0, 370.0, "records of the service are kept for at least five years and shown to the"), (179.5, 90.0, 250.0, "auditor of the Buyer when asked for.")]), (2, 2, 9.0, [(148.0, 440.0, 475.0, "Buyer")])]
+        [(0, 0, 9.0, [(196.0, 60.0, 68.0, "3.")]), (1, 1, 9.0, [(196.0, 90.0, 372.0, "The Supplier shall deliver the goods to the place that is named by the"), (206.5, 90.0, 374.0, "Buyer within the time that both parties have agreed on in writing and all"), (217.0, 90.0, 370.0, "records of the service are kept for at least five years and shown to the"), (227.5, 90.0, 250.0, "auditor of the Buyer when asked for.")]), (2, 2, 9.0, [(196.0, 440.0, 475.0, "Lessor")])]
+    ])
+    assert !has_text_beside(page, r)
+}
