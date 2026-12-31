@@ -62,7 +62,13 @@ priv struct ReadWarning { page_num: Option<u64> = .None, message: str }
 @derive(std.Json)
 priv struct ReadDocument { total_pages: u64, pages: Vec<ReadPage>, warnings: Vec<ReadWarning>, notes: Option<Vec<str>> = .None }
 @derive(Copy, std.Json)
-priv struct PageNeed { page_number: u64, needs_ocr: bool }
+priv struct PageNeed { page_number: u64, needs_ocr: bool, is_garbled: bool, full_page_image: bool, largest_image_coverage: f32 }
+
+/// From this share of the page on, a picture is taken for more than a figure, such as a scan with a printed line above it.
+priv const LARGE_PICTURE: f32 = 0.25
+
+/// Whether only OCR reads what the page says, and not just the words in its figures.
+priv fn PageNeed.is_scan(n: PageNeed) -> bool { n.needs_ocr && (n.is_garbled || n.full_page_image || n.largest_image_coverage >= LARGE_PICTURE) }
 @derive(Copy, std.Json)
 priv struct PageShot { width: u64, height: u64, size: u64 }
 @derive(std.Json)
@@ -243,8 +249,7 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     } else if config.max_pages == MOST_PAGES && total > MOST_PAGES {
         out.notes.push("Only the first $MOST_PAGES of $total pages were read. For others, give \"pages\", such as \"${MOST_PAGES + 1}-${std.num.min(total, 2 * MOST_PAGES)}\".")
     }
-    // the words of the command line name an option that an agent can't give
-    for n in said { out.notes.push("Note: ${n.replace(" (--include-hidden shows them)", ", and this server can't show them")}.") }
+    for n in said { out.notes.push("Note: ${for_agent(n)}.") }
     warnings.append_move(r.scans.warnings.clone())
     out.add_warnings(warnings)
     // without scans the same pages always give the same text
@@ -257,6 +262,43 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     r.last = out.clone()
     out
 }
+
+/// A document as a search over many reads it: without OCR, which would take minutes for a folder of scans.
+struct QuickText {
+    text: DocumentText
+    /// How many of its pages only OCR could read well.
+    scanned_pages: u64 = 0
+    /// Whether other pages have figures that may hold words.
+    has_figures: bool = false
+}
+
+/// Leaves alone what is kept of the document that was last read.
+fn DocumentReader.quick_text(mut r: DocumentReader, file: str, stop: std.sync.Atomic<u32>) -> QuickText needs { std.sys.Process } fails { NotReadable } {
+    let of_pdf = is_pdf(file)
+    let config = r.config(.None)
+    config.ocr_enabled = false
+    config.pages_unused = of_pdf
+    config.include_complexity = of_pdf
+    config.max_pages = if of_pdf { MOST_PAGES } else { std.u32.MAX.to_u64() }
+    let (json, _) = r.ask(config, Request { op: "parse", path: .Some(file.clone()), text_items_apart: true, with_notes: true }, stop)?
+    let ReadDocument { total_pages, pages, notes, .. } = result_in<ReadDocument>(json)?
+    // OCR can add text to a PDF, so that a later place is elsewhere once it is read with it
+    let out = QuickText { text: DocumentText { total_pages, has_starts: !of_pdf } }
+    for p in pages {
+        out.text.add_page(p.page_num, p.markdown, total_pages <= 1)
+        if p.complexity is .Some(c) {
+            if c.is_scan() { out.scanned_pages += 1 } else if c.needs_ocr { out.has_figures = true }
+        }
+    }
+    // letters can be drawn as shapes too
+    if of_pdf && out.has_figures && (pages.all { p => p.markdown.trim().is_empty() }) { out.scanned_pages = pages.len() }
+    if of_pdf && total_pages > MOST_PAGES { out.text.notes.push("only the first $MOST_PAGES of $total_pages pages were searched") }
+    if notes is .Some(said) { for n in said { out.text.notes.push(for_agent(n)) } }
+    out
+}
+
+/// The words of the command line name an option that an agent can't give.
+priv fn for_agent(note: str) -> str { note.replace(" (--include-hidden shows them)", ", and this server can't show them") }
 
 /// Sharp enough to read small print, and few bytes.
 priv const IMAGE_DPI: f32 = 120.0

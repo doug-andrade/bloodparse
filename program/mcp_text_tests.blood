@@ -96,7 +96,7 @@ test "words that go on in the next lines are found where they begin, once" {
     let found = find_words(d, "--OCR-language fra reads French", .None)?
     assert found == "Found in 1 place:\n- page 1, start ${d.text.find("the file")?}: Alpha one. the file. **--ocr-language** fra reads French"
     // once over the lines, and in each line once
-    assert find_words(d, "fra reads", .None)?.starts_with("Found in 2 places:")
+    assert find_words(d, "fra reads", .None)?.starts_with("Found in 2 places, 3 times in all:")
     assert find_words(d, "french fra", .None)?.starts_with("Found in 1 place:\n- page 2, ")
     assert find_words(d, "Alpha fra", .None)? == "Nothing found."
     d.add_page(3, "a\nb\nc\nd", false)
@@ -137,4 +137,11 @@ test "what is found is shown with every sign that the document has" {
         assert found.starts_with("Found in 1 place:") && found.ends_with(": ${lines[i]}")
     }
     assert find_words(d, "holds 2023 was", .None)?.ends_with(": ${lines[0]} ${lines[1]}")
+}
+
+test "a line with the words more than once is one place, and the times are said" {
+    let d = DocumentText {}
+    d.add_page(1, "rent and rent, RENT\n\nno rent", true)
+    assert find_words(d, "rent", .None)?.starts_with("Found in 2 places, 4 times in all:")
+    assert find_words(d, "no rent", .None)?.starts_with("Found in 1 place:")
 }

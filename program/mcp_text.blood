@@ -12,6 +12,8 @@ struct DocumentText {
     pages: Vec<PageStart> = []
     /// Those of the document, also the ones that weren't read.
     total_pages: u64 = 0
+    /// Whether a place in `text` is the same in what `read_document` gives.
+    has_starts: bool = true
     /// What the agent should know about it, such as pages that weren't read.
     notes: Vec<str> = []
 }
@@ -164,17 +166,21 @@ priv fn next_boundary(s: str, at: u64) -> u64 {
     out
 }
 
+/// The lines of a document with some words, and the first of them as they are shown. `times` also counts the words again where a line
+/// has them more than once.
+struct FoundPlaces { count: u64 = 0, times: u64 = 0, shown: Vec<str> = [] }
+
 /// The lines with `words`, whatever the case, each with its page and where `read_document` can go on reading. In Markdown a paragraph
 /// is one line, but its rest can be on the next page or in the next column. So words that go on in the lines below are found too.
-/// `pages` are those that `d` was read with: a place counts from the first of them.
-fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { NotReadable } {
+/// `most` are shown.
+fn find_places(d: DocumentText, words: str, most: u64) -> FoundPlaces fails { NotReadable } {
     // the server itself searches, and each line is compared with as much text as the words have
     if words.len() > MOST_QUERY { fail NotReadable { why: "\"query\" is too long: it has ${words.len()} bytes, and $MOST_QUERY are the most" } }
     let wanted = plain_line(words, true)
     if wanted.is_empty() { fail NotReadable { why: "\"query\" has no words to look for" } }
     let many_words = wanted.contains(" ")
     let lines: Vec<str> = []
-    let found: u64 = 0
+    let (found, times) = (0u64, 0u64)
     let at: u64 = 0
     // the lines before, as many as the words can begin in
     let before: Vec<LineAt> = []
@@ -201,14 +207,20 @@ fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { No
             // what begins there and is found before the last line goes on in it
             if (try std.text.find_from(text, wanted, first)) is .Ok(place) && place < last {
                 found += 1
-                if found <= MOST_FOUND {
+                times += 1
+                if found <= most {
                     lines.push(found_place(d, all, place, wanted.len()))
                 }
             }
         }
         if (try plain.find(wanted)) is .Ok(place) {
             found += 1
-            if found <= MOST_FOUND { lines.push(found_place(d, [here], place, wanted.len())) }
+            if found <= most { lines.push(found_place(d, [here], place, wanted.len())) }
+            let next = place
+            loop {
+                times += 1
+                next = std.text.find_from(plain, wanted, next + wanted.len()) catch { _ => break }
+            }
         }
         if !many_words { continue }
         before.push(here)
@@ -223,7 +235,20 @@ fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { No
         tail.push(plain)
         if tail.len() >= wanted.len() { tail = tail[next_boundary(tail, tail.len() + 1 - wanted.len())..].clone() }
     }
-    let head = if found == 0 { "Nothing found." } else if found == 1 { "Found in 1 place:" } else { "Found in $found places:" }
+    FoundPlaces { count: found, times, shown: lines }
+}
+
+/// Such as "3 places, 7 times in all".
+fn FoundPlaces.said(f: FoundPlaces) -> str {
+    let places = if f.count == 1 { "1 place" } else { "${f.count} places" }
+    if f.times > f.count { "$places, ${f.times} times in all" } else { places }
+}
+
+/// What `search_document` answers. `pages` are those that `d` was read with: a place counts from the first of them.
+fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { NotReadable } {
+    let places = find_places(d, words, MOST_FOUND)?
+    let head = if places.count == 0 { "Nothing found." } else { "Found in ${places.said()}:" }
+    let FoundPlaces { count: found, shown: lines, .. } = move places
     if found > MOST_FOUND { lines.push("Only the first $MOST_FOUND are shown.") }
     if found > 0 && pages is .Some(p) { lines.push("Each \"start\" counts only with \"pages\": \"$p\" in read_document too.") }
     if d.pages.len() > 1 && d.pages.len() == d.total_pages { lines.push("All ${d.total_pages} pages were searched.") }
@@ -251,6 +276,7 @@ priv fn found_place(d: DocumentText, lines: [LineAt], place: u64, len: u64) -> s
     }
     from = shown.floor_char_boundary(if from > AROUND { from - AROUND } else { 0 })
     to = shown.floor_char_boundary(std.num.min(to + AROUND, shown.len()))
-    let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}, " }
-    "- ${page}start $start: ${if from > 0 { "…" } else { "" }}${shown[from..to].trim()}${if to < shown.len() { "…" } else { "" }}"
+    let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}" }
+    let at = if !d.has_starts { "${if page.is_empty() { "page 1" } else { page }}" } else if page.is_empty() { "start $start" } else { "$page, start $start" }
+    "- $at: ${if from > 0 { "…" } else { "" }}${shown[from..to].trim()}${if to < shown.len() { "…" } else { "" }}"
 }

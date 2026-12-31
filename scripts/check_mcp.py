@@ -9,7 +9,7 @@ from check_draw_guard import BP, made_pdf
 NEW, OLD = "2026-07-28", ("2025-11-25", "2025-06-18")
 META = {"io.modelcontextprotocol/protocolVersion": NEW, "io.modelcontextprotocol/clientInfo": {"name": "check", "version": "1"},
         "io.modelcontextprotocol/clientCapabilities": {}}
-TOOLS = ["list_documents", "read_document", "search_document", "page_image"]
+TOOLS = ["list_documents", "search_folder", "read_document", "search_document", "page_image"]
 OUTSIDE = "is not in a folder that this server may read"
 
 
@@ -401,6 +401,87 @@ def check_quotes(folder):
     assert not wrong, f"{len(wrong)} of {tried}: {wrong[:12]}"
 
 
+def check_folder_search(folder):
+    """A search over a folder finds what the documents one by one have, and says what it didn't look at."""
+    docs = folder / "many"
+    (docs / "in" / "side").mkdir(parents=True)
+    (docs / ".hidden").mkdir()
+    (docs / "a.pdf").write_bytes(made_pdf(["text"] * 5))
+    (docs / "in" / "b.csv").write_text("fruit,count\nPear says 2*,3\n")
+    workbook(docs / "in" / "side" / "c.xlsx", 3, hidden=1)
+    (docs / "scan.pdf").write_bytes(photo_pdf(3))
+    (docs / "mixed.pdf").write_bytes(photo_pdf(2, text_pages=1))
+    (docs / "photo.png").write_bytes(noise_png(20, 20))
+    (docs / "broken.pdf").write_bytes(b"%PDF-1.7\nnothing")
+    for secret in (docs / ".hidden" / "a.pdf", docs / ".a.pdf", folder / "a.pdf"):
+        secret.write_bytes(made_pdf(["text"]))
+    (docs / "way_out.pdf").symlink_to(folder / "a.pdf")
+    server = Server(docs)
+    said = server.text("search_folder", query="SAYS")
+    assert said.startswith("Found in 2 of the 7 documents:\n\na.pdf: 5 places, 95 times in all\n- page 1: Page 1 says line 1") and said.count("\n- page ") == 3, said
+    assert "\n\nin/b.csv: 1 place\n- start " in said and "| Pear says 2* | 3 |" in said, said
+    assert "not searched. To search them, use search_document on each of: mixed.pdf (2 pages); photo.png; scan.pdf (3 pages)." in said, said
+    assert "couldn't be read: broken.pdf (" in said and "in/side/c.xlsx: 1 hidden sheet was left out, and this server can't show them." in said, said
+    # names and places lead on to the other tools
+    start = int(said.split("in/b.csv: 1 place\n- start ")[1].split(":")[0])
+    assert "Pear says" in server.text("read_document", path="in/b.csv", start=start).split("\n")[0]
+    said = server.text("search_folder", query="sheet 3", folder="in")
+    assert said.startswith("Found in 1 of the 2 documents:\n\nin/side/c.xlsx: 1 place\n- page 2, start "), said
+    assert "Sheet 3 total" in server.text("read_document", path="in/side/c.xlsx", pages="2")
+    start = int(said.split("start ")[1].split(":")[0])
+    assert "Sheet 3 total" in server.text("read_document", path="in/side/c.xlsx", start=start).split("\n")[0]
+    assert server.text("search_folder", query="unicorn", folder="in/side").startswith("Nothing found in the 1 document.")
+    assert "no words" in server.refusal("search_folder", query="**") and "2000 bytes" in server.refusal("search_folder", query="a " * 1000)
+    assert "too large: there are 7" in server.refusal("search_folder", query="says", start=7)
+    for outside in ("..", "/", ".hidden", str(folder)):
+        assert OUTSIDE in server.refusal("search_folder", query="says", folder=outside)
+    # what was read before is kept meanwhile, as OCR takes long
+    server.text("read_document", path="scan.pdf")
+    server.text("search_folder", query="says")
+    begin = time.time()
+    assert "PDK" in server.text("read_document", path="scan.pdf", pages="2") and time.time() - begin < 0.2
+    server.end()
+
+    # more than fits in an answer: the parts have every document once
+    lots = folder / "lots"
+    lots.mkdir()
+    for i in range(400):
+        (lots / f"{i:03}.csv").write_text("name\n" + f"needle {i} {'x' * 300}\n" * 4)
+    server = Server(lots)
+    names, start, answers = [], 0, 0
+    while start is not None:
+        said = server.text("search_folder", query="needle", start=start)
+        assert len(said) < 22000, len(said)
+        names += re.findall(r"^(\d+)\.csv: 4 places$", said, re.M)
+        more = re.search(r'"start": (\d+)\.', said)
+        start, answers = int(more[1]) if more else None, answers + 1
+    assert names == [f"{i:03}" for i in range(400)] and answers > 3, (len(names), answers)
+    server.end()
+
+    # a crash costs one document, and a cancelled search ends
+    long = folder / "slow"
+    long.mkdir()
+    for i in range(30):
+        (long / f"{i:02}.pdf").write_bytes(made_pdf(["text"] * 1000))
+    server = Server(long)
+    server.start_call("search_folder", query="page 700 says line 1 ")
+    time.sleep(1)
+    os.kill(server.copies()[0], signal.SIGKILL)
+    said = server.answer()["result"]["content"][0]["text"]
+    assert said.startswith("Found in 29 of the 30 documents:") and "ended early" in said and "only the first 999 of 1000 pages were searched" in said, said
+    endless = server.start_call("search_folder", query="says")
+    after = server.start_call("read_document", path="00.pdf", pages="3")
+    time.sleep(1)
+    server.tell("notifications/cancelled", {"requestId": endless, "reason": "check"})
+    begin = time.time()
+    assert server.answer()["id"] == after and time.time() - begin < 2
+    server.end()
+    # two folders: the names are whole paths
+    server = Server(docs / "in", lots)
+    assert f"{docs.resolve()}/in/b.csv: 1 place" in server.text("search_folder", query="pear")
+    server.end()
+
+
 def check_scans(docs):
     server = Server(docs)
     said = server.text("read_document", path="scans.pdf")
@@ -511,6 +592,7 @@ def main():
         docs = make_files(folder)
         for name, check in (("each version of the protocol", lambda: check_versions(docs)), ("which files are given out", lambda: check_files(folder, docs)),
                             ("reading, searching and pictures", lambda: check_reading(docs)), ("scans", lambda: check_scans(docs)),
+                            ("searching a folder", lambda: check_folder_search(folder)),
                             ("quotes from real documents", lambda: check_quotes(folder)),
                             ("limits, crashes and cancelled calls", lambda: check_trouble(docs)), ("nonsense", lambda: check_nonsense(docs))):
             begin = time.time()

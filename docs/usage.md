@@ -276,8 +276,9 @@ Python, `uvx bloodparse mcp FOLDER` works too.
 | Tool | What the agent gets |
 |:---|:---|
 | `list_documents` | The documents in the folders, with their sizes: up to 300 |
+| `search_folder` | Which documents have some words, how often, and the first three places in each. It uses no OCR, and names the scans, pictures and other files that it couldn't search. After 25 seconds or 20,000 bytes it gives what it has, and says how to go on |
 | `read_document` | The document, or some of its pages, as Markdown. A long one comes in parts of 40,000 bytes, about 10,000 tokens, and each says how to go on |
-| `search_document` | The places where some words stand, also where they go on in the next line or page, each with its page and with the `start` from which `read_document` goes on there: up to 30. The words may have up to 1,000 bytes |
+| `search_document` | The places where some words stand, also where they go on in the next line or page, each with its page and with the `start` from which `read_document` goes on there: up to 30, shown just as the Markdown has them. The words may have up to 1,000 bytes |
 | `page_image` | A page of a PDF, or a picture, as an image, for charts, drawings and handwriting |
 
 **Which files it gives out.** Only documents in the folders that you name, and in the folders in them:

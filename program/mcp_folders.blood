@@ -158,13 +158,14 @@ struct ListedDocument { path: str, bytes: u64 }
 /// What `list` found. `is_whole` is false where a limit ended it.
 struct DocumentList { documents: Vec<ListedDocument> = [], is_whole: bool = true }
 
-/// The most documents that are listed, and the most files and folders that are looked at for them.
+/// The most documents that list_documents gives, and the most files and folders that are looked at for them.
 const MOST_LISTED: u64 = 300
 priv const MOST_LOOKED_AT: u64 = 50000
 
 /// The documents in `folder` and the folders in it, or in all that may be read. Links to folders aren't followed, so that none is
 /// listed twice or forever.
-fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList needs { McpFiles, std.sys.Fs } fails { NotReadable } {
+/// At most `most` are given, always in the same order.
+fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>, most: u64) -> DocumentList needs { McpFiles, std.sys.Fs } fails { NotReadable } {
     let out = DocumentList {}
     let todo: Vec<str> = f.folders.clone()
     if folder is .Some(name) {
@@ -196,7 +197,7 @@ fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList
             if !is_readable_document(e.name) { continue }
             let found = f.document(path) catch { _ => continue }
             let stat = std.sys.Fs.stat(found) catch { _ => continue }
-            if out.documents.len() == MOST_LISTED {
+            if out.documents.len() == most {
                 out.is_whole = false
                 return out
             }
