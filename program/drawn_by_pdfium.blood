@@ -10,9 +10,11 @@ fn drawn_by_pdfium(page: PageH) -> (DrawnPage, PageLetters) needs { Pdfium } {
     let runs: Map<u64, u64> = Map.new()
     add_drawn(mut p, mut runs, page_objects(page), 0)
     let letters = PageLetters {}
-    if Pdfium.load_text(page) is .Some(text) {
+    let listed = ListedPage.of(page)
+    if load_letters(listed) is .Some(text) {
         defer Pdfium.close_text(text)
         letters.chars = read_chars(text)
+        place_covered(mut letters.chars, listed.covered.map { c => c.glyph })
         for i in 0..letters.chars.len() {
             letters.chars[i].object = runs.lookup(letters.chars[i].object) ?? 0
             let (x, y) = (0f64, 0f64)

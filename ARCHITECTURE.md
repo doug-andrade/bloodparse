@@ -38,6 +38,7 @@ two files have the same name, and this page names them without their folder.
 2. **Read the pages.** `extract.blood` joins characters into text items with a place, a font and a style. `page_text.blood`,
    `segment.blood`, `dedup.blood`, `text_clip.blood`, `encoding_repair.blood` and `tex_math.blood` do parts of it, and
    `page_objects.blood` reads lines, images and links. `loose_accents.blood`, which isn't from LiteParse, joins accents to letters.
+   Nor is `covered_glyphs.blood`: it has PDFium give the signs that a font for code draws as part of their neighbour, such as the "!" of "!=".
    What the program's output doesn't show, such as the colours of text, is left out (`details_unused` in `config.blood`); callers
    of the library get all of it.
    Beside that, `damage.blood` looks for damage (below).
@@ -111,7 +112,7 @@ does the same. If it is none of the known ways, as on a Mac, slanted text and te
 2. `page_commands.blood` runs the commands of a page and notes what they draw: text with its font and place, paths and pictures.
    Nothing is painted.
 3. `document_fonts.blood` opens each font once. It says which character a code stands for, how wide it is and which box its glyph has.
-4. `text_page.blood` puts the characters in PDFium's order. From there `own_letters.blood` hands them to `extract.blood`, which works as
+4. `text_page.blood` puts the characters in PDFium's order, and `own_covered.blood` has it take in the signs drawn as part of a neighbour. From there `own_letters.blood` hands them to `extract.blood`, which works as
    it does with PDFium. What that file and its helpers ask PDFium for goes through the service `PdfiumText` (`pdfium_text.blood`), since
    PDFium may only be used by one task. For our letters its layer is `Nobody`: they bring all answers, and a question would
    mean that the page is refused.

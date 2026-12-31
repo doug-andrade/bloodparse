@@ -781,9 +781,10 @@ pub fn read_units(page: PageH) -> PageUnits needs { Pdfium } {
     let (w0, h0) = (view.right.to_f64() - left, top - view.bottom.to_f64())
     let rotation = ((Pdfium.rotation(page) % 4 + 4) % 4).to_u8()
     let (w, h) = if rotation % 2 == 1 { (h0, w0) } else { (w0, h0) }
-    let .Some(text) = Pdfium.load_text(page) else { return PageUnits { width: w, height: h } }
+    let listed = ListedPage.of(page)
+    let .Some(text) = load_letters(listed) else { return PageUnits { width: w, height: h } }
     defer Pdfium.close_text(text)
-    let chars = read_unit_chars(page, text, [left, top, w0, h0], rotation)
+    let chars = read_unit_chars(listed, text, [left, top, w0, h0], rotation)
     let runs = chars.runs
     let dirs = runs.map { r => run_direction(r) }
     let page_votes = DirectionVotes {}
@@ -835,11 +836,12 @@ priv fn BoldFonts.of_char(mut f: BoldFonts, text: TextH, i: i32, object: u64) ->
 priv struct UnitRuns { runs: Vec<Vec<UnitChar>> = [] }
 
 /// A page's characters. `view` is the left, top, width and height of its own box.
-priv fn read_unit_chars(page: PageH, text: TextH, view: [f64; 4], turns: u8) -> UnitRuns needs { Pdfium } {
+priv fn read_unit_chars(page: ListedPage, text: TextH, view: [f64; 4], turns: u8) -> UnitRuns needs { Pdfium } {
     let raw = read_chars(text)
+    place_covered(mut raw, page.covered.map { c => c.glyph })
     let glyphs = GlyphOrder {}
     let actual = ActualTextOrder {}
-    let from: LetterSource = .Pdfium(ListedPage.of(page), text)
+    let from: LetterSource = .Pdfium(page.clone(), text)
     let fonts = BoldFonts {}
     let out = UnitRuns {}
     let run: Vec<UnitChar> = []

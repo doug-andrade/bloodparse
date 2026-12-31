@@ -434,6 +434,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       paragraphs stay whole with their links, and rows with codes aren't dropped as running headers. On 1,180 pages of yearly
       reports that changed, numbers missing from Markdown fell from 2,896 to 1,199, and those in cells of their own rose from
       154,857 to 167,205. On 24 of these pages tables have at least five such cells fewer, on 356 more
+- [x] The signs that fonts for code join, such as "!=", keep all their characters (`covered_glyphs.blood`)
 - [x] All tables of a page found in one way (`leftover_tables.blood`), in place of LiteParse's steps and two of ours. On by default,
       with `--old-tables` for the way before. Pages set aside gain most, and tables of text. [DIFFERENCES.md](DIFFERENCES.md) has the
       scores. Still weak: the order on the pages of olmOCR-bench set aside (84.1 to 83.3), and tables whose rows stand far apart

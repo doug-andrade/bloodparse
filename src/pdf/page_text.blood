@@ -7,6 +7,8 @@ const CHAR_UNMAPPED: i32 = 2
 /// A letter of a ligature that PDFium took apart.
 const CHAR_PIECE: i32 = 4
 const CHAR_ACTUAL_TEXT: i32 = 5
+/// Not of PDFium: a character from an /ActualText that has the room of its own glyph (covered_glyphs.blood).
+const CHAR_IN_PLACE: i32 = 6
 
 pub fn RawChar.is_generated(c: RawChar) -> bool { c.kind == CHAR_GENERATED }
 pub fn RawChar.is_unmapped(c: RawChar) -> bool { c.kind == CHAR_UNMAPPED }

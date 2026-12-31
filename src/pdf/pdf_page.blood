@@ -124,9 +124,17 @@ pub fn page_objects(page: PageH) -> Vec<ObjH> needs { Pdfium } {
 }
 
 /// An open page with its `page_objects`, listed once: a page can have very many. Good until the page is closed.
-pub struct ListedPage { handle: PageH, objects: Vec<ObjH> }
+pub struct ListedPage {
+    handle: PageH
+    objects: Vec<ObjH>
+    /// The characters that PDFium leaves out as others are drawn over them, for `load_letters`.
+    covered: Vec<CoveredObject>
+}
 
-pub fn ListedPage.of(page: PageH) -> ListedPage needs { Pdfium } { ListedPage { handle: page, objects: page_objects(page) } }
+pub fn ListedPage.of(page: PageH) -> ListedPage needs { Pdfium } {
+    let objects = page_objects(page)
+    ListedPage { handle: page, covered: covered_objects(objects), objects }
+}
 
 pub fn form_objects(form: ObjH) -> Vec<ObjH> needs { Pdfium } {
     let out: Vec<ObjH> = []

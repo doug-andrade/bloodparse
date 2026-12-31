@@ -1,0 +1,308 @@
+/// Characters that draw nothing themselves, as the glyph of a neighbour is drawn over their place. Not from LiteParse, which
+/// loses them.
+///
+/// Fonts for code, such as JetBrains Mono and Fira Code, join signs: "!=" is drawn as one wide sign. So that it still takes the
+/// room of two, the font gives one of the two an empty glyph and lets the other reach over it. A PDF has both, each with its
+/// character, but PDFium leaves out a text object whose box has no width: "!=" reads "=" and "--all" reads "-all".
+///
+/// Here such objects get a box with a width while PDFium puts the page's text together, and then their own box again. PDFium
+/// so finds their places, and the spaces between words, by its own rules. Our own reader does the same with its runs
+/// (own_covered.blood), so that both still give the same.
+///
+/// Only a sign, letter or digit of ASCII counts whose place the next drawn glyph beside it reaches over, in the same font, size and
+/// direction. Other glyphs that draw nothing, such as spaces, stay left out as before.
+namespace bloodparse;
+
+/// How much of a character's place its neighbour has to reach over. Two dots drawn as one sign, as of "::", cover the least.
+const LEAST_COVERED: f32 = 0.25
+/// How many objects that draw nothing may lie between a character and the glyph drawn over it. "<!--" has three in all.
+const MOST_COVERED: u64 = 8
+/// How wide the box of such an object is while PDFium puts the text together. PDFium leaves out what is under 0.01 wide, and
+/// looks at all boxes to tell whether a page's lines go across or down, so this is hardly more.
+const LENT_WIDTH: f32 = 0.05
+/// How far around a character a letter is looked for that tells the height and the foot of its line.
+const LINE_HEIGHT_REACH: u64 = 64
+
+/// A character whose place another object draws over. The objects are numbered as in `RawChar.object`.
+@derive(Copy)
+pub struct CoveredGlyph {
+    object: u64
+    /// Its place along the baseline, in the page's units, with next to no height.
+    place: RectF
+    is_level: bool
+    /// The object drawn over it, and that one's own place if it is a single glyph.
+    by: u64
+    by_place: Option<RectF>
+    /// It has its character from an /ActualText. If not, the font says what it is, which PDFium only tells with the page's text.
+    has_text: bool
+}
+
+/// What has to be known of a text object to tell whether another is drawn over it.
+@derive(Copy)
+struct GlyphPiece {
+    bounds: RectF
+    matrix: Matrix
+    size: f32
+    /// Where the place of its last glyph ends, in the text's space.
+    end: f32
+}
+
+/// Whether a text object has a box without any extent, so that it draws nothing and PDFium leaves it out.
+@inline
+fn is_undrawn(b: RectF) -> bool { b.width().abs() < 0.01 && b.tall() < 0.01 }
+
+fn is_code_char(c: u32) -> bool { c > ' ' && c < 0x7F }
+
+/// Whether `by` is drawn over the place of `blank`, whose one glyph is `advance` wide. It has to stand beside it and reach over.
+/// InDesign gives a row of dots a space in front that reads "." and lies under the first dot: that one is no character more.
+fn is_drawn_over_by(blank: GlyphPiece, advance: f32, by: GlyphPiece) -> bool {
+    let (m, n) = (blank.matrix, by.matrix)
+    if blank.size != by.size || m.a != n.a || m.b != n.b || m.c != n.c || m.d != n.d { return false }
+    // slanted type is level too
+    let is_level = m.b == 0.0
+    if !is_level && m.a != 0.0 { return false }
+    // along the line, in the text's space
+    let (scale, start, off) = if is_level { (m.a, m.e, n.f - m.f) } else { (m.b, m.f, n.e - m.e) }
+    let (low, high) = if is_level { (by.bounds.left, by.bounds.right) } else { (by.bounds.bottom, by.bounds.top) }
+    if scale == 0.0 || !(advance > 0.0) || !(off.abs() <= 0.1 * (advance * scale).abs()) { return false }
+    let beside = ((if is_level { n.e } else { n.f }) - start) / scale
+    if !(beside >= 0.9 * advance || beside + by.end <= 0.1 * advance) { return false }
+    let (from, to) = ((low - start) / scale, (high - start) / scale)
+    from.max(to).min(advance) - from.min(to).max(0.0) >= LEAST_COVERED * advance
+}
+
+/// The place of a glyph `advance` wide at the start of a text object, given the matrix from the text's space to the page's.
+fn covered_place(m: Matrix, advance: f32) -> RectF { page_box(m, RectF { left: 0.0, bottom: 0.0, right: advance, top: advance / 1000.0 }) }
+
+/// Gives each of the characters, and the one whose glyph is drawn over it, the room it has in the line, so that they follow
+/// each other as others do. PDFium has the ink of the wide glyph for the one, and nothing or the box that its object had for
+/// the time for the other.
+fn place_covered(mut chars: Vec<RawChar>, covered: [CoveredGlyph]) {
+    if covered.is_empty() { return }
+    // the characters of each object that matters here
+    let found: Map<u64, Vec<u64>> = Map.new()
+    for g in covered {
+        found.insert(g.object, [])
+        found.insert(g.by, [])
+    }
+    for i in 0..chars.len() {
+        if chars[i].object != 0 && found.contains(chars[i].object) { found.push_entry(chars[i].object, i) }
+    }
+    for g in covered {
+        let .Some(i) = its_code_char(chars, found.lookup(g.object) ?? []) else { continue }
+        let over = drawn_over(chars, found.lookup(g.by) ?? [], g)
+        let from = if over is .Some(k) && chars[k].code != 0 { chars[k].loose } else { line_box_at(chars, i, g.place, g.is_level) }
+        chars[i].loose = in_line(g.place, from, g.is_level)
+        if chars[i].kind == CHAR_ACTUAL_TEXT { chars[i].kind = CHAR_IN_PLACE }
+        let ink = if over is .Some(k) { chars[k].ink() } else { g.place }
+        set_ink(mut chars[i], in_line(g.place, ink, g.is_level))
+    }
+    // only now, as one glyph can be drawn over several
+    for g in covered {
+        let theirs = found.lookup(g.by) ?? []
+        if theirs.len() != 1 || its_code_char(chars, found.lookup(g.object) ?? []).is_none() { continue }
+        let .Some(place) = g.by_place else { continue }
+        let k = theirs[0]
+        let line = if chars[k].code == 0 { line_box_at(chars, k, place, g.is_level) } else { chars[k].loose }
+        chars[k].loose = in_line(place, line, g.is_level)
+        if chars[k].kind == CHAR_ACTUAL_TEXT { chars[k].kind = CHAR_IN_PLACE }
+        let ink = chars[k].ink()
+        set_ink(mut chars[k], in_line(place, ink, g.is_level))
+    }
+}
+
+/// The objects of `covered` whose only character in the page's text is such a one, or whose /ActualText says so.
+fn with_code_char(chars: [RawChar], covered: [CoveredGlyph]) -> Set<u64> {
+    let asked: Set<u64> = Set.new()
+    let out: Set<u64> = Set.new()
+    for g in covered { let _ = if g.has_text { out.insert(g.object) } else { asked.insert(g.object) } }
+    if asked.is_empty() { return out }
+    let seen: Set<u64> = Set.new()
+    for c in chars {
+        if !asked.contains(c.object) { continue }
+        // without a character from the font, PDFium gives the code
+        if seen.insert(c.object) && is_code_char(c.unicode) && !c.is_unmapped() { let _ = out.insert(c.object) } else { let _ = out.remove(c.object) }
+    }
+    out
+}
+
+/// The only character of an object, if it is one that counts here. With PDFium it may turn out to be a space.
+priv fn its_code_char(chars: [RawChar], own: [u64]) -> Option<u64> { if own.len() == 1 && is_code_char(chars[own[0]].unicode) { .Some(own[0]) } else { .None } }
+
+/// `place` along the line, and `across` the line.
+priv fn in_line(place: RectF, across: RectF, is_level: bool) -> RectF {
+    if is_level { RectF { bottom: across.bottom, top: across.top, ..place } } else { RectF { left: across.left, right: across.right, ..place } }
+}
+
+priv fn set_ink(mut c: RawChar, b: RectF) {
+    c.left = b.left.to_f64()
+    c.right = b.right.to_f64()
+    c.bottom = b.bottom.to_f64()
+    c.top = b.top.to_f64()
+}
+
+/// The one of `theirs` whose ink covers most of the place.
+priv fn drawn_over(chars: [RawChar], theirs: [u64], g: CoveredGlyph) -> Option<u64> {
+    let best: Option<u64> = .None
+    let most: f32 = 0.0
+    for k in theirs {
+        let b = chars[k].ink()
+        let shared = if g.is_level { b.right.min(g.place.right) - b.left.max(g.place.left) } else { b.top.min(g.place.top) - b.bottom.max(g.place.bottom) }
+        if shared > most {
+            most = shared
+            best = .Some(k)
+        }
+    }
+    best
+}
+
+/// The box of the nearest letter on the line of a character at `place`, for its height.
+priv fn line_box_at(chars: [RawChar], i: u64, place: RectF, is_level: bool) -> RectF {
+    if letter_on_line(chars, i, place, is_level) is .Some(k) { chars[k].loose } else { chars[i].loose }
+}
+
+/// The nearest letter that PDFium has placed itself and that is as large as character `i`, on the line that goes through the
+/// middle of `at`.
+fn letter_on_line(chars: [RawChar], i: u64, at: RectF, is_level: bool) -> Option<u64> {
+    let middle = if is_level { (at.bottom + at.top) / 2.0 } else { (at.left + at.right) / 2.0 }
+    for n in 1u64..=LINE_HEIGHT_REACH {
+        if n <= i && is_on_line(chars[i - n], chars[i].font_size, middle, is_level) { return .Some(i - n) }
+        if i + n < chars.len() && is_on_line(chars[i + n], chars[i].font_size, middle, is_level) { return .Some(i + n) }
+    }
+    .None
+}
+
+priv fn is_on_line(c: RawChar, font_size: f32, middle: f32, is_level: bool) -> bool {
+    if c.object == 0 || c.code == 0 || c.is_generated() || c.font_size != font_size { return false }
+    let (low, high) = if is_level { (c.loose.bottom, c.loose.top) } else { (c.loose.left, c.loose.right) }
+    low <= middle && middle <= high
+}
+
+// With PDFium -----------------------------------------------------------------------------------------------------------
+
+/// A `CoveredGlyph` with its object.
+@derive(Copy)
+pub struct CoveredObject { obj: ObjH, glyph: CoveredGlyph }
+
+/// The characters among `objects` and in the forms there that others are drawn over.
+fn covered_objects(objects: [ObjH]) -> Vec<CoveredObject> needs { Pdfium } {
+    let out: Vec<CoveredObject> = []
+    find_covered(mut out, objects, Matrix {}, 0)
+    out
+}
+
+priv fn find_covered(mut out: Vec<CoveredObject>, objects: [ObjH], parent: Matrix, depth: u64) needs { Pdfium } {
+    let texts: Vec<(ObjH, RectF)> = []
+    let has_undrawn = false
+    for o in objects {
+        let kind = Pdfium.object_type(o)
+        if kind == OBJ_FORM && depth < MAX_FORM_DEPTH {
+            find_covered(mut out, form_objects(o), compose(parent, object_matrix(o) ?? Matrix {}), depth + 1)
+        }
+        if kind != OBJ_TEXT { continue }
+        let b = object_bounds(o) ?? RectF { right: 1.0 }
+        if is_undrawn(b) { has_undrawn = true }
+        texts.push((o, b))
+    }
+    if !has_undrawn { return }
+    for i in 0..texts.len() {
+        if is_undrawn(texts[i].1) && covered_object(texts, i, parent) is .Some(c) { out.push(c) }
+    }
+}
+
+priv fn covered_object(texts: [(ObjH, RectF)], i: u64, parent: Matrix) -> Option<CoveredObject> needs { Pdfium } {
+    let (obj, bounds) = texts[i]
+    if Pdfium.text_count_glyphs(obj) != 1 { return .None }
+    let font = Pdfium.text_font(obj)?
+    let size = object_font_size(obj)?
+    let advance = code_width(font, object_glyphs(obj)?[0].code, size)?
+    let blank = GlyphPiece { bounds, matrix: object_matrix(obj)?, size, end: advance }
+    let mark: Option<u64> = .None
+    if object_actual_text(obj) is .Some((text, id)) && !text.is_empty() {
+        if text.len() != 1 || !is_code_char(text.byte(0).to_u32()) { return .None }
+        mark = .Some(id)
+    }
+    for is_after in [true, false] {
+        let .Some(k) = nearest_drawn(texts, i, is_after) else { continue }
+        let by = texts[k].0
+        let .Some(its_font) = Pdfium.text_font(by) else { continue }
+        // a Type 3 font has room for 256 glyphs, so one of an application can become several
+        if its_font.id() != font.id() && !(is_type3(font) && is_type3(its_font)) { continue }
+        let glyphs = object_glyphs(by) ?? []
+        if glyphs.is_empty() { continue }
+        let last = glyphs[glyphs.len() - 1]
+        let piece = GlyphPiece { bounds: texts[k].1, matrix: object_matrix(by) ?? Matrix {}, size, end: last.x + (code_width(its_font, last.code, size) ?? 0.0) }
+        if object_font_size(by) != .Some(size) { continue }
+        if !is_drawn_over_by(blank, advance, piece) { continue }
+        // one text for both, which PDFium gives with the one that is drawn
+        if mark is .Some(own) && object_actual_text(by) is .Some((_, id)) && id == own { return .None }
+        let by_place: Option<RectF> = .None
+        if glyphs.len() == 1 { by_place = .Some(covered_place(compose(parent, piece.matrix), piece.end)) }
+        let glyph = CoveredGlyph {
+            object: obj.id()
+            place: covered_place(compose(parent, blank.matrix), advance)
+            is_level: compose(parent, blank.matrix).b == 0.0
+            by: by.id()
+            by_place
+            has_text: mark.is_some()
+        }
+        return .Some(CoveredObject { obj, glyph })
+    }
+    .None
+}
+
+/// The next text object after `i`, or before it, that draws something.
+priv fn nearest_drawn(texts: [(ObjH, RectF)], i: u64, is_after: bool) -> Option<u64> {
+    for n in 1u64..=MOST_COVERED {
+        if (is_after && i + n >= texts.len()) || (!is_after && n > i) { return .None }
+        let k = if is_after { i + n } else { i - n }
+        if !is_undrawn(texts[k].1) { return .Some(k) }
+    }
+    .None
+}
+
+priv fn is_type3(font: FontH) -> bool needs { Pdfium } { font_type_of(Pdfium.font_type(font)) == .Type3 }
+
+priv fn object_font_size(obj: ObjH) -> Option<f32> needs { Pdfium } {
+    let size: f32 = 0.0
+    if Pdfium.text_font_size(obj, mut size) != 0 { .Some(size) } else { .None }
+}
+
+/// The page's text, with the characters that others are drawn over. The caller closes it.
+pub fn load_letters(page: ListedPage) -> Option<TextH> needs { Pdfium } {
+    if page.covered.is_empty() { return Pdfium.load_text(page.handle) }
+    let text = load_with_boxes(page.handle, page.covered)?
+    if (page.covered.all { c => c.glyph.has_text }) { return .Some(text) }
+    // those that turn out to be a space or no such character stay left out
+    let found = with_code_char(read_chars(text), page.covered.map { c => c.glyph })
+    if found.len() == page.covered.len() { return .Some(text) }
+    Pdfium.close_text(text)
+    load_with_boxes(page.handle, page.covered.filter { c => found.contains(c.glyph.object) })
+}
+
+/// Loads the page's text while the objects of `covered` have a box `LENT_WIDTH` wide.
+priv fn load_with_boxes(page: PageH, covered: [CoveredObject]) -> Option<TextH> needs { Pdfium } {
+    for c in covered { widen_box(c.obj) }
+    let text = Pdfium.load_text(page)
+    // working their boxes out again takes the width away
+    for c in covered { work_out_box(c.obj) }
+    text
+}
+
+/// PDFium makes the box of outlined text wider by the line's width, so the object is outlined while its box is worked out.
+priv fn widen_box(obj: ObjH) needs { Pdfium } {
+    let mode = Pdfium.text_mode(obj)
+    let width: f32 = 1.0
+    let _ = Pdfium.object_stroke_width(obj, mut width)
+    let _ = Pdfium.set_stroke_width(obj, LENT_WIDTH)
+    let _ = Pdfium.set_text_mode(obj, MODE_OUTLINE)
+    work_out_box(obj)
+    let _ = Pdfium.set_text_mode(obj, mode)
+    let _ = Pdfium.set_stroke_width(obj, width)
+}
+
+/// Moving an object nowhere has PDFium work out its box.
+priv fn work_out_box(obj: ObjH) needs { Pdfium } {
+    let nowhere = Matrix {}
+    let _ = Pdfium.transform_object(obj, mut nowhere)
+}
