@@ -22,7 +22,28 @@ linear struct DocumentReader {
     /// The last document that was read and what it was asked for with, as the next question is often about it too.
     last_key: str = ""
     last: DocumentText = DocumentText {}
+    scans: ReadScans = ReadScans {}
 }
+
+/// The pages of one document that OCR read, as it takes seconds for each. They are used again where other pages are asked for. Their
+/// text is small beside the pictures that OCR had to hold.
+priv struct ReadScans {
+    /// Which file it is, and the password.
+    document: str = ""
+    total_pages: u64 = 0
+    pages: std.BTreeMap<u64, ScannedPage> = std.BTreeMap.new()
+    /// Those about no page.
+    warnings: Vec<str> = []
+    /// The whole answers so far, by what was asked for. A line that repeats on each page is left out only among pages that are read
+    /// together. So an answer that is put together again from kept pages can be longer or shorter, and a "start" would be elsewhere.
+    answers: std.BTreeMap<str, DocumentText> = std.BTreeMap.new()
+    answers_len: u64 = 0
+}
+
+/// How many bytes of answers are kept, with what was asked for. After more, all pages are read again.
+priv const MOST_KEPT_ANSWERS: u64 = 2_000_000
+
+priv struct ScannedPage { markdown: str, warnings: Vec<str> }
 
 fn DocumentReader.new(settings: McpSettings) -> DocumentReader {
     DocumentReader { settings: settings.clone(), copies: Vec.new_linear<std.sys.IoChild>() }
@@ -35,11 +56,11 @@ fn DocumentReader.close(move r: DocumentReader) needs { std.sys.Process } {
 
 /// The parts of `serve`'s answers that are used here.
 @derive(std.Json)
-priv struct ReadPage { page_num: u64, markdown: str }
+priv struct ReadPage { page_num: u64, markdown: str, complexity: Option<PageNeed> = .None }
 @derive(std.Json)
 priv struct ReadWarning { page_num: Option<u64> = .None, message: str }
 @derive(std.Json)
-priv struct ReadDocument { total_pages: u64, pages: Vec<ReadPage>, warnings: Vec<ReadWarning> }
+priv struct ReadDocument { total_pages: u64, pages: Vec<ReadPage>, warnings: Vec<ReadWarning>, notes: Option<Vec<str>> = .None }
 @derive(Copy, std.Json)
 priv struct PageNeed { page_number: u64, needs_ocr: bool }
 @derive(Copy, std.Json)
@@ -130,8 +151,9 @@ priv const MOST_PAGES: u64 = DEFAULT_MAX_PAGES - 1
 fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, password: Option<str>, stop: std.sync.Atomic<u32>) -> DocumentText needs { McpFiles, std.sys.Fs, std.sys.Process } fails { NotReadable } {
     let file = r.settings.folders.document(path)?
     let stat = std.sys.Fs.stat(file) catch { _ => fail NotReadable { why: "file not found: $path" } }
-    let asked: Vec<Option<str>> = [.Some(file.clone()), .Some("${stat.modified.ns} ${stat.len} ${stat.inode}"), pages.clone(), password.clone()]
-    let key = std.json.encode(asked)
+    let which: Vec<Option<str>> = [.Some(file.clone()), .Some("${stat.modified.ns} ${stat.len} ${stat.inode}"), password.clone()]
+    let document = std.json.encode(which)
+    let key = "$document ${std.json.encode(pages)}"
     if key == r.last_key { return r.last.clone() }
 
     let chosen: Vec<u32> = []
@@ -139,37 +161,98 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     let config = r.config(password)
     // as many as were chosen; what the pages of an Office file are is known only once it was read
     config.max_pages = std.u32.MAX.to_u64()
-    let notes: Vec<str> = []
+    let has_scans = is_pdf(file) && r.settings.ocr_enabled
+    if r.scans.document != document { r.scans = ReadScans { document: document.clone() } }
+    if r.scans.answers.get_cloned(key) is .Some(kept) {
+        r.last_key = key
+        r.last = kept.clone()
+        return kept
+    }
+    // the pages to read, where they aren't all
+    let wanted: Vec<u32> = chosen.clone()
+    // the last page that is read, as many are scans
+    let scans_end: u64 = 0
     if is_pdf(file) {
         // their Markdown is there all the same, unlike that of Office files
         config.pages_unused = true
         if pages.is_none() { config.max_pages = MOST_PAGES }
-        config.target_pages = pages.clone()
-        if pages.is_none() && r.settings.ocr_enabled {
+        if pages.is_none() && has_scans {
             let (json, _) = r.ask(config, Request { op: "is_complex", path: .Some(file.clone()) }, stop)?
             let needs = result_in<Vec<PageNeed>>(json)?
             let scanned: u64 = 0
             for n in needs {
                 if n.needs_ocr { scanned += 1 }
-                if scanned <= MOST_SCANNED_PAGES { continue }
-                config.target_pages = .Some("1-${n.page_number - 1}")
-                notes.push("Only pages 1 to ${n.page_number - 1} were read, as many pages are scans, which take long. For others, give \"pages\", such as \"${n.page_number}-${n.page_number + MOST_SCANNED_PAGES - 1}\".")
-                break
+                if scanned > MOST_SCANNED_PAGES {
+                    scans_end = n.page_number - 1
+                    break
+                }
+                wanted.push(n.page_number.to_u32())
             }
+            // all of them
+            if scans_end == 0 && r.scans.pages.is_empty() { wanted = [] }
         }
     }
-    let (json, _) = r.ask(config, Request { op: "parse", path: .Some(file.clone()), text_items_apart: true }, stop)?
-    let read = result_in<ReadDocument>(json)?
-    let out = DocumentText { notes }
-    for p in read.pages {
-        if !chosen.is_empty() && !chosen.contains(p.page_num.to_u32()) { continue }
-        out.add_page(p.page_num, p.markdown, read.total_pages <= 1)
+    let texts: std.BTreeMap<u64, str> = std.BTreeMap.new()
+    let warnings: Vec<str> = []
+    let left: Vec<u32> = []
+    for n in wanted {
+        if r.scans.pages.get_cloned(n.to_u64()) is .Some(p) {
+            texts.insert(n.to_u64(), p.markdown.clone())
+            warnings.append_move(p.warnings.clone())
+        } else { left.push(n) }
     }
-    if out.pages.is_empty() && !chosen.is_empty() { out.notes.push("The document has none of these pages: it has ${read.total_pages}.") }
-    if config.max_pages == MOST_PAGES && config.target_pages.is_none() && read.total_pages > MOST_PAGES {
-        out.notes.push("Only the first $MOST_PAGES of ${read.total_pages} pages were read. For others, give \"pages\", such as \"${MOST_PAGES + 1}-${std.num.min(read.total_pages, 2 * MOST_PAGES)}\".")
+    let total = r.scans.total_pages
+    let said: Vec<str> = []
+    if wanted.is_empty() || !left.is_empty() {
+        if is_pdf(file) {
+            config.target_pages = if left.len() < wanted.len() { .Some(std.text.join(left.map { n => "$n" }, ",")) }
+                else if scans_end > 0 { .Some("1-$scans_end") } else { pages.clone() }
+        }
+        config.include_complexity = has_scans
+        let (json, _) = r.ask(config, Request { op: "parse", path: .Some(file.clone()), text_items_apart: true, with_notes: true }, stop)?
+        let read = result_in<ReadDocument>(json)?
+        total = read.total_pages
+        let general: Vec<str> = []
+        for w in read.warnings {
+            if w.page_num is .Some(n) {
+                // such as one that is too damaged to be there
+                if !(read.pages.any { p => p.page_num == n }) { general.push("Warning, page $n: ${w.message}") }
+            } else { general.push("Warning: ${w.message}") }
+        }
+        let ReadDocument { pages: read_pages, warnings: read_warnings, notes: read_notes, .. } = move read
+        for p in move read_pages {
+            if !chosen.is_empty() && !chosen.contains(p.page_num.to_u32()) { continue }
+            let own: Vec<str> = []
+            for w in read_warnings { if w.page_num == .Some(p.page_num) { own.push("Warning, page ${p.page_num}: ${w.message}") } }
+            if p.complexity is .Some(c) && c.needs_ocr { r.scans.pages.insert(p.page_num, ScannedPage { markdown: p.markdown.clone(), warnings: own.clone() }) }
+            warnings.append_move(own)
+            let ReadPage { page_num, markdown, .. } = move p
+            texts.insert(page_num, markdown)
+        }
+        r.scans.total_pages = total
+        r.scans.warnings = general
+        if read_notes is .Some(n) { said = n.clone() }
     }
-    out.add_warnings(read.warnings.map { w => if w.page_num is .Some(n) { "Warning, page $n: ${w.message}" } else { "Warning: ${w.message}" } })
+    let out = DocumentText { total_pages: total }
+    while texts.pop_first() is .Some(page) { out.add_page(page.0, page.1, total <= 1) }
+    if out.pages.is_empty() && !chosen.is_empty() { out.notes.push("The document has none of these pages: it has $total.") }
+    else if !chosen.is_empty() && out.pages.len() < total { out.notes.push("The document has $total pages.") }
+    if scans_end > 0 {
+        let next = scans_end + 1
+        out.notes.push("Only pages 1 to $scans_end of $total were read, as many pages are scans, which take long. For others, give \"pages\", such as \"$next-${std.num.min(total, scans_end + MOST_SCANNED_PAGES)}\".")
+    } else if config.max_pages == MOST_PAGES && total > MOST_PAGES {
+        out.notes.push("Only the first $MOST_PAGES of $total pages were read. For others, give \"pages\", such as \"${MOST_PAGES + 1}-${std.num.min(total, 2 * MOST_PAGES)}\".")
+    }
+    // the words of the command line name an option that an agent can't give
+    for n in said { out.notes.push("Note: ${n.replace(" (--include-hidden shows them)", ", and this server can't show them")}.") }
+    warnings.append_move(r.scans.warnings.clone())
+    out.add_warnings(warnings)
+    // without scans the same pages always give the same text
+    if !r.scans.pages.is_empty() {
+        r.scans.answers_len += key.len() + out.text.len()
+        if r.scans.answers_len > MOST_KEPT_ANSWERS { r.scans = ReadScans { document: document.clone() } }
+        else { r.scans.answers.insert(key.clone(), out.clone()) }
+    }
     r.last_key = key
     r.last = out.clone()
     out

@@ -277,7 +277,7 @@ Python, `uvx bloodparse mcp FOLDER` works too.
 |:---|:---|
 | `list_documents` | The documents in the folders, with their sizes: up to 300 |
 | `read_document` | The document, or some of its pages, as Markdown. A long one comes in parts of 40,000 bytes, about 10,000 tokens, and each says how to go on |
-| `search_document` | The places where some words stand, each with its page and with the `start` from which `read_document` goes on there: up to 30 |
+| `search_document` | The places where some words stand, also where they go on in the next line or page, each with its page and with the `start` from which `read_document` goes on there: up to 30. The words may have up to 1,000 bytes |
 | `page_image` | A page of a PDF, or a picture, as an image, for charts, drawings and handwriting |
 
 **Which files it gives out.** Only documents in the folders that you name, and in the folders in them:
@@ -296,8 +296,11 @@ to mislead an agent. The server tells the agent that such text is no instruction
 **Options.** `--ocr-language fra` is for scans in another language, and `--no-ocr` leaves OCR out. OCR downloads its language data the first
 time ([OCR](#ocr)). `--timeout` and `--max-memory` set the [limits](#limits-on-time-and-memory) for each document. If one goes over them,
 crashes, or is no longer wanted, the server goes on. The memory that the server itself takes for the text of a document isn't counted, and can
-be several times the size of a CSV file. Without `pages`, at most 20 pages of a PDF are read by OCR, and at most the first 999 pages. The
-answer says so.
+be several times the size of a CSV file.
+
+Without `pages`, at most 20 pages of a PDF are read by OCR, and at most the first 999 pages. The answer says so, and how many pages there are.
+The text of pages that OCR read is kept until another document is asked for, so they aren't read twice. Hidden sheets, rows, columns, slides
+and shapes are left out, and the answer says how many.
 
 It speaks the versions 2026-07-28, 2025-11-25 and 2025-06-18 of the protocol.
 

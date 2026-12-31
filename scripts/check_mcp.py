@@ -87,14 +87,35 @@ def is_running(pid):
     return state != "" and state[0] not in "ZX"  # it has ended, and is being removed
 
 
+def photo_pdf(pages, text_pages=0):
+    """Every page is the photo of a receipt, after some pages of text with the same line at the top."""
+    data = (pathlib.Path(BP).parent / "fixtures" / "pdf" / "receipt_scan.pdf").read_bytes()
+    photo = data[data.index(b"stream\n") + 7:data.index(b"endstream")].hex()
+    return pictures_pdf(pages, "/Width 600/Height 600/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter[/ASCIIHexDecode/DCTDecode]", photo, 288, 288, text_pages)
+
+
 def scanned_pdf(pages):
     """Every page is a picture of noise, as a bad scan is."""
     noise = "".join(f"{(i * 2654435761 >> 13) & 255:02x}" for i in range(60 * 80))
+    return pictures_pdf(pages, "/Width 60/Height 80/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode", noise, 600, 800)
+
+
+def pictures_pdf(pages, picture, data, width, height, text_pages=0):
+    """Shows the same picture on every page, after the pages of text."""
+    draw = f"q {width} 0 0 {height} 0 0 cm /I Do Q"
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "",
-               f"<</Type/XObject/Subtype/Image/Width 60/Height 80/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode/Length {len(noise) + 1}>>stream\n{noise}>\nendstream",
-               "<</Length 30>>stream\nq 600 0 0 800 0 0 cm /I Do Q  \nendstream"]
-    objects += ["<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</I 3 0 R>>>>/Contents 4 0 R>>"] * pages
-    objects[1] = f"<</Type/Pages/Count {pages}/Kids[{' '.join(f'{5 + i} 0 R' for i in range(pages))}]>>"
+               f"<</Type/XObject/Subtype/Image{picture}/Length {len(data) + 1}>>stream\n{data}>\nendstream",
+               f"<</Length {len(draw)}>>stream\n{draw}\nendstream"]
+    objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]/Resources<</XObject<</I 3 0 R>>>>/Contents 4 0 R>>"] * pages
+    kids = [5 + i for i in range(pages)]
+    for i in range(1, text_pages + 1):
+        # enough words that no OCR is needed
+        lines = "".join(f" 0 -{40 if j == 1 else 14} Td (Line {j} of text page {i} is long enough to be read as text) Tj" for j in range(1, 15))
+        text = f"BT /F 9 Tf 20 {height - 20} Td (Running header of the report) Tj{lines} ET"
+        kids.insert(i - 1, len(objects) + 1)
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents {len(objects) + 2} 0 R>>",
+                    f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    objects[1] = f"<</Type/Pages/Count {len(kids)}/Kids[{' '.join(f'{kid} 0 R' for kid in kids)}]>>"
     out = "%PDF-1.7\n" + "".join(f"{i + 1} 0 obj\n{body}\nendobj\n" for i, body in enumerate(objects))
     return (out + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\n%%EOF\n").encode()
 
@@ -106,11 +127,11 @@ def noise_png(width, height):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
 
 
-def workbook(path, sheets):
+def workbook(path, sheets, hidden=0):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>")
         z.writestr("_rels/.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='r1' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument' Target='xl/workbook.xml'/></Relationships>")
-        z.writestr("xl/workbook.xml", "<workbook xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><sheets>" + "".join(f"<sheet name='S{i}' sheetId='{i}' r:id='r{i}'/>" for i in range(1, sheets + 1)) + "</sheets></workbook>")
+        z.writestr("xl/workbook.xml", "<workbook xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><sheets>" + "".join(f"<sheet name='S{i}' sheetId='{i}' {'state=\"hidden\" ' if i <= hidden else ''}r:id='r{i}'/>" for i in range(1, sheets + 1)) + "</sheets></workbook>")
         z.writestr("xl/_rels/workbook.xml.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'>" + "".join(f"<Relationship Id='r{i}' Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet' Target='worksheets/sheet{i}.xml'/>" for i in range(1, sheets + 1)) + "</Relationships>")
         for i in range(1, sheets + 1):
             z.writestr(f"xl/worksheets/sheet{i}.xml", f"<worksheet xmlns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'><sheetData><row r='1'><c r='A1' t='inlineStr'><is><t>Sheet {i} total</t></is></c><c r='B1'><v>{i * 111}</v></c></row></sheetData></worksheet>")
@@ -166,6 +187,17 @@ def check_reading(docs):
     sheet = server.text("read_document", path="book.xlsx", pages="2")
     assert "Sheet 2 total" in sheet and "222" in sheet and "Sheet 1" not in sheet, sheet
     assert "apple" in server.text("read_document", path="sub/deep/table.csv")
+    # what is hidden is said, whether it is read or searched
+    workbook(docs / "hidden.xlsx", 3, hidden=2)
+    for tool, more in (("read_document", {}), ("search_document", {"query": "total"}), ("search_document", {"query": "Sheet 1"})):
+        said = server.text(tool, path="hidden.xlsx", **more)
+        assert "Note: 2 hidden sheets were left out, and this server can't show them." in said and "Sheet 1" not in said, said
+    assert "hidden" not in server.text("read_document", path="book.xlsx")
+    # the number of pages
+    assert "The document has 3 pages." in server.text("read_document", path="plain.pdf", pages="2")
+    assert "The document has" not in server.text("read_document", path="plain.pdf")
+    assert " of 1005" in server.call("read_document", path="long.pdf")[1]["text"]
+    assert "All 3 pages were searched." in server.text("search_document", path="plain.pdf", query="unicorn")
 
     # a long one in parts: together they are the whole, and nothing is cut inside a character
     start, parts = 0, []
@@ -181,12 +213,15 @@ def check_reading(docs):
     assert len(parts) > 2 and all(f"row é {i} |" in whole and whole.count(f"row é {i} |") == 1 for i in range(6000)), len(parts)
 
     found = server.text("search_document", path="lines.csv", query="ROW É 5123")
-    assert found.startswith("Found in 1 line") and "row é 5123" in found, found
+    assert found.startswith("Found in 1 place") and "row é 5123" in found, found
     start = int(found.split("start ")[1].split(":")[0])
     assert server.call("read_document", path="lines.csv", start=start)[0]["text"].startswith("| row é 5123 |")
     found = server.text("search_document", path="plain.pdf", query="page 2  says")
     assert "- page 2, start " in found and "Page 2 says line" in found, found
-    assert server.text("search_document", path="plain.pdf", query="unicorn") == "Nothing found."
+    # words that go on in the next line, here on the next page
+    found = server.text("search_document", path="plain.pdf", query="line 19 of its own text Page 3 says line 1 ")
+    assert found.startswith("Found in 1 place:\n- page 2, start "), found
+    assert server.text("search_document", path="plain.pdf", query="unicorn").startswith("Nothing found.")
     assert "no words" in server.refusal("search_document", path="plain.pdf", query=" ")
 
     long = server.text("search_document", path="long.pdf", query="Page 998 says")
@@ -327,7 +362,34 @@ def check_mac_disk(folder):
 def check_scans(docs):
     server = Server(docs)
     said = server.text("read_document", path="scans.pdf")
-    assert 'Only pages 1 to 20 were read, as many pages are scans, which take long. For others, give "pages", such as "21-40".' in said, said
+    assert 'Only pages 1 to 20 of 25 were read, as many pages are scans, which take long. For others, give "pages", such as "21-25".' in said, said
+    assert said.count("<!-- page ") == 20, said
+    assert "2000 bytes" in server.refusal("search_document", path="scans.pdf", query="a " * 1000)
+    assert server.text("search_document", path="scans.pdf", query="unicorn").startswith("Nothing found.")
+    # a real one: each page is read by OCR once, however it is asked for
+    (docs / "receipts.pdf").write_bytes(photo_pdf(4))
+    begin = time.time()
+    whole = server.call("read_document", path="receipts.pdf")[0]["text"]
+    first = time.time() - begin
+    assert whole.count("PDK") == 4 and "39,90" in whole, whole
+    begin = time.time()
+    some = server.text("read_document", path="receipts.pdf", pages="2-3")
+    assert server.text("search_document", path="receipts.pdf", query="Jeans PDK", pages="4").startswith("Found in 1 place:\n- start ")
+    again = time.time() - begin
+    assert again < first / 5, f"{first:.2f} s, then {again:.2f} s"
+    assert some.count("<!-- page ") == 2 and "The document has 4 pages." in some, some
+    assert some.split("<!-- page 3 -->")[0].strip() == whole[whole.index("<!-- page 2 -->"):whole.index("<!-- page 3 -->")].strip()
+    # a place found in the whole text stays where it is, also after some pages were read by themselves
+    (docs / "mixed.pdf").write_bytes(photo_pdf(9, text_pages=4))
+    place = server.text("search_document", path="mixed.pdf", query="Line 3 of text page 4").split("start ")[1].split(":")[0]
+    there = server.text("read_document", path="mixed.pdf", start=int(place))
+    assert there.startswith("Line 3 of text page 4") or "Line 3 of text page 4" in there.split("\n\n")[0], there
+    for pages in ("3-9", "12", "4"):
+        server.text("read_document", path="mixed.pdf", pages=pages)
+    assert server.text("read_document", path="mixed.pdf", start=int(place)) == there
+    # and is read again where the file has changed
+    (docs / "receipts.pdf").write_bytes(photo_pdf(1) + b"\n")
+    assert server.text("read_document", path="receipts.pdf").count("PDK") == 1
     server.end()
     server = Server("--no-ocr", docs)
     assert "Only pages" not in server.text("read_document", path="scans.pdf")

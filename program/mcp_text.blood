@@ -10,6 +10,8 @@ struct DocumentText {
     text: str = ""
     /// In the order of `text`.
     pages: Vec<PageStart> = []
+    /// Those of the document, also the ones that weren't read.
+    total_pages: u64 = 0
     /// What the agent should know about it, such as pages that weren't read.
     notes: Vec<str> = []
 }
@@ -65,7 +67,7 @@ fn text_part(d: DocumentText, start: u64) -> (str, str) {
         notes.push("The text ends before $start: it has $whole bytes.")
     } else if from > 0 || end < whole {
         let (first, last) = (page_at(d, from), page_at(d, end - 1))
-        let pages = if d.pages.len() < 2 { "" } else if first == last { ", on page $first" } else { ", pages $first to $last" }
+        let pages = if d.pages.len() < 2 { "" } else if first == last { ", on page $first of ${d.total_pages}" } else { ", pages $first to $last of ${d.total_pages}" }
         let more = if end < whole { " To go on, ask again with the same arguments and \"start\": $end." } else { " This is the end." }
         notes.push("This is the text from $from to $end of $whole$pages.$more")
     }
@@ -99,33 +101,112 @@ priv fn plain_line(line: str, small: bool) -> str {
 }
 
 priv const MOST_FOUND: u64 = 30
+/// How many bytes the words to search for may have.
+priv const MOST_QUERY: u64 = 1_000
 /// How much is shown on each side of what was found, in bytes.
 priv const AROUND: u64 = 120
 
-/// The lines with `words`, whatever the case, each with its page and where `read_document` can go on reading. In Markdown a paragraph is one line.
+/// A line of the text, by its place there, and how long it is as `plain_line` gives it.
+@derive(Copy)
+priv struct LineAt { start: u64, end: u64, len: u64 }
+
+/// Whether search passes over a line, as nothing on it is the document's own words.
+priv fn is_between(line: str) -> bool { line.trim().is_empty() || (line.starts_with("<!-- page ") && line.ends_with(" -->")) }
+
+/// Lines as one, as `plain_line` gives them, and where the last begins in it.
+priv fn joined_lines(d: DocumentText, lines: [LineAt], small: bool) -> (str, u64) {
+    let out = ""
+    let last: u64 = 0
+    for l in lines {
+        if !out.is_empty() { out.push(" ") }
+        last = out.len()
+        out.push(plain_line(d.text[l.start..l.end], small))
+    }
+    (out, last)
+}
+
+/// `at`, or where the next character begins if it is inside one.
+priv fn next_boundary(s: str, at: u64) -> u64 {
+    let out = at
+    while s.floor_char_boundary(out) != out { out += 1 }
+    out
+}
+
+/// The lines with `words`, whatever the case, each with its page and where `read_document` can go on reading. In Markdown a paragraph
+/// is one line, but its rest can be on the next page or in the next column. So words that go on in the lines below are found too.
 /// `pages` are those that `d` was read with: a place counts from the first of them.
 fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { NotReadable } {
+    // the server itself searches, and each line is compared with as much text as the words have
+    if words.len() > MOST_QUERY { fail NotReadable { why: "\"query\" is too long: it has ${words.len()} bytes, and $MOST_QUERY are the most" } }
     let wanted = plain_line(words, true)
     if wanted.is_empty() { fail NotReadable { why: "\"query\" has no words to look for" } }
+    let many_words = wanted.contains(" ")
     let lines: Vec<str> = []
     let found: u64 = 0
     let at: u64 = 0
+    // the lines before, as many as the words can begin in
+    let before: Vec<LineAt> = []
+    let before_len: u64 = 0
+    // the end of them, with all that the words can begin in
+    let tail = ""
     for line in d.text.split("\n") {
         let start = at
         at += line.len() + 1
-        let place = plain_line(line, true).find(wanted) catch { std.NotFound { .. } => continue }
-        found += 1
-        if found > MOST_FOUND { continue }
-        // both have the same length
-        let shown = plain_line(line, false)
-        let from = shown.floor_char_boundary(if place > AROUND { place - AROUND } else { 0 })
-        let to = shown.floor_char_boundary(std.num.min(place + wanted.len() + AROUND, shown.len()))
-        let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}, " }
-        lines.push("- ${page}start $start: ${if from > 0 { "…" } else { "" }}${shown[from..to]}${if to < shown.len() { "…" } else { "" }}")
+        if is_between(line) { continue }
+        let plain = plain_line(line, true)
+        // nothing but marks, such as `***`
+        if plain.is_empty() { continue }
+        let here = LineAt { start, end: at - 1, len: plain.len() }
+        let joint = ""
+        if many_words && !tail.is_empty() {
+            joint = "$tail ${plain[0..plain.floor_char_boundary(std.num.min(wanted.len(), plain.len()))]}"
+        }
+        if !joint.is_empty() && (try joint.find(wanted)) is .Ok(near) && near < tail.len() {
+            let all = before.clone()
+            all.push(here)
+            let (text, last) = joined_lines(d, all, true)
+            let first = next_boundary(text, if last + 1 > wanted.len() { last + 1 - wanted.len() } else { 0 })
+            // what begins there and is found before the last line goes on in it
+            if (try std.text.find_from(text, wanted, first)) is .Ok(place) && place < last {
+                found += 1
+                if found <= MOST_FOUND {
+                    let (shown, _) = joined_lines(d, all, false)
+                    let begins = 0u64
+                    for i in 0..all.len() { if joined_lines(d, all[0..i + 1], true).1 <= place { begins = i } }
+                    lines.push(found_place(d, all[begins].start, shown, place, wanted.len()))
+                }
+            }
+        }
+        if (try plain.find(wanted)) is .Ok(place) {
+            found += 1
+            // both have the same length
+            if found <= MOST_FOUND { lines.push(found_place(d, here.start, plain_line(line, false), place, wanted.len())) }
+        }
+        if !many_words { continue }
+        before.push(here)
+        before_len += here.len + 1
+        // the first is dropped where the others are long enough
+        while before.len() > 1 && before_len - before[0].len - 1 >= wanted.len() {
+            before_len -= before[0].len + 1
+            let _ = try before.remove(0)
+        }
+        // one byte less than the words, so that they aren't found in it alone
+        if plain.len() < wanted.len() && !tail.is_empty() { tail.push(" ") } else { tail = "" }
+        tail.push(plain)
+        if tail.len() >= wanted.len() { tail = tail[next_boundary(tail, tail.len() + 1 - wanted.len())..].clone() }
     }
-    let head = if found == 0 { "Nothing found." } else if found == 1 { "Found in 1 line or paragraph:" } else { "Found in $found lines or paragraphs:" }
+    let head = if found == 0 { "Nothing found." } else if found == 1 { "Found in 1 place:" } else { "Found in $found places:" }
     if found > MOST_FOUND { lines.push("Only the first $MOST_FOUND are shown.") }
     if found > 0 && pages is .Some(p) { lines.push("Each \"start\" counts only with \"pages\": \"$p\" in read_document too.") }
+    if d.pages.len() > 1 && d.pages.len() == d.total_pages { lines.push("All ${d.total_pages} pages were searched.") }
     for n in d.notes { lines.push(n.clone()) }
     std.text.join([head, std.text.join(lines, "\n")], "\n").trim()
+}
+
+/// Says where the `len` bytes at `place` of `shown` stand, with what is around them. `start` is that of their line.
+priv fn found_place(d: DocumentText, start: u64, shown: str, place: u64, len: u64) -> str {
+    let from = shown.floor_char_boundary(if place > AROUND { place - AROUND } else { 0 })
+    let to = shown.floor_char_boundary(std.num.min(place + len + AROUND, shown.len()))
+    let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}, " }
+    "- ${page}start $start: ${if from > 0 { "…" } else { "" }}${shown[from..to]}${if to < shown.len() { "…" } else { "" }}"
 }

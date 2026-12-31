@@ -56,9 +56,9 @@ test "a line longer than a part is cut between characters, and a start inside on
 
 test "words are found whatever their case, marks and line" {
     let found = find_words(two_pages(), "THE FEE", .None)?
-    assert found.starts_with("Found in 2 lines or paragraphs:\n- page 1, start ")
+    assert found.starts_with("Found in 2 places:\n- page 1, start ")
     assert found.contains("The fee is due") && found.contains("- page 3, start ") && found.contains("Ünder 5_000 the FEE is waived.")
-    assert find_words(two_pages(), "ünder  5_000", .None)?.starts_with("Found in 1 line")
+    assert find_words(two_pages(), "ünder  5_000", .None)?.starts_with("Found in 1 place")
     assert find_words(two_pages(), "waved", .None)? == "Nothing found."
     assert (try find_words(two_pages(), " * ", .None)) is .Err(_)
 }
@@ -87,4 +87,43 @@ test "many and long warnings are cut" {
     d.add_warnings(warnings)
     let (_, note) = text_part(d, 0)
     assert d.notes.len() == 11 && note.len() < 4000 && note.contains("There are 890 more warnings")
+}
+
+test "words that go on in the next lines are found where they begin, once" {
+    let d = DocumentText { total_pages: 3 }
+    d.add_page(1, "Alpha one.\n\nthe file. **--ocr-language**\nfra", false)
+    d.add_page(2, "reads French\n\nfra reads fra reads", false)
+    let found = find_words(d, "--OCR-language fra reads French", .None)?
+    assert found == "Found in 1 place:\n- page 1, start ${d.text.find("the file")?}: Alpha one. the file. --ocr-language fra reads French"
+    // once over the lines, and in each line once
+    assert find_words(d, "fra reads", .None)?.starts_with("Found in 2 places:")
+    assert find_words(d, "french fra", .None)?.starts_with("Found in 1 place:\n- page 2, ")
+    assert find_words(d, "Alpha fra", .None)? == "Nothing found."
+    d.add_page(3, "a\nb\nc\nd", false)
+    assert find_words(d, "reads a b c d", .None)?.starts_with("Found in 1 place:")
+    assert find_words(d, "a b", .None)?.contains("- page 3, ") && find_words(d, "d e", .None)?.starts_with("Nothing found.\nAll 3 pages were searched.")
+}
+
+test "words over lines are found wherever a line ends in them" {
+    let words = "ü bé cde é fg"
+    for cut in 0..words.len() {
+        if words.byte(cut) != ' ' { continue }
+        let d = DocumentText {}
+        d.add_page(1, "x é ${words[0..cut]}\n\n${words[cut + 1..]}, y", true)
+        assert find_words(d, words, .None)?.starts_with("Found in 1 place:")
+    }
+    let d = DocumentText {}
+    d.add_page(1, words.replace(" ", "\n"), true)
+    assert find_words(d, words, .None)?.starts_with("Found in 1 place:")
+    // in one line, with others around it
+    d.add_page(1, "a b\n$words\n$words\nc", true)
+    assert find_words(d, words, .None)?.starts_with("Found in 3 places:")
+}
+
+test "a line with nothing but marks doesn't part the words, and long queries are refused" {
+    let d = DocumentText {}
+    d.add_page(1, "the command\n\n\\*\\*\\*\n```\nbp parse", true)
+    assert find_words(d, "command bp", .None)?.starts_with("Found in 1 place:")
+    assert find_words(d, "é".repeat(500), .None)? == "Nothing found."
+    assert (try find_words(d, "é".repeat(501), .None)) is .Err(e) && e.why.contains("it has 1002 bytes, and 1000 are the most")
 }

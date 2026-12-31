@@ -90,6 +90,8 @@ struct LibraryResult {
     outline: Vec<OutlineTarget>
     page_errors: Vec<LibraryPageError>
     warnings: Vec<LibraryWarning>
+    /// Only for `bloodparse mcp`, which asks for it (`Request.with_notes`).
+    @std.Json(omit_empty) notes: Option<Vec<str>> = .None
     images: Vec<LibraryImage>
     screenshots: Vec<LibraryScreenshot>
     image_error_count: u32
