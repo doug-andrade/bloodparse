@@ -1,5 +1,5 @@
 name: Linux
-on: # ci.yml runs it for each kind of processor. Its four jobs run at once.
+on: # ci.yml runs it for each kind of processor. Its jobs run at once.
   workflow_call:
     inputs:
       system: { type: string, required: true }
@@ -7,14 +7,15 @@ permissions:
   contents: read
 jobs:
   tests:
+    strategy:
+      fail-fast: false
+      matrix: { half: [1, 2] }
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
-      - run: python3 scripts/check_docs.py
-      - run: blood check
-      - run: blood test
+      - run: scripts/test_half.sh ${{ matrix.half }}
   program:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
@@ -41,10 +42,12 @@ jobs:
       - if: steps.built.outputs.there != 'true'
         run: blood build -o ./bp # the same program without link-time optimization, which takes a minute less
       - run: scripts/run_checks.sh slow
-  blood-package:
+  blood-package: # and the short checks, as this job has time left
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - run: python3 scripts/check_docs.py
+      - run: blood check
       - run: scripts/test_blood_package.sh
