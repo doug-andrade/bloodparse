@@ -8,7 +8,7 @@ runs:
         path: |
           vendor/tesseract
           vendor/tessdata
-        key: tesseract-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_tesseract.sh', 'scripts/tesseract_lines.patch', 'scripts/tesseract_pictures.patch') }}
+        key: tesseract-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_tesseract.sh', 'scripts/tesseract_*.patch') }}
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: vendor/resvg
@@ -16,4 +16,6 @@ runs:
     - run: scripts/setup.sh
       shell: bash
     - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      shell: bash
+    - run: sudo ldconfig "$PWD/vendor/lib" # the tests, and ./bp when it draws a page, look for PDFium there
       shell: bash

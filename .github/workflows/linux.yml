@@ -5,50 +5,67 @@ on: # ci.yml runs it for each kind of processor. Its three jobs run at once.
       system: { type: string, required: true }
 permissions:
   contents: read
+env:
+  BLOOD_NO_VERDICT_CACHE: 1 # every test runs, also those that passed on main with the same code
 jobs:
   tests:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with: # what Blood compiled for main before. It compiles again only what changed.
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-tests-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
+          restore-keys: blood-${{ inputs.system }}-tests-${{ hashFiles('workspace.blood') }}-
       - uses: ./.github/actions/setup
       - run: python3 scripts/check_docs.py
       - run: blood check
-      - run: sudo ldconfig "$PWD/vendor/lib" # tests load PDFium too
       - run: blood test
+      - if: github.event_name != 'pull_request' # they read what main keeps, and add nothing
+        run: blood cache prune --max-gb 2
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-tests-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
   program:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with: # what Blood compiled for main before. It compiles again only what changed.
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-program-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
+          restore-keys: blood-${{ inputs.system }}-program-${{ hashFiles('workspace.blood') }}-
       - uses: ./.github/actions/setup
-      - run: sudo apt-get update && sudo apt-get install -y lld
+      - run: echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # its lld is on the runners already
       - run: scripts/build_release.sh # the program as it goes into the packages
-      - run: python3 scripts/compare.py
-      - run: python3 scripts/compare_blocks.py
-      - run: python3 scripts/compare_complexity.py
-      - run: python3 scripts/compare_extras.py
-      - run: python3 scripts/compare_items.py
-      - run: python3 scripts/compare_jobs.py
-      - run: python3 scripts/check_mcp.py
-      - run: python3 scripts/compare_layout.py
-      - run: python3 scripts/compare_ocr.py
-      - run: python3 scripts/compare_ocr_merge.py
-      - run: python3 scripts/compare_ocria.py
-      - run: python3 scripts/compare_office.py
-      - run: python3 scripts/compare_pictures.py
-      - run: python3 scripts/compare_signals.py
-      - run: python3 scripts/compare_tesseract.py
-      - run: python3 scripts/compare_text_tables.py
-      - run: python3 scripts/compare_ruled_tables.py
-      - run: python3 scripts/compare_screenshots.py
-      - run: python3 scripts/compare_table_model.py
-      - run: scripts/build_packages.sh
-      - run: scripts/test_packages.sh
+      - run: scripts/run_checks.sh all packages # every check of ./bp, side by side
+      - if: github.event_name != 'pull_request' # they read what main keeps, and add nothing
+        run: blood cache prune --max-gb 2
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-program-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
   blood-package:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with: # what Blood compiled for main before. It compiles again only what changed.
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-blood-package-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
+          restore-keys: blood-${{ inputs.system }}-blood-package-${{ hashFiles('workspace.blood') }}-
       - uses: ./.github/actions/setup
       - run: scripts/test_blood_package.sh
+      - if: github.event_name != 'pull_request' # they read what main keeps, and add nothing
+        run: blood cache prune --max-gb 2
+      - if: github.event_name != 'pull_request'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ inputs.system }}-blood-package-${{ hashFiles('workspace.blood') }}-${{ github.sha }}

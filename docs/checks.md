@@ -6,7 +6,7 @@ Most checks compare `./bp` with what LiteParse 2.26.0 gave, saved in `fixtures`,
 
 ## Against LiteParse
 `-v` shows what differs, where a check has it. Many read the state between two steps of a parse, from the hidden command
-`bp dump FILE` with the option shown.
+`bp dump FILE` with the option shown. `run_checks.sh` runs those that CI runs, side by side, or the ones you name.
 
 | Check | Compares | Saved in `fixtures/` |
 |:---|:---|:---|
