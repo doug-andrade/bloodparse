@@ -1,5 +1,5 @@
 name: Linux
-on: # ci.yml runs it for each kind of processor. Its three jobs run at once.
+on: # ci.yml runs it for each kind of processor. Its four jobs run at once.
   workflow_call:
     inputs:
       system: { type: string, required: true }
@@ -23,7 +23,16 @@ jobs:
       - uses: ./.github/actions/setup
       - run: test -x /usr/lib/llvm-18/bin/ld.lld && echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # its lld is on the runners already
       - run: scripts/build_release.sh # the program as it goes into the packages
-      - run: scripts/run_checks.sh all packages # every check of ./bp, side by side
+      # Side by side. A pull request has the slow checks in a job of their own, and main has them here too.
+      - run: scripts/run_checks.sh packages ${{ github.event_name == 'pull_request' && 'quick' || 'all' }}
+  ocr:
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - run: blood build -o ./bp # the same program without link-time optimization, which takes a minute less
+      - run: scripts/run_checks.sh slow
   blood-package:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
