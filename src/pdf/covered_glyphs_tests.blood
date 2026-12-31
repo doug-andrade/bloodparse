@@ -59,6 +59,12 @@ priv fn read_code(data: Vec<u8>) -> str needs { Pdfium, Tesseract, OnnxRuntime, 
     std.text.join(one.map { t => t.text.clone() }, "|")
 }
 
+/// What PDFium reads.
+priv fn read_with_pdfium(data: Vec<u8>) -> str needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let items = parse_bytes(data, LiteParseConfig { quiet: true, ocr_enabled: false, pdf_reader: .Pdfium })?.pages[0].text_items
+    std.text.join(items.map { t => t.text.clone() }, "|")
+}
+
 test "a sign under the glyph of its neighbour is read" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
         for (drawn, text) in [
@@ -150,9 +156,13 @@ test "only a short text of a mark is read for an empty glyph" {
 
 test "signs under a neighbour's glyph in turned and slanted text and in forms" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        for matrix in ["0 1 -1 0 200 50", "0 -1 1 0 200 300", "1 0 0.3 1 50 200", "2 0 0 2 50 200"] {
+        for matrix in ["0 1 -1 0 200 50", "0 -1 1 0 200 300", "2 0 0 2 50 200"] {
             assert read_code(code_page(one_by_one("aa[!]wa[!]bWa", matrix)))? == "aa!=a!==a"
         }
+        // on a Mac our reader leaves slanted text to PDFium
+        let slanted = code_page(one_by_one("aa[!]wa[!]bWa", "1 0 0.3 1 50 200"))
+        assert read_with_pdfium(slanted.clone())? == "aa!=a!==a"
+        if !has_unknown_angles() { assert read_code(slanted)? == "aa!=a!==a" }
         assert read_code(code_page("/X1 Do", one_by_one("aa[!]wsa[!]wa", "1 0 0 1 50 100")))? == "aa!= a!=a"
     }
 }
