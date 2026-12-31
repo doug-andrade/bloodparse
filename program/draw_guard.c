@@ -55,6 +55,8 @@ static volatile sig_atomic_t is_drawing;
 static int is_restarting, is_starting_over, is_ahead;
 static uint64_t page, drawn_from, begun;
 static pthread_t drawer;
+static pthread_t settler; /* the thread that writes what a batch gives */
+static int is_settling;   /* it is writing the result of a file that is read, and then calls `bloodparse_guard_place` */
 static struct sigaction before[CRASHES], before_ahead[CRASHES];
 /* Where a batch is, in place of `parts`: the one of the two texts that counts, -1 without a batch and -2 if it can't be told. */
 static char places[2][4200];
@@ -199,6 +201,8 @@ static void start_again(char why, uint64_t drawn) {
     run_again();
 }
 
+#define MOST_WAITS 250 /* 5 seconds */
+
 static void wait_a_little(void) {
     struct timespec some = {0, 20000000};
     nanosleep(&some, NULL);
@@ -208,9 +212,13 @@ static void wait_a_little(void) {
    after another. So a file that crashes it again does so in its turn, when all before it are written. */
 static void on_crash_ahead(int number) {
     int saved = errno;
-    while (__atomic_exchange_n(&is_restarting, 1, __ATOMIC_ACQ_REL)) wait_a_little();
-    /* the main thread ends the file that it is writing, and then waits in `bloodparse_guard_place` */
-    wait_a_little();
+    while (__atomic_exchange_n(&is_restarting, 1, __ATOMIC_SEQ_CST)) wait_a_little();
+    /* A file that is being written is ended first, or what is said about it would be said again. Both flags are changed before the other
+       is looked at, in one order for all threads, so either this waits or the other thread does. It may never end, as it can need a lock
+       that the crashed thread has. */
+    if (!pthread_equal(pthread_self(), settler)) {
+        for (int i = 0; i < MOST_WAITS && __atomic_load_n(&is_settling, __ATOMIC_SEQ_CST); i++) wait_a_little();
+    }
     list[listed] = 0;
     variables[variable_count] = ALONE;
     run_again();
@@ -265,7 +273,19 @@ void bloodparse_guard_place(const void *at, size_t length) {
         place_lengths[next] = length;
     }
     __atomic_store_n(&placed, next, __ATOMIC_RELEASE);
-    while (__atomic_load_n(&is_restarting, __ATOMIC_ACQUIRE)) wait_a_little();
+    __atomic_store_n(&is_settling, 0, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&is_restarting, __ATOMIC_SEQ_CST)) wait_a_little();
+}
+
+/* A file of the batch is read. From here to `bloodparse_guard_place` its result is written and told about, which a crash in another
+   thread doesn't interrupt. */
+void bloodparse_settles(void) {
+    if (!is_ahead) return;
+    __atomic_store_n(&is_settling, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&is_restarting, __ATOMIC_SEQ_CST)) return;
+    __atomic_store_n(&is_settling, 0, __ATOMIC_SEQ_CST);
+    /* the new program reads the file again */
+    for (;;) wait_a_little();
 }
 
 /* Whether files may be read ahead: 0 if the program crashed when it did. */
@@ -278,6 +298,7 @@ void bloodparse_ahead_begins(void) {
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_ONSTACK;
     action.sa_handler = on_crash_ahead;
+    settler = pthread_self();
     for (size_t i = 0; i < CRASHES; i++) sigaction(crashes[i], &action, &before_ahead[i]);
     __atomic_store_n(&is_ahead, 1, __ATOMIC_RELEASE);
 }

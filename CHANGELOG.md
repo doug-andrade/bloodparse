@@ -15,6 +15,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
+### Fixed
+- When the program crashes while it reads a large folder and goes on, it no longer says twice that a file is done. No file was lost or wrong
+
 ### Speed
 - A few pages of a large PDF (`--target-pages`, or `--max-pages` under 100) come much sooner and take less memory: one page of a 32 MB yearbook
   takes 0.07 s, before 0.80 s, and a fifth of the memory. The file is no longer read from start to end for them. How much

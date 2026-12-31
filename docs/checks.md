@@ -27,7 +27,7 @@ Most checks compare `./bp` with what LiteParse 2.26.0 gave, saved in `fixtures`,
 | `compare_table_model.py` | Table models with made-up weights (`dump --table-model MODEL`) | `table_model` |
 | `compare_office.py` | How files other than PDFs are read. `office_stand_in.sh` plays LibreOffice | `office` |
 | `compare_pictures.py` | The PDFs made of picture files (`dump --picture-pdf`) | `pictures` |
-| `check_draw_guard.py` | That a page PDFium crashes on, or never ends, costs only its own OCR: from a file, stdin, in a batch and through `serve`; and that a crash while a batch reads files ahead loses none. Linux only | nothing |
+| `check_draw_guard.py` | That a page PDFium crashes on, or never ends, costs only its own OCR: from a file, stdin, in a batch and through `serve`; and that a crash while a batch reads files ahead loses and repeats none. Linux only | nothing |
 | `check_limits.py` | That a document over the limits on time and memory is stopped, with what it says: in `parse`, `screenshot`, a batch, also one that reads files at once, and `serve`, and that time in which the program is suspended doesn't count | nothing |
 | `compare_jobs.py` | `batch-parse --jobs 3` with `--jobs 1`, also when a job or the program is killed | nothing |
 | `compare_wasm.mjs` | The WebAssembly package, with `node`. `--with DIR PDF...` compares with a build of LiteParse's | `wasm` |

@@ -132,8 +132,40 @@ def check_pages(pages, warnings, numbers, *why):
     assert [(w.get("page", w.get("page_num")), w["message"]) for w in warnings] == want, warnings
 
 
+def crash_a_thread(pid, n, sign):
+    """Sends the signal to the n-th of the threads that take it, and says if that is the main one, or gives None if the process is gone."""
+    call = ctypes.CDLL(None).syscall
+    while True:
+        try:
+            threads = []
+            for t in sorted(int(t) for t in os.listdir(f"/proc/{pid}/task")):
+                try:
+                    blocked = int(pathlib.Path(f"/proc/{pid}/task/{t}/status").read_text().split("SigBlk:")[1].split()[0], 16)
+                except OSError:
+                    continue
+                if not blocked >> (sign - 1) & 1:  # the one that looks at the limits blocks all
+                    threads.append(t)
+        except (OSError, IndexError):
+            return None
+        if not threads:
+            return None
+        thread = threads[n % len(threads)]
+        if call(234, pid, thread, int(sign)) == 0:  # tgkill on x86-64. That thread can have ended just now
+            return thread == pid
+
+
+def slow_down(thread, core):
+    """Has a thread wait for all others on that core."""
+    try:
+        os.sched_setaffinity(thread, {core})
+        os.sched_setscheduler(thread, os.SCHED_IDLE, os.sched_param(0))
+    except OSError:
+        pass  # it has ended
+
+
 def check_reading_ahead(folder, signals):
-    """A crash in any thread, while tasks read files before their turn."""
+    """A crash in any thread, while tasks read files before their turn. In every other batch the thread that writes the results gets little
+    of the processor, and the crash comes when it has just said that a file is done."""
     source = folder / "ahead"
     source.mkdir()
     for i in range(400):
@@ -141,32 +173,58 @@ def check_reading_ahead(folder, signals):
         (source / f"{i:03}.pdf").write_bytes(made_pdf(["text"] * (400 if i % 100 == 50 else 5 + i % 7)))
     command = ["batch-parse", "--no-ocr", "--format", "text", str(source)]
     want = folder / "ahead-want"
-    assert start([*command, "--num-workers", "1", str(want)]).communicate(timeout=100) and len(list(want.iterdir())) == 400
-    tgkill = ctypes.CDLL(None).syscall
+    subprocess.run([BP, *command, "--num-workers", "1", str(want)], check=True, capture_output=True, timeout=100)
+    assert len(list(want.iterdir())) == 400
+    core = min(os.sched_getaffinity(0))
+    busy = subprocess.Popen([sys.executable, "-c", "while True: pass"])
     crashed = 0
-    for n, sign in enumerate(signals):
-        to = folder / f"ahead-{n}"
-        process = start([*command, str(to)])
-        while process.poll() is None and (not to.exists() or len(list(to.iterdir())) < 10 + 37 * n % 300):
-            time.sleep(0.001)
-        try:
-            threads = sorted(int(t) for t in os.listdir(f"/proc/{process.pid}/task"))
-            tgkill(234, process.pid, threads[n % len(threads)], int(sign))  # tgkill on x86-64
-        except OSError:
-            pass
-        while process.poll() is None:
-            try:
-                if b"BLOODPARSE_ONE_BY_ONE" in pathlib.Path(f"/proc/{process.pid}/environ").read_bytes():
-                    crashed += 1
-                    break
-            except OSError:
-                pass
-            time.sleep(0.001)
-        errors = process.communicate(timeout=100)[1].decode()
-        assert process.returncode == 0 and "400 succeeded, 0 failed" in errors and errors.count("found 400 files") == 1, errors[-2000:]
-        assert [line.split("/")[-1].split(" ")[0][:3] for line in errors.splitlines() if "→" in line] == [f"{i:03}" for i in range(400)]
-        for f in want.iterdir():
-            assert (to / f.name).read_bytes() == f.read_bytes(), f.name
+    try:
+        busy.send_signal(signal.SIGSTOP)
+        os.sched_setaffinity(busy.pid, {core})
+        for n, sign in enumerate(signals):
+            to, said = folder / f"ahead-{n}", folder / f"ahead-{n}.log"
+            # into a file: nobody reads a pipe while this looks at the process
+            with open(said, "wb") as log:
+                process = subprocess.Popen([BP, *command, str(to)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log)
+            deadline = time.time() + 100
+            while process.poll() is None and time.time() < deadline and (not to.exists() or len(list(to.iterdir())) < 10 + 37 * n % 300):
+                time.sleep(0.001)
+            if n % 2:
+                busy.send_signal(signal.SIGCONT)
+                slow_down(process.pid, core)
+                time.sleep(0.05)
+                length = said.stat().st_size
+                while process.poll() is None and time.time() < deadline and said.stat().st_size == length:
+                    pass  # until it has just said that a file is done
+            in_main = crash_a_thread(process.pid, n, sign)
+            alone, sent = False, time.time()
+            while process.poll() is None:
+                if alone or time.time() > sent + 1:
+                    busy.send_signal(signal.SIGSTOP)  # the new program may be as slow
+                if time.time() > deadline:
+                    process.kill()
+                    raise SystemExit("a batch didn't end after a crash")
+                try:
+                    alone = alone or b"BLOODPARSE_ONE_BY_ONE" in pathlib.Path(f"/proc/{process.pid}/environ").read_bytes()
+                except OSError:
+                    pass
+                time.sleep(0.001)
+            crashed += alone
+            errors = said.read_text()
+            assert process.returncode == 0 and "400 succeeded, 0 failed" in errors and errors.count("found 400 files") == 1, errors[-2000:]
+            names = [line.split("/")[-1].split(" ")[0][:3] for line in errors.splitlines() if "→" in line]
+            if in_main:
+                # A signal from outside can come when this thread has said that a file is done and nothing else, where nothing crashes by itself. The file is read again then.
+                again = [i for i in range(1, len(names)) if names[i] == names[i - 1]]
+                assert len(again) <= 1, again
+                for i in again:
+                    del names[i]
+            assert names == [f"{i:03}" for i in range(400)], (sign.name, in_main, [a for a, b in zip(names, names[1:]) if int(b) != int(a) + 1])
+            for f in want.iterdir():
+                assert (to / f.name).read_bytes() == f.read_bytes(), f.name
+    finally:
+        busy.kill()
+        busy.wait()
     assert crashed > len(signals) / 2, crashed
     print(f"ok   {crashed} crashes while files are read ahead")
 

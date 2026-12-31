@@ -14,6 +14,8 @@ shareable extern service DrawGuard {
     fn add_input(data: [u8]) -> i32 = "bloodparse_guard_input";
     /// Keeps `text`, which says where a batch is, for a new start.
     fn at(text: [u8]) = "bloodparse_guard_place";
+    /// The file at that place is read. A crash of another thread waits from here until `at` is called for the next one.
+    fn settles() = "bloodparse_settles";
     /// Has the program start again at that place when any thread crashes, until `ahead_ends`.
     fn ahead_begins() = "bloodparse_ahead_begins";
     fn ahead_ends() = "bloodparse_ahead_ends";

@@ -644,6 +644,7 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Limits,
             try {
                 if read is .Some(r) {
                     Limits.ends()
+                    DrawGuard.settles()
                     write_read_file(files[i], outputs[i], r, config.quiet)?
                 } else if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
                 begin_batch_file(files, i + 1, failures)
@@ -678,6 +679,7 @@ priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, confi
     let is_read = true
     match (try parse_file_with(files[i], config, net, health)) {
         .Ok(result) => {
+            DrawGuard.settles()
             warn_page_errors(result, files[i])
             let out = format_result(move result, config)
             Limits.ends()
@@ -686,6 +688,7 @@ priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, confi
         }
         .Err(e) => {
             Limits.ends()
+            DrawGuard.settles()
             std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
             is_read = false
         }
