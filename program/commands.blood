@@ -645,7 +645,7 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Limits,
                 if read is .Some(r) {
                     Limits.ends()
                     DrawGuard.settles()
-                    write_read_file(files[i], outputs[i], r, config.quiet)?
+                    write_read_file(files, i, failures, outputs[i], r, config.quiet)?
                 } else if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
                 begin_batch_file(files, i + 1, failures)
             }
@@ -661,11 +661,23 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Limits,
 
 /// Has the program go on with file `i` if it starts again. Past the last file there is only the end to tell.
 priv fn begin_batch_file(files: [str], i: u64, failures: u64) needs { DrawGuard, Limits } {
-    DrawGuard.at(std.bytes.of_str(batch_text(files, i, failures)))
+    DrawGuard.next_place(std.bytes.of_str(batch_text(files, i, failures)))
+    DrawGuard.reach_place()
     if i < files.len() {
         // what a file that reaches a limit leaves for the new start
         Limits.begins(NEXT_FILE, std.bytes.of_str("$LOG_PREFIX error parsing ${files[i]}: "), std.bytes.of_str(batch_text(files, i + 1, failures + 1)))
     }
+}
+
+/// Says `messages`, without the end of its last line, the last there is to say of file `i`, and has the program go on with the next file if it starts again. Between the two
+/// nothing may ask for memory or let go of it, as that can wait for a thread that crashed (draw_guard.c).
+priv fn end_batch_file(files: [str], i: u64, failures: u64, messages: str) needs { DrawGuard, std.sys.Stdio } {
+    let place = batch_text(files, i + 1, failures)
+    defer keep(place)
+    DrawGuard.next_place(std.bytes.of_str(place))
+    // not `write_err_bytes`, which ends the program if nobody reads this any more
+    if !messages.is_empty() { std.sys.Stdio.eprintln(messages) }
+    DrawGuard.reach_place()
 }
 
 /// What `batch_place` reads.
@@ -684,12 +696,16 @@ priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, confi
             let out = format_result(move result, config)
             Limits.ends()
             write_file(output, out)?
-            if !config.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX ${files[i]} → $output (${millis(std.sys.Clock.now() - start)}ms)") }
+            let line = if config.quiet { "" } else { "$LOG_PREFIX ${files[i]} → $output (${millis(std.sys.Clock.now() - start)}ms)" }
+            defer keep(line)
+            end_batch_file(files, i, failures, line)
         }
         .Err(e) => {
             Limits.ends()
             DrawGuard.settles()
-            std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
+            let line = "$LOG_PREFIX error parsing ${files[i]}: ${e.message()}"
+            defer keep(line)
+            end_batch_file(files, i, failures + 1, line)
             is_read = false
         }
     }
@@ -697,12 +713,22 @@ priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, confi
     is_read
 }
 
-/// Writes what a task read of `file`, and says what `parse_batch_file` would.
-priv fn write_read_file(file: str, output: str, read: FileRead, quiet: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
+/// Writes what a task read of file `i`, and says what `parse_batch_file` would.
+priv fn write_read_file(files: [str], i: u64, failures: u64, output: str, read: FileRead, quiet: bool) needs { DrawGuard, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
     make_parent(output)?
-    tell(read.messages)
-    if read.result is .Some(text) { write_bytes(output, text)? }
-    if !quiet { std.sys.Stdio.eprintln("$LOG_PREFIX $file → $output (${read.ms}ms)") }
+    if read.result is .Some(text) {
+        try { write_bytes(output, text)? } catch {
+            e => {
+                tell(read.messages)
+                fail e
+            }
+        }
+    }
+    // all at once, or a crash could have some of it said again
+    let said = std.text.from_utf8_lossy(read.messages)
+    if quiet { said = (said.strip_suffix("\n") ?? said).clone() } else { said.push("$LOG_PREFIX ${files[i]} → $output (${read.ms}ms)") }
+    defer keep(said)
+    end_batch_file(files, i, failures, said)
 }
 
 /// Where a batch was when the program started again.

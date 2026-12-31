@@ -83,8 +83,8 @@ def check_children(folder):
         counts.append(sum(line.split()[0] == str(service.process.pid) and "Z" in line.split()[1] for line in listed if line))
     service.process.stdin.close()
     assert service.process.wait(10) == 0
-    # those of the last stop may still be there
-    assert counts[3] <= counts[0], f"dead children after each stop: {counts}"
+    # those of the last stop may still be there, but no more with each
+    assert max(counts[2:]) <= 2, f"dead children after each stop: {counts}"
 
 
 def main():
