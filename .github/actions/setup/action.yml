@@ -1,0 +1,21 @@
+name: Set up
+description: Blood and the libraries that bloodparse needs, on Linux. The ones built here are kept between runs.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          vendor/tesseract
+          vendor/tessdata
+        key: tesseract-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_tesseract.sh', 'scripts/tesseract_lines.patch', 'scripts/tesseract_pictures.patch') }}
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: vendor/resvg
+        key: resvg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_resvg.sh', 'scripts/resvg_licenses.py') }}
+    - run: scripts/setup.sh
+      shell: bash
+    - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      shell: bash
+    - run: sudo ldconfig "$PWD/vendor/lib" # the tests, and ./bp when it draws a page, look for PDFium there
+      shell: bash

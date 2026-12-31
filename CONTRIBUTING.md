@@ -74,7 +74,7 @@ scripts/compare.py
 scripts/check_docs.py
 ```
 
-`.github/workflows/ci.yml` has the full list, with the checks of the Node, Python and WebAssembly packages. You need those only
+`.github/workflows` has the full list, with the checks of the Node, Python and WebAssembly packages. You need those only
 if you changed what they use. After a change to a `package.blood` or to names that `program` or `wasm` uses, run
 `scripts/test_blood_package.sh` too: only that finds what works here but not for a project that uses the library.
 

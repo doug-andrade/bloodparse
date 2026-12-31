@@ -1,0 +1,53 @@
+name: Linux
+on: # ci.yml runs it for each kind of processor. Its three jobs run at once.
+  workflow_call:
+    inputs:
+      system: { type: string, required: true }
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - run: python3 scripts/check_docs.py
+      - run: blood check
+      - run: blood test
+  program:
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update && sudo apt-get install -y lld
+      - run: scripts/build_release.sh # the program as it goes into the packages
+      - run: python3 scripts/compare.py
+      - run: python3 scripts/compare_blocks.py
+      - run: python3 scripts/compare_complexity.py
+      - run: python3 scripts/compare_extras.py
+      - run: python3 scripts/compare_items.py
+      - run: python3 scripts/compare_jobs.py
+      - run: python3 scripts/check_mcp.py
+      - run: python3 scripts/compare_layout.py
+      - run: python3 scripts/compare_ocr.py
+      - run: python3 scripts/compare_ocr_merge.py
+      - run: python3 scripts/compare_ocria.py
+      - run: python3 scripts/compare_office.py
+      - run: python3 scripts/compare_pictures.py
+      - run: python3 scripts/compare_signals.py
+      - run: python3 scripts/compare_tesseract.py
+      - run: python3 scripts/compare_text_tables.py
+      - run: python3 scripts/compare_ruled_tables.py
+      - run: python3 scripts/compare_screenshots.py
+      - run: python3 scripts/compare_table_model.py
+      - run: scripts/build_packages.sh
+      - run: scripts/test_packages.sh
+  blood-package:
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - run: scripts/test_blood_package.sh
