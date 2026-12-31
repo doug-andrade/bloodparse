@@ -116,8 +116,11 @@ test("the program's own limits are errors of the document", async (t) => {
   process.env.BLOODPARSE_TIMEOUT = "1";
   t.after(() => delete process.env.BLOODPARSE_TIMEOUT);
   const pooled = pool(t, { ...options, ocrEnabled: true, poolSize: 1 });
-  await assert.rejects(pooled.parse(scan), /takes longer than 1 s/);
+  await pooled.warmUp();
+  // not after the limit: the program starts itself again in its place then, and has another name for a moment
   const before = programs();
+  assert.equal(before.length, 1);
+  await assert.rejects(pooled.parse(scan), /takes longer than 1 s/);
   assert.ok((await pooled.parse(SAMPLE)).text.length > 0);
   assert.deepEqual(programs(), before);
 });

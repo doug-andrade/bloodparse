@@ -37,7 +37,10 @@ def children(pid):
 def has_socket(pid):
     open_files = pathlib.Path(f"/proc/{pid}/fd")
     if open_files.is_dir():
-        return any(os.readlink(f).startswith("socket:") for f in open_files.iterdir())
+        try:
+            return any(os.readlink(f).startswith("socket:") for f in open_files.iterdir())
+        except (PermissionError, FileNotFoundError, ProcessLookupError):
+            return False  # it is ending: nobody but root may look then, or it has gone
     return len(lines("lsof", "-a", "-p", str(pid), "-i", "TCP", "-t")) > 0
 
 
