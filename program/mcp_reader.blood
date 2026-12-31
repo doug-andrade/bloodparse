@@ -40,7 +40,7 @@ priv struct ReadScans {
     answers_len: u64 = 0
 }
 
-/// How many bytes of answers are kept. After more, all pages are read again.
+/// How many bytes of answers are kept, with what was asked for. After more, all pages are read again.
 priv const MOST_KEPT_ANSWERS: u64 = 2_000_000
 
 priv struct ScannedPage { markdown: str, warnings: Vec<str> }
@@ -249,7 +249,7 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     out.add_warnings(warnings)
     // without scans the same pages always give the same text
     if !r.scans.pages.is_empty() {
-        r.scans.answers_len += out.text.len()
+        r.scans.answers_len += key.len() + out.text.len()
         if r.scans.answers_len > MOST_KEPT_ANSWERS { r.scans = ReadScans { document: document.clone() } }
         else { r.scans.answers.insert(key.clone(), out.clone()) }
     }
