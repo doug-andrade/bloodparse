@@ -166,13 +166,19 @@ def stopped(how, sent, ignored=False, mode="slow"):
             time.sleep(0.02)
         (os.killpg if how == "group" else os.kill)(p.pid, sent)
         out, err = p.communicate(timeout=30)
-        time.sleep(0.1)
-        alive = []
-        for pid in map(int, pids.read_text().split() if pids.exists() else []):
-            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
-            if state and state[0] not in "ZX":  # it has ended, and is being removed
-                alive.append(pid)
-                os.kill(pid, signal.SIGKILL)
+        # GUARD in office_files.blood looks a second time after a second, for what a program wrote while it was stopped
+        end = time.time() + 5
+        while True:
+            alive = []
+            for pid in map(int, pids.read_text().split() if pids.exists() else []):
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+                if state and state[0] not in "ZX":  # it has ended, and is being removed
+                    alive.append(pid)
+            if not alive and not any((d / "tmp").iterdir()) or time.time() > end:
+                break
+            time.sleep(0.1)
+        for pid in alive:
+            os.kill(pid, signal.SIGKILL)
         wrong = [f"exit {p.returncode}"] if p.returncode != (0 if ignored else -sent) else []
         wrong += [] if pids.exists() else ["the stand-in never got to work"]
         wrong += [f"{len(alive)} programs run on"] if alive else []
