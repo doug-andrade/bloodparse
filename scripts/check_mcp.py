@@ -87,11 +87,11 @@ def is_running(pid):
     return state != "" and not state.startswith("Z")
 
 
-def photo_pdf(pages):
-    """Every page is the photo of a receipt."""
+def photo_pdf(pages, text_pages=0):
+    """Every page is the photo of a receipt, after some pages of text with the same line at the top."""
     data = (pathlib.Path(BP).parent / "fixtures" / "pdf" / "receipt_scan.pdf").read_bytes()
     photo = data[data.index(b"stream\n") + 7:data.index(b"endstream")].hex()
-    return pictures_pdf(pages, "/Width 600/Height 600/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter[/ASCIIHexDecode/DCTDecode]", photo, 288, 288)
+    return pictures_pdf(pages, "/Width 600/Height 600/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter[/ASCIIHexDecode/DCTDecode]", photo, 288, 288, text_pages)
 
 
 def scanned_pdf(pages):
@@ -100,14 +100,22 @@ def scanned_pdf(pages):
     return pictures_pdf(pages, "/Width 60/Height 80/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/ASCIIHexDecode", noise, 600, 800)
 
 
-def pictures_pdf(pages, picture, data, width, height):
-    """Shows the same picture on every page."""
+def pictures_pdf(pages, picture, data, width, height, text_pages=0):
+    """Shows the same picture on every page, after the pages of text."""
     draw = f"q {width} 0 0 {height} 0 0 cm /I Do Q"
     objects = ["<</Type/Catalog/Pages 2 0 R>>", "",
                f"<</Type/XObject/Subtype/Image{picture}/Length {len(data) + 1}>>stream\n{data}>\nendstream",
                f"<</Length {len(draw)}>>stream\n{draw}\nendstream"]
     objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]/Resources<</XObject<</I 3 0 R>>>>/Contents 4 0 R>>"] * pages
-    objects[1] = f"<</Type/Pages/Count {pages}/Kids[{' '.join(f'{5 + i} 0 R' for i in range(pages))}]>>"
+    kids = [5 + i for i in range(pages)]
+    for i in range(1, text_pages + 1):
+        # enough words that no OCR is needed
+        lines = "".join(f" 0 -{40 if j == 1 else 14} Td (Line {j} of text page {i} is long enough to be read as text) Tj" for j in range(1, 15))
+        text = f"BT /F 9 Tf 20 {height - 20} Td (Running header of the report) Tj{lines} ET"
+        kids.insert(i - 1, len(objects) + 1)
+        objects += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents {len(objects) + 2} 0 R>>",
+                    f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    objects[1] = f"<</Type/Pages/Count {len(kids)}/Kids[{' '.join(f'{kid} 0 R' for kid in kids)}]>>"
     out = "%PDF-1.7\n" + "".join(f"{i + 1} 0 obj\n{body}\nendobj\n" for i, body in enumerate(objects))
     return (out + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\n%%EOF\n").encode()
 
@@ -356,6 +364,7 @@ def check_scans(docs):
     said = server.text("read_document", path="scans.pdf")
     assert 'Only pages 1 to 20 of 25 were read, as many pages are scans, which take long. For others, give "pages", such as "21-25".' in said, said
     assert said.count("<!-- page ") == 20, said
+    assert "2000 bytes" in server.refusal("search_document", path="scans.pdf", query="a " * 1000)
     assert server.text("search_document", path="scans.pdf", query="unicorn").startswith("Nothing found.")
     # a real one: each page is read by OCR once, however it is asked for
     (docs / "receipts.pdf").write_bytes(photo_pdf(4))
@@ -370,6 +379,14 @@ def check_scans(docs):
     assert again < first / 5, f"{first:.2f} s, then {again:.2f} s"
     assert some.count("<!-- page ") == 2 and "The document has 4 pages." in some, some
     assert some.split("<!-- page 3 -->")[0].strip() == whole[whole.index("<!-- page 2 -->"):whole.index("<!-- page 3 -->")].strip()
+    # a place found in the whole text stays where it is, also after some pages were read by themselves
+    (docs / "mixed.pdf").write_bytes(photo_pdf(9, text_pages=4))
+    place = server.text("search_document", path="mixed.pdf", query="Line 3 of text page 4").split("start ")[1].split(":")[0]
+    there = server.text("read_document", path="mixed.pdf", start=int(place))
+    assert there.startswith("Line 3 of text page 4") or "Line 3 of text page 4" in there.split("\n\n")[0], there
+    for pages in ("3-9", "12", "4"):
+        server.text("read_document", path="mixed.pdf", pages=pages)
+    assert server.text("read_document", path="mixed.pdf", start=int(place)) == there
     # and is read again where the file has changed
     (docs / "receipts.pdf").write_bytes(photo_pdf(1) + b"\n")
     assert server.text("read_document", path="receipts.pdf").count("PDK") == 1

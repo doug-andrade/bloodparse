@@ -34,7 +34,14 @@ priv struct ReadScans {
     pages: std.BTreeMap<u64, ScannedPage> = std.BTreeMap.new()
     /// Those about no page.
     warnings: Vec<str> = []
+    /// The whole answers so far, by what was asked for. A line that repeats on each page is left out only among pages that are read
+    /// together. So an answer that is put together again from kept pages can be longer or shorter, and a "start" would be elsewhere.
+    answers: std.BTreeMap<str, DocumentText> = std.BTreeMap.new()
+    answers_len: u64 = 0
 }
+
+/// How many bytes of answers are kept. After more, all pages are read again.
+priv const MOST_KEPT_ANSWERS: u64 = 2_000_000
 
 priv struct ScannedPage { markdown: str, warnings: Vec<str> }
 
@@ -156,6 +163,11 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     config.max_pages = std.u32.MAX.to_u64()
     let has_scans = is_pdf(file) && r.settings.ocr_enabled
     if r.scans.document != document { r.scans = ReadScans { document: document.clone() } }
+    if r.scans.answers.get_cloned(key) is .Some(kept) {
+        r.last_key = key
+        r.last = kept.clone()
+        return kept
+    }
     // the pages to read, where they aren't all
     let wanted: Vec<u32> = chosen.clone()
     // the last page that is read, as many are scans
@@ -235,6 +247,12 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     for n in said { out.notes.push("Note: ${n.replace(" (--include-hidden shows them)", ", and this server can't show them")}.") }
     warnings.append_move(r.scans.warnings.clone())
     out.add_warnings(warnings)
+    // without scans the same pages always give the same text
+    if !r.scans.pages.is_empty() {
+        r.scans.answers_len += out.text.len()
+        if r.scans.answers_len > MOST_KEPT_ANSWERS { r.scans = ReadScans { document: document.clone() } }
+        else { r.scans.answers.insert(key.clone(), out.clone()) }
+    }
     r.last_key = key
     r.last = out.clone()
     out

@@ -277,7 +277,7 @@ Python, `uvx bloodparse mcp FOLDER` works too.
 |:---|:---|
 | `list_documents` | The documents in the folders, with their sizes: up to 300 |
 | `read_document` | The document, or some of its pages, as Markdown. A long one comes in parts of 40,000 bytes, about 10,000 tokens, and each says how to go on |
-| `search_document` | The places where some words stand, also where they go on in the next line or page, each with its page and with the `start` from which `read_document` goes on there: up to 30 |
+| `search_document` | The places where some words stand, also where they go on in the next line or page, each with its page and with the `start` from which `read_document` goes on there: up to 30. The words may have up to 1,000 bytes |
 | `page_image` | A page of a PDF, or a picture, as an image, for charts, drawings and handwriting |
 
 **Which files it gives out.** Only documents in the folders that you name, and in the folders in them:

@@ -119,3 +119,11 @@ test "words over lines are found wherever a line ends in them" {
     d.add_page(1, "a b\n$words\n$words\nc", true)
     assert find_words(d, words, .None)?.starts_with("Found in 3 places:")
 }
+
+test "a line with nothing but marks doesn't part the words, and long queries are refused" {
+    let d = DocumentText {}
+    d.add_page(1, "the command\n\n\\*\\*\\*\n```\nbp parse", true)
+    assert find_words(d, "command bp", .None)?.starts_with("Found in 1 place:")
+    assert find_words(d, "é".repeat(500), .None)? == "Nothing found."
+    assert (try find_words(d, "é".repeat(501), .None)) is .Err(e) && e.why.contains("it has 1002 bytes, and 1000 are the most")
+}

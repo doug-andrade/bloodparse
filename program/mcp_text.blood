@@ -101,6 +101,8 @@ priv fn plain_line(line: str, small: bool) -> str {
 }
 
 priv const MOST_FOUND: u64 = 30
+/// How many bytes the words to search for may have.
+priv const MOST_QUERY: u64 = 1_000
 /// How much is shown on each side of what was found, in bytes.
 priv const AROUND: u64 = 120
 
@@ -134,6 +136,8 @@ priv fn next_boundary(s: str, at: u64) -> u64 {
 /// is one line, but its rest can be on the next page or in the next column. So words that go on in the lines below are found too.
 /// `pages` are those that `d` was read with: a place counts from the first of them.
 fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { NotReadable } {
+    // the server itself searches, and each line is compared with as much text as the words have
+    if words.len() > MOST_QUERY { fail NotReadable { why: "\"query\" is too long: it has ${words.len()} bytes, and $MOST_QUERY are the most" } }
     let wanted = plain_line(words, true)
     if wanted.is_empty() { fail NotReadable { why: "\"query\" has no words to look for" } }
     let many_words = wanted.contains(" ")
@@ -150,6 +154,8 @@ fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { No
         at += line.len() + 1
         if is_between(line) { continue }
         let plain = plain_line(line, true)
+        // nothing but marks, such as `***`
+        if plain.is_empty() { continue }
         let here = LineAt { start, end: at - 1, len: plain.len() }
         let joint = ""
         if many_words && !tail.is_empty() {
