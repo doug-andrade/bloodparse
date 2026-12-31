@@ -1,0 +1,18 @@
+name: Built before
+description: Brings back what an earlier run built, if every file it is built from is the same. Keeps it after the job otherwise.
+inputs:
+  what: { description: "a name for it, one for each way to build", required: true }
+  path: { description: "the files that are built", required: true }
+outputs:
+  there: { description: "true if there is nothing to build", value: "${{ steps.cache.outputs.cache-hit }}" }
+runs:
+  using: composite
+  steps:
+    - id: system # the compiler and the C library are those of the runner's image
+      run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      shell: bash
+    - id: cache # without restore-keys: only what was built from the very same files will do
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ${{ inputs.path }}
+        key: built-${{ inputs.what }}-${{ runner.arch }}-${{ steps.system.outputs.image }}-${{ hashFiles('src/**', 'program/**', 'native/**', 'wasm/**', 'package.blood', 'package.lock', 'workspace.blood', 'scripts/*.sh', 'scripts/*.patch', 'scripts/start/**', 'scripts/function_order/**', '.github/actions/**', '.github/workflows/**', 'LICENSE', 'NOTICE', 'DIFFERENCES.md') }}

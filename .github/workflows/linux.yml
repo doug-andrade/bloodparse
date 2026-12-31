@@ -22,7 +22,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
       - run: test -x /usr/lib/llvm-18/bin/ld.lld && echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # its lld is on the runners already
-      - run: scripts/build_release.sh # the program as it goes into the packages
+      - id: built
+        uses: ./.github/actions/built
+        with: { what: release, path: bp }
+      - if: steps.built.outputs.there != 'true'
+        run: scripts/build_release.sh # the program as it goes into the packages
       # Side by side. A pull request has the slow checks in a job of their own, and main has them here too.
       - run: scripts/run_checks.sh packages ${{ github.event_name == 'pull_request' && 'quick' || 'all' }}
   ocr:
@@ -31,7 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
-      - run: blood build -o ./bp # the same program without link-time optimization, which takes a minute less
+      - id: built
+        uses: ./.github/actions/built
+        with: { what: quick, path: bp }
+      - if: steps.built.outputs.there != 'true'
+        run: blood build -o ./bp # the same program without link-time optimization, which takes a minute less
       - run: scripts/run_checks.sh slow
   blood-package:
     runs-on: ${{ inputs.system }}

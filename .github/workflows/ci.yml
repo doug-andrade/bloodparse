@@ -31,7 +31,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: test -x /usr/lib/llvm-18/bin/ld.lld && echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # clang, lld and llvm-ar are on the runners already
       - run: scripts/setup.sh --wasm
-      - run: scripts/build_wasm.sh
+      - id: built
+        uses: ./.github/actions/built
+        with:
+          what: wasm
+          path: |
+            packages/wasm/bloodparse.wasm
+            packages/wasm/licenses
+            packages/wasm/LICENSE
+            packages/wasm/NOTICE
+            packages/wasm/DIFFERENCES.md
+      - if: steps.built.outputs.there != 'true'
+        run: scripts/build_wasm.sh
       - run: node --test packages/wasm/package.test.mjs
       - run: node scripts/compare_wasm.mjs
       - run: node scripts/check_wasm_browser.mjs
