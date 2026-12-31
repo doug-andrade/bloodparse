@@ -67,10 +67,7 @@ blood check
 blood lint        # exits with 1 and prints about 50 findings on unchanged code too: look at what is new
 blood test
 blood build -o ./bp
-for check in scripts/compare_*.py; do
-  [ "$check" = scripts/compare_packages.py ] || "$check" || echo "FAILED: $check"    # that one needs a LiteParse build
-done
-scripts/compare.py
+scripts/run_checks.sh all compare_readers compare_fonts    # side by side
 scripts/check_docs.py
 ```
 
