@@ -38,6 +38,7 @@ two files have the same name, and this page names them without their folder.
 2. **Read the pages.** `extract.blood` joins characters into text items with a place, a font and a style. `page_text.blood`,
    `segment.blood`, `dedup.blood`, `text_clip.blood`, `encoding_repair.blood` and `tex_math.blood` do parts of it, and
    `page_objects.blood` reads lines, images and links. `loose_accents.blood`, which isn't from LiteParse, joins accents to letters.
+   Nor is `covered_glyphs.blood`: it has PDFium give the signs that a font for code draws as part of their neighbour, such as the "!" of "!=".
    What the program's output doesn't show, such as the colours of text, is left out (`details_unused` in `config.blood`); callers
    of the library get all of it.
    Beside that, `damage.blood` looks for damage (below).
@@ -111,7 +112,7 @@ does the same. If it is none of the known ways, as on a Mac, slanted text and te
 2. `page_commands.blood` runs the commands of a page and notes what they draw: text with its font and place, paths and pictures.
    Nothing is painted.
 3. `document_fonts.blood` opens each font once. It says which character a code stands for, how wide it is and which box its glyph has.
-4. `text_page.blood` puts the characters in PDFium's order. From there `own_letters.blood` hands them to `extract.blood`, which works as
+4. `text_page.blood` puts the characters in PDFium's order, and `own_covered.blood` has it take in the signs drawn as part of a neighbour. From there `own_letters.blood` hands them to `extract.blood`, which works as
    it does with PDFium. What that file and its helpers ask PDFium for goes through the service `PdfiumText` (`pdfium_text.blood`), since
    PDFium may only be used by one task. For our letters its layer is `Nobody`: they bring all answers, and a question would
    mean that the page is refused.
@@ -241,7 +242,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | The table model | `table_net*.blood`, `table_image_net.blood`, `table_pages.blood`, `table_features.blood`, `table_signals.blood`, `table_units.blood`, `table_groups.blood`, `drawn_rules.blood`, `grid_lattice.blood`, `matrices.blood`, `model_*.blood` |
 | ONNX Runtime | `onnx_runtime.blood` says what it does, `program/onnx_library.blood` loads and calls it |
 | Python and Node packages | `packages`, `program/serve.blood`, `program/caller_watch.blood`, `library_json.blood`, `parse_session.blood` |
-| The server for AI agents | `program/mcp_server.blood` has the tools and answers the client, with Blood's packages `mcp` and `mcp.stdio` for the protocol. `program/mcp_folders.blood` says which files may be read, with `program/mcp_files.c` for what only macOS tells. `program/mcp_reader.blood` has a copy of the program with `serve` read them, so that a crash, a limit or a cancelled call ends only the copy. `program/mcp_text.blood` cuts long texts into parts and finds words |
+| The server for AI agents | `program/mcp_server.blood` has the tools and answers the client, with Blood's packages `mcp` and `mcp.stdio` for the protocol. `program/mcp_folders.blood` says which files may be read, with `program/mcp_files.c` for what only macOS tells. `program/mcp_reader.blood` has a copy of the program with `serve` read them, so that a crash, a limit or a cancelled call ends only the copy. `program/mcp_text.blood` cuts long texts into parts and finds words, and `program/mcp_search.blood` looks for them in all documents of a folder |
 | The WebAssembly package | `packages/wasm`, `wasm/wasm.blood`, `outside_ocr.blood` |
 | Use from another Blood project | `library.blood`, with a guide and a sample in `packages/blood` |
 | Written by a script, never by hand | `tables.blood`, `bidi_tables.blood`, `file_signatures.blood`, `tessdata_files.blood`, `cmyk_colors.blood`, `standard_fonts.blood`, `encoding_tables.blood` |

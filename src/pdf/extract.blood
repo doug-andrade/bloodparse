@@ -79,6 +79,7 @@ pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to
     from = match move from {
         .Pdfium(page, text) => {
             chars = PdfiumText.chars(text)
+            place_covered(mut chars, page.covered.map { c => c.glyph })
             .Pdfium(page, text)
         }
         .Own(o) => {
@@ -244,7 +245,11 @@ priv fn extract_pass(p: PageSource, mut table: FontTable, mut actual: ActualText
         let frame = RunFrame.of(rotation)
         if seg.has_content && seg.frame != frame { seg.flush(mut items) }
         let baseline: Option<f32> = .None
-        if (cluster.is_none() || flat) && p.from.origin(level) is .Some(o) {
+        // PDFium says where one of these stands without the form that it is in, so another letter tells the foot of the line
+        let foot: Option<u64> = if raw.kind == CHAR_IN_PLACE {
+            letter_on_line(p.chars, i, raw.loose, (frame == .Viewport) == (p.geometry.view.b == 0.0))
+        } else if cluster.is_none() || flat { .Some(level) } else { .None }
+        if foot is .Some(k) && p.from.origin(k) is .Some(o) {
             let (x, y) = p.geometry.view.apply(o.0, o.1)
             baseline = .Some(frame.y_of(x, y))
         }
@@ -259,7 +264,8 @@ priv fn extract_pass(p: PageSource, mut table: FontTable, mut actual: ActualText
             code: raw.code
             object: raw.object
             unmapped: raw.is_unmapped() && !read.recovered
-            advance: 0.0
+            // such a character has no code to ask the font about
+            advance: if raw.kind == CHAR_IN_PLACE && cache.meta.scale_y is .Some(scale) && scale > 0.0 { loose.width() / scale } else { 0.0 }
             place: p.from.code_place(i)
             rotation
         }
@@ -360,12 +366,12 @@ priv fn read_char(p: PageSource, mut table: FontTable, mut cache: MetaCache, i: 
 
 priv fn start_run(mut seg: SegmentBuilder, mut table: FontTable, ch: SegChar, meta: ObjTextMeta, i: u64) needs { PdfiumText } {
     let size = if meta.font_size > 0.0 { meta.font_size } else { ch.loose.tall() }
-    seg.start(SegChar { advance: table.advance(meta.font, ch.code, ch.place, size), ..ch }, meta)
+    seg.start(SegChar { advance: if ch.advance > 0.0 { ch.advance } else { table.advance(meta.font, ch.code, ch.place, size) }, ..ch }, meta)
     seg.first_char = i
 }
 
 priv fn append_char(mut seg: SegmentBuilder, mut table: FontTable, ch: SegChar) needs { PdfiumText } {
-    seg.push_char(SegChar { advance: table.advance(seg.font, ch.code, ch.place, seg.font_size), ..ch })
+    seg.push_char(SegChar { advance: if ch.advance > 0.0 { ch.advance } else { table.advance(seg.font, ch.code, ch.place, seg.font_size) }, ..ch })
 }
 
 /// Whether a letter that went back against the writing direction did so to start another line.

@@ -313,6 +313,12 @@ Text, JSON and Markdown have these letters now, found on pages of the accuracy t
   is "Gómez" (`loose_accents.blood`). An accent beside a word stays a sign.
 - **Hindi, Bengali, Thai, Arabic with vowel marks** and other scripts, as Chromium prints them, are read from the text that the
   file gives for each group of glyphs (`actual_text.blood`). LiteParse repeats some letters and puts spaces into words.
+- **Signs that a font for code joins,** such as "!=", "->" and "--" in JetBrains Mono, Fira Code and Cascadia Code. The font draws one
+  wide sign and an empty glyph beside it, and PDFium leaves out what has no width, so that LiteParse reads "=" for "!=" and "-all" for
+  "--all". The PDF has the character of the empty glyph too, and it is read now (`covered_glyphs.blood`, with the tests in
+  `covered_glyphs_tests.blood`). That goes for signs, letters and digits of ASCII whose place a neighbour's glyph of the same font, size and line
+  reaches over; other empty glyphs stay out. Of a sign drawn twice, as for a shadow, one copy
+  stays where PDFium keeps one of its neighbour's. The text of 2,068 PDFs, nearly all from the web, stayed the same with it.
 - **Files saved again by Preview on a Mac** may number the glyphs of a font anew and keep the old table of letters, so that "shifts"
   reads "shi!s". If the names of the glyphs show that, they are used.
 - **Small capitals and old-style figures** with codes of their own, the codes that Word writes for the Symbol font, and the names and

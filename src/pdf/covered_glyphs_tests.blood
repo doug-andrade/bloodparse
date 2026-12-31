@@ -1,0 +1,177 @@
+/// Tests of signs that a font for code draws as one glyph. Not from LiteParse. Both readers have to give the same.
+namespace bloodparse;
+
+/// A font 0.6 wide in which "a" and "." draw themselves, "w" is a "=" drawn over the place before it and its own, "W" one over
+/// two places before it, "R" one over the place after it, "n" a "=" alone, and "b", "c" and "s" draw nothing: a "=", a "-" and a space. "D", "E", "F"
+/// and "d" are drawn as "w", "R", "W" and "n" are, and stand for a "-".
+priv const CODE_FONT: str = "<< /Type /Font /Subtype /Type3 /FontBBox [-1200 -200 1200 800] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 6 0 R /dot 7 0 R /w 8 0 R /W 9 0 R /R 10 0 R /n 11 0 R /none 12 0 R >> /Encoding << /Type /Encoding /Differences [46 /dot 68 /w /R /W 82 /R 87 /W 97 /a /none /none /n 110 /n 115 /none 119 /w] >> /FirstChar 46 /LastChar 119 /Widths [${"600 ".repeat(74)}] /ToUnicode 13 0 R >>"
+
+priv fn glyph_of(left: i32, right: i32) -> str { stream_of("600 0 $left 0 $right 500 d1 $left 0 ${right - left} 500 re f") }
+
+priv fn code_page(content: str, form: str = "") -> Vec<u8> {
+    let map = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n13 beginbfchar\n<2E> <002E>\n<44> <002D>\n<45> <002D>\n<46> <002D>\n<64> <002D>\n<52> <003D>\n<57> <003D>\n<61> <0061>\n<62> <003D>\n<63> <002D>\n<6E> <003D>\n<73> <0020>\n<77> <003D>\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend"
+    pdf_of([
+        "<< /Type /Catalog /Pages 2 0 R >>"
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /Font << /F1 4 0 R >> /XObject << /X1 14 0 R >> >> /Contents 5 0 R >>"
+        CODE_FONT
+        stream_of(content)
+        glyph_of(50, 550), glyph_of(200, 400), glyph_of(-550, 550), glyph_of(-1150, 550), glyph_of(50, 1150), glyph_of(50, 550)
+        stream_of("600 0 0 0 0 0 d1")
+        stream_of(map)
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 400 400] /Matrix [2 0 0 2 10 20] /Resources << /Font << /F1 4 0 R >> >> /Length ${form.len()} >>\nstream\n$form\nendstream"
+    ])
+}
+
+/// Commands that draw each of `text` as an object of its own, as browsers do. A sign in brackets comes from the /ActualText of an
+/// empty glyph.
+priv fn one_by_one(text: str, matrix: str = "1 0 0 1 50 200") -> str {
+    let out = "BT /F1 10 Tf $matrix Tm "
+    let step: u64 = 0
+    let i: u64 = 0
+    let cs = to_chars(text)
+    while i < cs.len() {
+        let (c, mark) = (std.text.from_utf8_lossy([cs[i].to_u8()]), "")
+        if cs[i] == '[' {
+            mark = std.text.from_utf8_lossy([cs[i + 1].to_u8()])
+            c = "b"
+            i += 2
+        }
+        if !mark.is_empty() { out.push("/Span << /ActualText ($mark) >> BDC ") }
+        out.push("$step 0 Td ($c) Tj ")
+        if !mark.is_empty() { out.push("EMC ") }
+        step = 6
+        i += 1
+    }
+    out.push("ET ")
+    out
+}
+
+priv fn item_shown(t: TextItem) -> str { "${t.text} ${t.x} ${t.y} ${t.width} ${t.height}" }
+
+/// What both readers read, which has to be the same.
+priv fn read_code(data: Vec<u8>) -> str needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let c = LiteParseConfig { quiet: true, ocr_enabled: false, pdf_reader: .Pdfium }
+    let one = parse_bytes(data, c)?.pages[0].text_items
+    c.pdf_reader = .Blood
+    let other = parse_bytes(data, c)?.pages[0].text_items
+    if (one.map { t => item_shown(t) }) != (other.map { t => item_shown(t) }) { fail ParseError.Other("the readers differ") }
+    std.text.join(one.map { t => t.text.clone() }, "|")
+}
+
+/// What PDFium reads.
+priv fn read_with_pdfium(data: Vec<u8>) -> str needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+    let items = parse_bytes(data, LiteParseConfig { quiet: true, ocr_enabled: false, pdf_reader: .Pdfium })?.pages[0].text_items
+    std.text.join(items.map { t => t.text.clone() }, "|")
+}
+
+test "a sign under the glyph of its neighbour is read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        for (drawn, text) in [
+            // by the font or by an /ActualText, before the drawn glyph or after it
+            ("abwa", "a==a"), ("a[!]wa", "a!=a"), ("aRba", "a==a"), ("aR[>]a", "a=>a"), ("a[!]bWa", "a!==a")
+            // at the start of a line, and between spaces
+            ("cwa", "-=a"), ("[<]w", "<="), ("as[!]wsa", "a != a")
+        ] {
+            assert read_code(code_page(one_by_one(drawn)))? == text
+        }
+    }
+}
+
+test "what draws nothing and lies under no neighbour stays out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        // no glyph reaches over it, or it is a space, or not of ASCII
+        assert !read_code(code_page(one_by_one("aba")))?.contains("=")
+        assert !read_code(code_page(one_by_one("a[!]na")))?.contains("!")
+        assert read_code(code_page(one_by_one("aswa")))? == "a =a"
+        // of another size, and on another line
+        assert !read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj 6 0 Td (c) Tj /F1 9 Tf 6 0 Td (wa) Tj ET"))?.contains("-")
+        assert !read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj 6 0 Td (c) Tj 6 -3 Td (wa) Tj ET"))?.contains("-")
+    }
+}
+
+test "no sign is read twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        // one text for the empty glyph and the drawn one
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj /Span << /ActualText (!=) >> BDC 6 0 Td (b) Tj 6 0 Td (w) Tj EMC 6 0 Td (a) Tj ET"))?.replace(" ", "") == "a!=a"
+        // a space that InDesign puts under the first dot of a row
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj /Span << /ActualText (.) >> BDC 6 0 Td (s) Tj EMC 0.08 0 Td (.....) Tj ET"))? == "a....."
+    }
+}
+
+/// As for a shadow, for bold type, or with a copy that can't be seen.
+test "signs of text that is drawn twice are read once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let line = one_by_one("a[!]wa[!]bWa")
+        for x in ["50", "50.05", "50.3"] {
+            assert read_code(code_page("$line${one_by_one("a[!]wa[!]bWa", "1 0 0 1 $x 200")}"))? == "a!=a!==a"
+        }
+        assert read_code(code_page("3 Tr $line 0 Tr $line"))? == "a!=a!==a"
+        // each glyph right after its first copy
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj 0 0 Td (a) Tj 6 0 Td (c) Tj 0 0 Td (c) Tj 6 0 Td (w) Tj 0 0 Td (w) Tj 6 0 Td (a) Tj ET"))? == "a-=a"
+    }
+}
+
+test "a glyph that stands for the whole sign says it alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let whole = "/Span << /ActualText (-=) >> BDC"
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj 6 0 Td (c) Tj $whole 6 0 Td (w) Tj EMC 6 0 Td (a) Tj ET"))?.replace(" ", "") == "a-=a"
+    }
+}
+
+/// PDFium joins a "-" to one before it that comes from an /ActualText.
+test "a hyphen of an /ActualText keeps those after it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let drawn = "/Span << /ActualText (-) >> BDC"
+        assert read_code(code_page(one_by_one("a[-]Da[-][-]Fa")))? == "a--a---a"
+        assert read_code(code_page(one_by_one("aE[-]sda")))? == "a-- -a"
+        assert read_code(code_page(one_by_one("a[-]wa")))? == "a-=a"
+        // where the font says that the empty glyph is a space, one "-" is lost as before, and no other
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj $drawn 6 0 Td (s) Tj EMC 6 0 Td (D) Tj 6 0 Td (a) Tj ET"))?.replace(" ", "") == "a-a"
+        assert read_code(code_page("BT /F1 10 Tf 50 200 Td (a) Tj $drawn 6 0 Td (s) Tj EMC 6 0 Td (w) Tj 6 0 Td (a) Tj ET"))? == "a-=a"
+    }
+}
+
+/// Copying a long one for each of its objects took 20 seconds on a file of 12 KB.
+priv fn short_texts(data: Vec<u8>) -> Option<Vec<str>> needs { Pdfium } {
+    defer keep(data)
+    Pdfium.init()
+    let doc = Pdfium.load(data, .None)?
+    defer Pdfium.close(doc)
+    let page = Pdfium.load_page(doc, 0)?
+    defer Pdfium.close_page(page)
+    let out: Vec<str> = []
+    for o in page_objects(page) {
+        out.push(match object_short_text(o) { .None => "none", .Some((.None, _)) => "long", .Some((.Some(t), _)) => t.clone() })
+    }
+    .Some(out)
+}
+
+test "only a short text of a mark is read for an empty glyph" {
+    provide { Pdfium } {
+        let content = "BT /F1 10 Tf 50 200 Td (a) Tj /Span << /ActualText (-) >> BDC 6 0 Td (b) Tj EMC /Span << /ActualText (${"x".repeat(100)}) >> BDC 6 0 Td (b) Tj EMC ET"
+        assert short_texts(code_page(content)) == .Some(["none", "-", "long"])
+    }
+}
+
+test "signs under a neighbour's glyph in turned and slanted text and in forms" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        for matrix in ["0 1 -1 0 200 50", "0 -1 1 0 200 300", "2 0 0 2 50 200"] {
+            assert read_code(code_page(one_by_one("aa[!]wa[!]bWa", matrix)))? == "aa!=a!==a"
+        }
+        // on a Mac our reader leaves slanted text to PDFium
+        let slanted = code_page(one_by_one("aa[!]wa[!]bWa", "1 0 0.3 1 50 200"))
+        assert read_with_pdfium(slanted)? == "aa!=a!==a"
+        if !has_unknown_angles() { assert read_code(slanted)? == "aa!=a!==a" }
+        assert read_code(code_page("/X1 Do", one_by_one("aa[!]wsa[!]wa", "1 0 0 1 50 100")))? == "aa!= a!=a"
+    }
+}
+
+test "a sign under a neighbour's glyph has its own place" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        for drawn in ["cw", "[!]w", "Rb"] {
+            let items = parse_bytes(code_page(one_by_one(drawn)), LiteParseConfig { quiet: true, ocr_enabled: false })?.pages[0].text_items
+            assert items.len() == 1 && (items[0].x - 50.0).abs() < 0.01 && (items[0].width - 12.0).abs() < 0.01
+        }
+    }
+}

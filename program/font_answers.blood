@@ -49,17 +49,17 @@ priv fn ProgramTables.char_of(mut t: ProgramTables, font: FontH, mut sum: Option
 }
 
 /// The first differences of a page. `ours` and `text` have the same characters. A refusal is one that a parse meets only here.
-fn answer_differences(mut r: OwnWorker, i: u64, drawn: DrawnPage, ours: PageLetters, page: PageH, text: TextH, mut programs: ProgramTables) -> Vec<LetterDifference> needs { Pdfium, PdfiumText, GlyphShapes } fails { Refusal } {
+fn answer_differences(mut r: OwnWorker, i: u64, drawn: DrawnPage, ours: PageLetters, page: ListedPage, text: TextH, mut programs: ProgramTables) -> Vec<LetterDifference> needs { Pdfium, PdfiumText, GlyphShapes } fails { Refusal } {
     let view = r.file.page_view(r.pages[i], 0)?
     let g = view.geometry
     let chars = ours.chars.clone()
     let its_chars = read_chars(text)
+    place_covered(mut its_chars, page.covered.map { c => c.glyph })
     let own = provide { SystemAngle.Of(system_angle_way()) } { r.fonts.own_letters(drawn, ours.clone(), g.view)? }
     own.image_rules = own_image_rules(drawn, view)
     own.under_picture = own_picture_covers_text(drawn, view)
     let a: LetterSource = .Own(move own)
-    let listed = ListedPage.of(page)
-    let b: LetterSource = .Pdfium(listed.clone(), text)
+    let b: LetterSource = .Pdfium(page.clone(), text)
     let c = AnswerCheck {}
     let (table, its_table) = (a.font_table(), b.font_table())
     let (cache, its_cache) = (MetaCache {}, MetaCache {})
@@ -144,7 +144,7 @@ fn answer_differences(mut r: OwnWorker, i: u64, drawn: DrawnPage, ours: PageLett
         c.same("repaired text", "${table.decode(fonts[k], garbage, false, chars[k], chars[k].unicode)}", "${its_table.decode(its_fonts[k], its_garbage, false, its_chars[k], its_chars[k].unicode)}")
     }
     let (spaces, its_spaces) = (a.dropped_spaces(), DroppedSpaces {})
-    read_dropped_spaces(mut its_spaces, listed, g.view)
+    read_dropped_spaces(mut its_spaces, page, g.view)
     c.index = 0
     c.same("dropped_spaces", spaces_text(spaces), spaces_text(its_spaces))
     let is_right_to_left = drawn.right_to_left

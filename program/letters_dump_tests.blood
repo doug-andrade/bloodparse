@@ -9,9 +9,10 @@ priv fn first_page_letters(path: str) -> PageLetters needs { Pdfium, std.sys.Fs 
     defer Pdfium.close(doc)
     let .Some(page) = Pdfium.load_page(doc, 0) else { return PageLetters {} }
     defer Pdfium.close_page(page)
-    let .Some(text) = Pdfium.load_text(page) else { return PageLetters {} }
+    let listed = ListedPage.of(page)
+    let .Some(text) = load_letters(listed) else { return PageLetters {} }
     defer Pdfium.close_text(text)
-    pdfium_letters(text)
+    pdfium_letters(listed, text)
 }
 
 priv fn renumbered(p: PageLetters) -> PageLetters {
@@ -92,7 +93,8 @@ priv fn answers_after(path: str, change: (mut DocumentFonts) -> ()) -> Vec<str> 
     defer Pdfium.close(doc)
     let .Some(page) = Pdfium.load_page(doc, 0) else { return ["unread"] }
     defer Pdfium.close_page(page)
-    let .Some(text) = Pdfium.load_text(page) else { return ["unread"] }
+    let listed = ListedPage.of(page)
+    let .Some(text) = load_letters(listed) else { return ["unread"] }
     defer Pdfium.close_text(text)
     let .Ok(own) = try OwnDocument.open(data.clone(), .None) else { return ["refused"] }
     let r = own.worker()
@@ -100,7 +102,7 @@ priv fn answers_after(path: str, change: (mut DocumentFonts) -> ()) -> Vec<str> 
     let (drawn, letters) = move found
     change(mut r.fonts)
     let programs = ProgramTables {}
-    let .Ok(d) = try { provide { PdfiumText.Live } { answer_differences(mut r, 0, drawn, letters, page, text, mut programs)? } } else { return ["refused"] }
+    let .Ok(d) = try { provide { PdfiumText.Live } { answer_differences(mut r, 0, drawn, letters, listed, text, mut programs)? } } else { return ["refused"] }
     d.map { x => x.field.clone() }
 }
 

@@ -7,7 +7,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - `bloodparse mcp FOLDER...`, a [server for AI agents](docs/usage.md#for-ai-agents-an-mcp-server) by the Model Context Protocol. An agent can list,
-  read and search the documents in the folders that you name, and look at their pages, but reach no other file. It works over stdin and stdout
+  read and search the documents in the folders that you name, one by one or all at once, and look at their pages, but reach no other file. It works over stdin and stdout
 - A warning for each page of a scan that the built-in OCR was unsure of, so that many words may be wrong, and for one that shows
   writing of which OCR could read hardly anything
 - A document that takes longer than 5 minutes or more than 4 GB of memory is stopped, with an error that says so, and a batch goes on with
@@ -23,6 +23,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
 ### Fixed
+- Code in a font that joins signs, such as JetBrains Mono, Fira Code or Cascadia Code, keeps all its characters. Before, "!=" could read "=",
+  and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
 - Python reports the directory name when given a folder instead of a document, before starting a parser process
 - When the program crashes while it reads a large folder and goes on, it no longer says twice that a file is done. No file was lost or wrong
 - Forms whose labels take several lines beside a value of one are tables in Markdown more often, with each value beside its whole

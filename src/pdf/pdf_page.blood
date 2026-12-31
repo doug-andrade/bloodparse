@@ -124,9 +124,17 @@ pub fn page_objects(page: PageH) -> Vec<ObjH> needs { Pdfium } {
 }
 
 /// An open page with its `page_objects`, listed once: a page can have very many. Good until the page is closed.
-pub struct ListedPage { handle: PageH, objects: Vec<ObjH> }
+pub struct ListedPage {
+    handle: PageH
+    objects: Vec<ObjH>
+    /// The characters that PDFium leaves out as others are drawn over them, for `load_letters`.
+    covered: Vec<CoveredObject>
+}
 
-pub fn ListedPage.of(page: PageH) -> ListedPage needs { Pdfium } { ListedPage { handle: page, objects: page_objects(page) } }
+pub fn ListedPage.of(page: PageH) -> ListedPage needs { Pdfium } {
+    let objects = page_objects(page)
+    ListedPage { handle: page, covered: covered_objects(objects), objects }
+}
 
 pub fn form_objects(form: ObjH) -> Vec<ObjH> needs { Pdfium } {
     let out: Vec<ObjH> = []
@@ -173,18 +181,37 @@ pub fn object_clip_paths(obj: ObjH) -> Option<Vec<Vec<Segment>>> needs { Pdfium 
 /// The text that marks around the object say it stands for, from the innermost that has one,
 /// and which mark that is.
 pub fn object_actual_text(obj: ObjH) -> Option<(str, u64)> needs { Pdfium } {
+    let (mark, len) = actual_text_mark(obj)?
+    .Some((mark_actual_text(mark, len)?, mark.id()))
+}
+
+/// How many bytes one character has at most, with room to spare.
+const SHORT_TEXT_BYTES: u64 = 16
+
+/// The same without the text when that is longer than one character. Many objects can share a long one, so it isn't copied.
+fn object_short_text(obj: ObjH) -> Option<(Option<str>, u64)> needs { Pdfium } {
+    let (mark, len) = actual_text_mark(obj)?
+    .Some((if len > SHORT_TEXT_BYTES { .None } else { mark_actual_text(mark, len) }, mark.id()))
+}
+
+/// The innermost mark around the object with an /ActualText, and how many bytes that has.
+priv fn actual_text_mark(obj: ObjH) -> Option<(MarkH, u64)> needs { Pdfium } {
     let n = Pdfium.object_count_marks(obj)
     for k in 0..std.num.max(n, 0) {
         let .Some(mark) = Pdfium.object_mark(obj, (n - 1 - k).to_u64()) else { continue }
         let none: Vec<u8> = []
         let len: u64 = 0
-        if Pdfium.mark_blob(mark, c"ActualText", mut none, mut len) == 0 { continue }
-        let buf = Vec.filled(len, 0u8)
-        if Pdfium.mark_blob(mark, c"ActualText", mut buf, mut len) == 0 { continue }
-        buf.truncate(len)
-        return .Some((pdf_text(buf), mark.id()))
+        if Pdfium.mark_blob(mark, c"ActualText", mut none, mut len) != 0 { return .Some((mark, len)) }
     }
     .None
+}
+
+priv fn mark_actual_text(mark: MarkH, len: u64) -> Option<str> needs { Pdfium } {
+    let buf = Vec.filled(len, 0u8)
+    let got = len
+    if Pdfium.mark_blob(mark, c"ActualText", mut buf, mut got) == 0 { return .None }
+    buf.truncate(got)
+    .Some(pdf_text(buf))
 }
 
 /// A PDF text string: UTF-16 or UTF-8 after its byte order mark, else a byte per character.
@@ -244,6 +271,7 @@ pub fn object_glyphs(obj: ObjH) -> Option<Vec<RawGlyph>> needs { Pdfium } {
 @derive(Default)
 pub struct DroppedSpaces {
     read: bool = false
+    /// In the order they are drawn.
     spaces: Vec<DroppedSpace> = []
     /// The place of each text object in the order they are drawn, by its id.
     order: Map<u64, u64> = Map.new()
@@ -258,10 +286,18 @@ pub fn DroppedSpaces.between(mut d: DroppedSpaces, from: LetterSource, view: Mat
     if !d.read && from is .Pdfium(page, _) { PdfiumText.read_dropped_spaces(mut d, page, view) }
     let .Some(first) = d.order.lookup(prev) else { return false }
     let .Some(last) = d.order.lookup(next) else { return false }
-    d.spaces.any { s =>
-        s.y >= baseline - tolerance && s.y <= baseline + tolerance && s.x > left && s.x <= right
-            && first < s.index && s.index < last
+    // they are in the order they are drawn, and a listing of code can have thousands
+    let (low, high) = (0u64, d.spaces.len())
+    while low < high {
+        let middle = low + (high - low) / 2
+        if d.spaces[middle].index <= first { low = middle + 1 } else { high = middle }
     }
+    for i in low..d.spaces.len() {
+        let s = d.spaces[i]
+        if s.index >= last { break }
+        if s.y >= baseline - tolerance && s.y <= baseline + tolerance && s.x > left && s.x <= right { return true }
+    }
+    false
 }
 
 fn read_dropped_spaces(mut d: DroppedSpaces, page: ListedPage, view: Matrix) needs { Pdfium } {

@@ -63,6 +63,7 @@ priv fn office_result(move document: OfficeDocument, options: OfficeOptions, pag
     let whole = ""
     let pages: Vec<ParsedPage> = []
     let last = document.pages.len()
+    let notes = std.mem.take(mut document.notes)
     for p in move document.pages {
         let number = pages.len() + 1
         let content = p.content
@@ -78,7 +79,7 @@ priv fn office_result(move document: OfficeDocument, options: OfficeOptions, pag
             markdown: if markdown { content.clone() } else { "" }, text: content, text_items: []
         })
     }
-    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole, has_places: false, warnings }
+    ParseResult { total_pages: document.total_pages.to_u32(), pages, markdown: whole, has_places: false, warnings, notes }
 }
 
 /// A few pages of a whole parse, for `ParseSession`. Both pages are counted from 1 and included.

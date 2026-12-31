@@ -118,7 +118,7 @@ priv fn OwnWorker.read_letters(mut w: OwnWorker, doc: OwnDocument, index: u64) -
     let drawn = draw_page(mut w.file, mut w.fonts, w.pages[index])?
     if doc.right_to_left? { drawn.right_to_left = true }
     // the runs were measured when they were drawn
-    let letters = measured_page_letters(drawn, w.fonts.fonts)?
+    let letters = letters_with_covered(mut drawn, w.fonts.fonts)?
     (move drawn, move letters)
 }
 
@@ -158,7 +158,7 @@ priv fn OwnWorker.read_page(mut w: OwnWorker, doc: OwnDocument, index: u64, opti
     if turns != 0 {
         // the order of the text can depend on how the page is turned
         drawn.rotation = (drawn.rotation + turns.to_i32()) % 4
-        letters = measured_page_letters(drawn, w.fonts.fonts)?
+        letters = letters_with_covered(mut drawn, w.fonts.fonts)?
     }
     let view = w.file.page_view(from, turns)?
     let g = view.geometry

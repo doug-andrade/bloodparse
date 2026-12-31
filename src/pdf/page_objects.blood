@@ -146,7 +146,7 @@ priv fn page_images(page: ListedPage, geometry: PageGeometry, clips: ObjectClips
 /// page has text; on a page without, it is a scan. If the page's text had to be loaded for that, it stays open in `text`.
 pub fn page_image_refs(page: ListedPage, geometry: PageGeometry, number: u64, mut text: Option<TextH>) -> Vec<ImageRef> needs { Pdfium } {
     let images = page_images(page, geometry, image_clips(page), IMAGE_MIN_SIZE)
-    if (images.any { i => covers_page(i.1.width(), i.1.tall(), geometry) }) && page_has_text(page.handle, mut text) {
+    if (images.any { i => covers_page(i.1.width(), i.1.tall(), geometry) }) && page_has_text(page, mut text) {
         images.retain { i => !covers_page(i.1.width(), i.1.tall(), geometry) }
     }
     let out: Vec<ImageRef> = []
@@ -166,8 +166,8 @@ pub fn page_image_refs(page: ListedPage, geometry: PageGeometry, number: u64, mu
     out
 }
 
-priv fn page_has_text(page: PageH, mut text: Option<TextH>) -> bool needs { Pdfium } {
-    if text.is_none() { text = Pdfium.load_text(page) }
+priv fn page_has_text(page: ListedPage, mut text: Option<TextH>) -> bool needs { Pdfium } {
+    if text.is_none() { text = load_letters(page) }
     let .Some(t) = text else { return false }
     let chars = read_chars(t)
     chars.any { c => is_valid_char(c.unicode) && !is_whitespace(c.unicode) && !is_control(c.unicode) }
@@ -317,7 +317,7 @@ pub fn flatten_widgets(page: PageH) -> bool needs { Pdfium } {
 pub fn upright_turns(page: PageH) -> u8 needs { Pdfium } {
     let rotation = Pdfium.rotation(page)
     if rotation == 0 { return 0 }
-    let .Some(text) = Pdfium.load_text(page) else { return 0 }
+    let .Some(text) = load_letters(ListedPage.of(page)) else { return 0 }
     defer Pdfium.close_text(text)
     let chars = read_chars(text)
     if chars.len() < 20 { return 0 }

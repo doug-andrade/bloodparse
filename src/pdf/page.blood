@@ -183,7 +183,7 @@ priv fn close_loaded(mut loaded: Option<TextH>) needs { Pdfium } {
 
 /// `loaded` is the page's text if that is open already, and stays open for the caller to close.
 priv fn read_items(doc: Doc, page: ListedPage, g: PageGeometry, rules: Option<Vec<TexRule>>, options: ExtractOptions, mut loaded: Option<TextH>, mut overhang: Vec<Rect>) -> Vec<TextItem> needs { Pdfium, GlyphShapes } fails { ParseError } {
-    if loaded.is_none() { loaded = Pdfium.load_text(page.handle) }
+    if loaded.is_none() { loaded = load_letters(page) }
     let .Some(text) = loaded else { fail .Pdf(.OperationFailed) }
     let right_to_left = reads_right_to_left(doc)
     provide { PdfiumText.Live } { page_text_items(.Pdfium(page.clone(), text), g, right_to_left, rules, options, mut overhang) }

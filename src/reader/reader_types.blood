@@ -69,6 +69,8 @@ pub struct ReaderFont {
     descent: i32 = 0
     /// It writes from top to bottom.
     vertical: bool = false
+    /// It is a Type 3 font.
+    is_type3: bool = false
     /// How much work the sizes of its glyphs were (`FontProgram.measure_glyph`).
     glyph_work: u64 = 0
 }

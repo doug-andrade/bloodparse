@@ -3,7 +3,7 @@ namespace bloodparse;
 test "the tools are described in a way that the protocol takes" {
     let tools = mcp_tools()?
     let names = tools.map { t => t.name.clone() }
-    assert names == ["list_documents", "read_document", "search_document", "page_image"]
+    assert names == ["list_documents", "search_folder", "read_document", "search_document", "page_image"]
     let _ = mcp.Catalog.new(mcp.Catalog.Spec { tools })?
 }
 

@@ -49,7 +49,7 @@ fn load_type3_font(mut f: PdfFile, dict: PdfValue) -> (ReaderFont, Type3Font, Fo
         if widths[code.to_u64()] != 0 { facts.width = widths[code.to_u64()] }
         t.known.push(.Some(facts))
     }
-    let r = ReaderFont { codes: Vec.filled(256, CodeFacts {}) }
+    let r = ReaderFont { codes: Vec.filled(256, CodeFacts {}), is_type3: true }
     let (ascent, descent) = t.set_heights(bounds, mut r)?
     if t.to_unicode.space != 0 {
         let space = if t.to_unicode.space > 255 { 0 } else { t.to_unicode.space }

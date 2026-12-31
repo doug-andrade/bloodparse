@@ -244,7 +244,7 @@ priv fn has_hidden_text_layer(page: PageH, g: PageGeometry) -> bool needs { Pdfi
 }
 
 priv fn invisible_text_share(page: PageH) -> f32 needs { Pdfium } {
-    let .Some(text) = Pdfium.load_text(page) else { return 0.0 }
+    let .Some(text) = load_letters(ListedPage.of(page)) else { return 0.0 }
     defer Pdfium.close_text(text)
     let (invisible, total) = (0u64, 0u64)
     for c in read_chars(text) {

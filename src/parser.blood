@@ -17,6 +17,8 @@ pub struct ParseResult {
     page_errors: Vec<PageError> = []
     /// What may be missing or wrong, because the PDF is damaged or longer than what is read, or OCR read a page badly.
     warnings: Vec<ParseWarning> = []
+    /// What an Office file has that was left out, such as hidden sheets, in the words of the notes on stderr.
+    notes: Vec<str> = []
     outline: Vec<OutlineTarget> = []
     images: Vec<ExtractedImage> = []
     /// Pictures of the pages, when asked for. Not in the JSON output, as in LiteParse.

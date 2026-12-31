@@ -164,8 +164,9 @@ fn text_around(chars: Vec<RawChar>, i: u64) -> str {
 }
 
 /// The characters of a page that PDFium has loaded.
-fn pdfium_letters(text: TextH) -> PageLetters needs { Pdfium } {
+fn pdfium_letters(page: ListedPage, text: TextH) -> PageLetters needs { Pdfium } {
     let chars = read_chars(text)
+    place_covered(mut chars, page.covered.map { c => c.glyph })
     let origins: Vec<(f32, f32)> = []
     for i in 0..chars.len() {
         let (x, y) = (0.0f64, 0.0f64)
@@ -258,9 +259,10 @@ fn compare_letters(path: str, rounds: u64) needs { Pdfium, GlyphShapes, std.sys.
         let t = std.sys.Clock.now()
         if Pdfium.load_page(doc, i.to_i32()) is .Some(page) {
             defer Pdfium.close_page(page)
-            if Pdfium.load_text(page) is .Some(text) {
+            let listed = ListedPage.of(page)
+            if load_letters(listed) is .Some(text) {
                 defer Pdfium.close_text(text)
-                let theirs = pdfium_letters(text)
+                let theirs = pdfium_letters(listed, text)
                 let its_time = std.sys.Clock.now() - t
                 line.chars = theirs.chars.len()
                 file.pdfium_all_ms += milliseconds(its_time)
@@ -272,7 +274,7 @@ fn compare_letters(path: str, rounds: u64) needs { Pdfium, GlyphShapes, std.sys.
                     line.state = if line.differences.is_empty() { "same" } else { "differs" }
                     // more can only be asked about the same characters
                     if o.chars.len() == theirs.chars.len() {
-                        let more = try { provide { PdfiumText.Live } { answer_differences(mut readers[0], i, drawn, o, page, text, mut programs)? } }
+                        let more = try { provide { PdfiumText.Live } { answer_differences(mut readers[0], i, drawn, o, listed, text, mut programs)? } }
                         match more {
                             .Ok(more) => {
                                 if !more.is_empty() { line.state = "differs" }
@@ -344,8 +346,9 @@ priv fn read_with_pdfium(data: Vec<u8>, pages: Vec<u64>) needs { Pdfium } {
     for i in pages {
         let .Some(page) = Pdfium.load_page(doc, i.to_i32()) else { continue }
         defer Pdfium.close_page(page)
-        let .Some(text) = Pdfium.load_text(page) else { continue }
+        let listed = ListedPage.of(page)
+        let .Some(text) = load_letters(listed) else { continue }
         defer Pdfium.close_text(text)
-        let _ = pdfium_letters(text)
+        let _ = pdfium_letters(listed, text)
     }
 }
