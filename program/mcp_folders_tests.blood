@@ -18,3 +18,17 @@ test "two dots take away the name before them, whether it exists or not" {
     assert without_dots("/a/docs/../../a/./docs//b.pdf") == "/a/docs/b.pdf"
     assert without_dots("/../..") == "/" && without_dots("/a/..") == "/" && without_dots("/a/x..y/...") == "/a/x..y/..."
 }
+
+test "characters that show nothing don't hide a leading dot" {
+    for c in ["\u{200c}", "\u{200d}", "\u{feff}", "\u{200e}", "\u{202a}", "\u{206a}", "\u{200c}\u{feff}"] {
+        assert !is_visible_in("/a/docs/$c.secret.pdf", "/a/docs") && !is_visible_in("/a/docs/$c.git/b.pdf", "/a/docs")
+        assert is_visible_in("/a/docs/${c}b.pdf", "/a/docs")
+    }
+}
+
+test "only a path that a Mac could take for one in the folder is looked at" {
+    assert may_be_in("/users/ME/docs/a.pdf", "/Users/me/Docs") && may_be_in("/Users/me/Docs", "/Users/me/Docs") && may_be_in("/a", "/")
+    assert may_be_in("/a/Me\u{301}moires/b.pdf", "/a/m\u{e9}moires") && may_be_in("/a/M\u{e9}moires/b.pdf", "/a/ME\u{301}MOIRES")
+    assert !may_be_in("/Users/me/Desktop/a.pdf", "/Users/me/Docs") && !may_be_in("/Users/me", "/Users/me/Docs") && !may_be_in("/a/docs-private/b.pdf", "/a/docs")
+    assert !may_be_in("/Users/me/Desktop/a.pdf", "/Users/me/M\u{e9}moires")
+}

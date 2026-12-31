@@ -235,7 +235,7 @@ def check_files(folder, docs):
         assert "Page 1" in server.text("read_document", path=back), back
     assert "two" not in server.text("list_documents")
     outside = ["../secret.pdf", str(folder / "secret.pdf"), str(folder / "nothing.pdf"), "way_out.pdf", "out/secret.pdf", "../docs-private/secret.pdf",
-               ".secret.pdf", ".hidden/secret.pdf", "to_hidden.pdf", "sub/../../secret.pdf", "nothing/../../secret.pdf", "plain.pdf/../../secret.pdf", "/etc/passwd", "/etc/nothing"]
+               ".secret.pdf", "\u200c.secret.pdf", "\ufeff.hidden/secret.pdf", ".hidden/secret.pdf", "to_hidden.pdf", "sub/../../secret.pdf", "nothing/../../secret.pdf", "plain.pdf/../../secret.pdf", "/etc/passwd", "/etc/nothing"]
     for name in outside:
         for tool, more in (("read_document", {}), ("search_document", {"query": "says"}), ("page_image", {"page": 1})):
             said = server.refusal(tool, path=name, **more)
@@ -249,6 +249,7 @@ def check_files(folder, docs):
 
     if sys.platform == "darwin":
         check_mac_names(folder, docs)
+        check_mac_disk(folder)
 
     # without a folder it is the one that the server was started in, but never everything
     server = Server(cwd=docs / "sub", HOME=str(folder))
@@ -303,6 +304,24 @@ def check_mac_names(folder, docs):
     server = Server(library)
     assert "Page 1" in server.text("read_document", path="in/a.pdf")
     server.end()
+
+
+def check_mac_disk(folder):
+    """An older kind of disk of Macs, which finds a name also with characters in it that show nothing."""
+    disk = folder / "disk"
+    disk.mkdir()
+    subprocess.run(["hdiutil", "create", "-quiet", "-size", "20m", "-fs", "HFS+", "-volname", "check", str(folder / "disk.dmg")], check=True)
+    subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(disk), str(folder / "disk.dmg")], check=True)
+    try:
+        for name in (".secret.pdf", "plain.pdf"):
+            (disk / name).write_bytes(made_pdf(["text"]))
+        server = Server(disk)
+        assert "Page 1" in server.text("read_document", path="plain.pdf")
+        for unseen in "\u200c\u200d\ufeff\u200e\u202a\u206a":
+            assert OUTSIDE in server.refusal("read_document", path=f"{unseen}.secret.pdf"), hex(ord(unseen))
+        server.end()
+    finally:
+        subprocess.run(["hdiutil", "detach", "-quiet", "-force", str(disk)], check=True)
 
 
 def check_scans(docs):

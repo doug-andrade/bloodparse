@@ -61,11 +61,52 @@ fn readable_folders(named: [str], home: Option<str>) -> ReadableFolders needs { 
 /// Whether a file of this name is one that bloodparse reads without LibreOffice.
 fn is_readable_document(name: str) -> bool { is_pdf(name) || is_picture(name) || is_direct_format(name) }
 
+/// Characters that show nothing. The older disks of Macs (HFS+) leave them out when they look for a name.
+priv fn is_unseen(c: u32) -> bool {
+    c == 0xad || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff
+}
+
+/// Whether a name starts with a dot, or would without characters that show nothing.
+priv fn has_leading_dot(name: str) -> bool {
+    for c in name.chars() { if !is_unseen(c) { return c == '.' } }
+    false
+}
+
 /// Whether `path` is `folder` or in it, with no part after `folder` that starts with a dot. Both have no links, `.` or `..`.
 priv fn is_visible_in(path: str, folder: str) -> bool {
     if path == folder { return true }
     let start = if folder.ends_with("/") { folder.clone() } else { "$folder/" }
-    path.starts_with(start) && !path[start.len() - 1..].contains("/.")
+    if !path.starts_with(start) { return false }
+    let below = path[start.len()..].clone()
+    for name in below.split("/") { if has_leading_dot(name) { return false } }
+    true
+}
+
+/// A name in small letters, without accents and characters that show nothing.
+priv fn bare_name(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        let letter = c
+        while std.text.decompose(letter) is .Some(parts) {
+            letter = match parts {
+                .Single(base) => base
+                .Pair(base, _) => base
+            }
+        }
+        if is_unseen(letter) || std.text.combining_class(letter) != 0 { continue }
+        out.push_char(std.text.fold_char(letter))
+    }
+    out
+}
+
+/// Whether `path` could be `folder` or in it by other letters. The others are refused without a look at them: on a Mac, opening a
+/// folder such as the desktop can make the system ask the person for leave.
+priv fn may_be_in(path: str, folder: str) -> bool {
+    if folder == "/" { return true }
+    let (names, wanted) = (path.split("/"), folder.split("/"))
+    if names.len() < wanted.len() { return false }
+    for i in 0..wanted.len() { if names[i] != wanted[i] && bare_name(names[i]) != bare_name(wanted[i]) { return false } }
+    true
 }
 
 /// `path`, which is absolute, with each `..` taken away together with the name before it. If the system did that, a path such as
@@ -87,6 +128,7 @@ priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { McpFiles, std.s
     let missing = false
     for candidate in tries {
         let found = std.sys.Fs.resolve(without_dots(candidate)) catch { _ => continue }
+        if !(f.folders.any { folder => may_be_in(found, folder) }) { continue }
         // only folders are asked about, as a file can have several names on the disk
         if is_dir(std.path.OsPath.from_str(found)) { found = as_on_disk(found) } else {
             let end = found.len()
@@ -145,7 +187,7 @@ fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList
                 return out
             }
             // a name with a line break could pass for other lines of the list
-            if e.name.starts_with(".") || (std.bytes.of_str(e.name).any { b => b < 0x20 }) { continue }
+            if has_leading_dot(e.name) || (std.bytes.of_str(e.name).any { b => b < 0x20 }) { continue }
             let path = join_path(at, e.name)
             if e.kind == .Dir {
                 if McpFiles.has_hidden_flag(std.bytes.of_str(path)) == 0 { inner.push(path) }
