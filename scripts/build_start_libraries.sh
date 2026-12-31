@@ -46,7 +46,8 @@ later() {
     done | LC_ALL=C sort); do
     IFS=: read -r section size name <<<"$object"
     [ "$size" = 000008 ] && [ "${name%.o}" != "$name" ] || { echo "$1: $object runs more than one function before main" >&2; exit 1; }
-    objcopy --rename-section "$section=bloodparse_start,alloc,load,data,contents" "$dir/$name"
+    # without flags: with them, binutils 2.38 (Ubuntu 22.04) and older drop the section's relocation, which leaves a call to 0
+    objcopy --rename-section "$section=bloodparse_start" "$dir/$name"
     objcopy --add-symbol "bloodparse_start_$count=bloodparse_start:0,global,object" "$dir/$name"
     echo "START($count)" >>"$work/tesseract_starts.h"
     count=$((count + 1))

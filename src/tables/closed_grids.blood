@@ -284,6 +284,48 @@ priv fn closed_grid(group: RuleGroup, words: Vec<PageWord>) -> Option<ClosedGrid
     .Some(without_captions(without_strips(grid), words))
 }
 
+/// The grid with boxes over several columns parted where their text stands as in the rows with a line between these columns. Forms with
+/// every other row shaded draw that line in white, so that it doesn't show in the rest of the rows.
+priv fn with_parted_boxes(move grid: ClosedGrid, words: Vec<PageWord>) -> ClosedGrid {
+    if !(grid.boxes.any { b => b.right > b.left + 1 && !b.words.is_empty() }) { return grid }
+    // where the texts of each column start, by the boxes in that column alone
+    let starts: Vec<Vec<f32>> = Vec.from_fn(grid.xs.len()) { _ => [] }
+    for b in grid.boxes { if b.right == b.left + 1 && !b.words.is_empty() { starts[b.left].push(b.words.fold(std.f32.INFINITY) { x, w => x.min(words[w].x) }) } }
+    let usual = starts.map { own => if own.len() < 2 { Option<f32>.None } else { common_end(own) } }
+    let boxes: Vec<GridBox> = []
+    for b in move grid.boxes {
+        let left = b.left
+        let rest = b.words.clone()
+        for c in b.left + 1..b.right {
+            if !stands_in_columns(rest, words, usual[left], usual[c], grid.xs[c]) { continue }
+            let own = rest.filter { w => words[w].x < grid.xs[c] }
+            boxes.push(GridBox { top: b.top, bottom: b.bottom, left, right: c, words: own })
+            rest.retain { w => words[w].x >= grid.xs[c] }
+            left = c
+        }
+        boxes.push(GridBox { top: b.top, bottom: b.bottom, left, right: b.right, words: rest })
+    }
+    ClosedGrid { xs: grid.xs.clone(), ys: grid.ys.clone(), boxes }
+}
+
+/// Whether text stands on both sides of an edge at `x` with a wide space between, on the left from `first` on and on the right from
+/// `second` on, line by line.
+priv fn stands_in_columns(own: Vec<u64>, words: Vec<PageWord>, first: Option<f32>, second: Option<f32>, x: f32) -> bool {
+    let (.Some(a), .Some(b)) = (first, second) else { return false }
+    let is_beside = false
+    for l in box_lines(own, words) {
+        if (l.words.any { w => words[w].x < x && words[w].right > x }) { return false }
+        let k = l.words.view_of().partition_point { w => words[w].x < x }
+        if k > 0 && (words[l.words[0]].x - a).abs() > GRID_EDGE_PT { return false }
+        if k == l.words.len() { continue }
+        if (words[l.words[k]].x - b).abs() > GRID_EDGE_PT { return false }
+        if k == 0 { continue }
+        if words[l.words[k]].x - words[l.words[k - 1]].right < words[l.words[k]].space { return false }
+        is_beside = true
+    }
+    is_beside
+}
+
 /// The grid without edges that part no boxes, and without rows and columns that are only a drawn border.
 priv fn without_strips(move grid: ClosedGrid) -> ClosedGrid {
     let (keep_y, keep_x) = (Vec.filled(grid.ys.len(), false), Vec.filled(grid.xs.len(), false))
@@ -648,7 +690,9 @@ pub fn closed_grid_tables(across: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWor
         let (w, h) = (grid.xs[grid.xs.len() - 1] - grid.xs[0], grid.ys[grid.ys.len() - 1] - grid.ys[0])
         if w >= TABLE_MAX_PAGE_COVERAGE * width && h >= TABLE_MAX_PAGE_COVERAGE * height { continue }
         let lines = grid.boxes.map { b => box_lines(b.words, words) }
-        if is_table_grid(grid, lines, words) { out.push(grid_table(grid, lines, words)) }
+        if !is_table_grid(grid, lines, words) { continue }
+        let parted = with_parted_boxes(grid, words)
+        out.push(grid_table(parted, if parted.boxes.len() == lines.len() { lines } else { parted.boxes.map { b => box_lines(b.words, words) } }, words))
     }
     apart(out)
 }

@@ -17,6 +17,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - When the program crashes while it reads a large folder and goes on, it no longer says twice that a file is done. No file was lost or wrong
+- Forms whose labels take several lines beside a value of one are tables in Markdown more often, with each value beside its whole
+  label. Before, a telephone number with spaces, or a white line between labels and values that only shows in shaded rows, could leave
+  all labels before all values, or a value in the middle of its label
+- A program that was built on an older Linux (binutils 2.38 or before, such as Ubuntu 20.04 and 22.04) crashed on the first page that needed
+  the built-in OCR. The packages were never affected
 
 ### Speed
 - A few pages of a large PDF (`--target-pages`, or `--max-pages` under 100) come much sooner and take less memory: one page of a 32 MB yearbook

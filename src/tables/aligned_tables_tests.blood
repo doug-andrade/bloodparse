@@ -322,3 +322,74 @@ test "numbers of pages go up, and other numbers need not" {
 test "letters that stand alone are counted" {
     assert lone_letters("a b  cd é 1 -") == 3 && lone_letters("") == 0 && lone_letters("ab") == 0 && lone_letters(" x") == 1 && lone_letters("漢 字x é2 é") == 2
 }
+
+/// A form whose labels take two lines each, `far` apart, beside values of one line.
+priv fn wrapped_label_form(phone: str, far: f32) -> Vec<ProjectedLine> {
+    let labels = [("First name of the", "contact person", "MARIO"), ("Last name of the", "contact person", "ROSSI"), ("Phone of the", "contact person", phone.clone()), ("Role of the", "contact person", "Secretary")]
+    let out: Vec<ProjectedLine> = []
+    for i in 0..labels.len() {
+        let y = 100.0 + far * i.to_f32()
+        out.push(pieces_line(y, [(labels[i].0.clone(), 72.0), (labels[i].2.clone(), 220.0)]))
+        out.push(pieces_line(y + 12.0, [(labels[i].1.clone(), 72.0)]))
+    }
+    out
+}
+
+test "labels of two lines stay with their values, that of the last row too" {
+    let rows = ["First name of the contact person | MARIO", "Last name of the contact person | ROSSI", "Phone of the contact person | 055 1234567", "Role of the contact person | Secretary"]
+    assert found_aligned(wrapped_label_form("055 1234567", 36.0)) == [rows.to_vec()]
+    // a text that goes on below is no part of the last label
+    let more = wrapped_label_form("055 1234567", 36.0)
+    more.push(pieces_line(232.0, [("may be left out", 72.0)]))
+    let beside = found_aligned(more)
+    assert beside.len() == 1 && beside[0][3] == "Role of the | Secretary"
+    // the rest of the last label has no say in whether the form is a table, as many colons do
+    let colons = wrapped_label_form("0551234567", 36.0)
+    for i in [3u64, 5, 7] { colons[i] = pieces_line(112.0 + 36.0 * (i / 2).to_f32(), [("contact person:", 72.0)]) }
+    let ends = found_aligned(colons)
+    assert ends.len() == 1 && ends[0][3] == "Role of the contact person: | Secretary"
+}
+
+/// The last rows of the form above with `label` in place of the last label, and `below` a line under it.
+priv fn last_row_with(label: str, below: str) -> str {
+    let form = wrapped_label_form("0551234567", 36.0)
+    form[6] = pieces_line(208.0, [(label.clone(), 72.0), ("Secretary", 220.0)])
+    form[7] = pieces_line(220.0, [(below.clone(), 72.0)])
+    let found = found_aligned(form)
+    assert found.len() == 1 && found[0].len() == 4
+    found[0][3].clone()
+}
+
+test "a note right below a form is no part of the last label" {
+    // the other labels go on in lower case
+    assert last_row_with("Role", "Fill in every field") == "Role | Secretary"
+    assert last_row_with("Role of the person", "Total: 4 people") == "Role of the person | Secretary"
+    assert last_row_with("Role of the person", "(see below)") == "Role of the person | Secretary"
+    // and only where the next word had no room
+    assert last_row_with("Role", "see below") == "Role | Secretary"
+    assert last_row_with("Role of the", "contact person") == "Role of the contact person | Secretary"
+}
+
+test "labels may go on with a capital, or before the line is full, if others do" {
+    let form = wrapped_label_form("0551234567", 36.0)
+    form[1] = pieces_line(112.0, [("Contact Person", 72.0)])
+    form[7] = pieces_line(220.0, [("Contact Person", 72.0)])
+    let capital = found_aligned(form)
+    assert capital.len() == 1 && capital[0][3] == "Role of the Contact Person | Secretary"
+    form[0] = pieces_line(100.0, [("Name", 72.0), ("MARIO", 220.0)])
+    form[1] = pieces_line(112.0, [("of the person", 72.0)])
+    form[6] = pieces_line(208.0, [("Role", 72.0), ("Secretary", 220.0)])
+    form[7] = pieces_line(220.0, [("of the person", 72.0)])
+    let early = found_aligned(form)
+    assert early.len() == 1 && early[0][3] == "Role of the person | Secretary"
+}
+
+priv fn is_phone(text: str) -> bool {
+    let page = number_pages([pieces_line(100.0, [(text.clone(), 72.0)])], 612.0)[0].clone()
+    is_spaced_phone(page, Vec.from_fn(page.words.len()) { i => i })
+}
+
+test "only a telephone number may have spaces between its digits" {
+    for t in ["055 1234567", "+39 055 123 4567", "01 23 45 67 89", "(020) 7946 0958", "055/123 4567", "+39 055/1234567", "055/12 34 567", "02/12 34 567"] { assert is_phone(t) }
+    for t in ["123 456 789", "0.5 1234567", "05 123", "1,234 05512345", "0 12345678", "055 1234567 12345678", "+1000 -2000"] { assert !is_phone(t) }
+}

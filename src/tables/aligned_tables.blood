@@ -677,6 +677,80 @@ priv fn is_currency_text(text: str) -> bool {
     true
 }
 
+/// Whether a cell is a telephone number written with spaces, such as "055 1234567" or "+39 055 123 4567". No amount starts with
+/// a 0 before other digits, and a second sign is one of another number. A date before a number, such as
+/// "01/02 1234", can pass for one.
+priv fn is_spaced_phone(page: NumberPage, own: [u64]) -> bool {
+    let digits: u64 = 0
+    for w in own {
+        for i in 0..page.words[w].text.len() {
+            let b = page.words[w].text.byte(i)
+            if b >= '0' && b <= '9' { digits += 1; continue }
+            let is_sign = b == '+' || b == '-'
+            if !(b == '(' || b == ')' || b == '/' || (is_sign && (i > 0 || w == own[0]))) { return false }
+        }
+    }
+    if own.is_empty() || digits < 8 || digits > 15 { return false }
+    let first = to_chars(page.words[own[0]].text).filter { c => c != '(' && c != ')' }
+    first.len() > 1 && (first[0] == '+' || first[0] == '0') && is_ascii_digit(first[1])
+}
+
+/// Whether line `r` only has text in the first column, as the second line of a label does.
+priv fn LineCells.has_label_only(t: LineCells, r: u64) -> bool { t.has(r, 0) && t.filled(r) == 1 }
+
+/// How many of the lines from `end` on are the rest of the label in the row above them, whose value takes fewer lines. The labels
+/// further up have to show it: at least two of them go on for as many lines, as far apart. A note right below the table is no part of
+/// it, see `goes_on_as_above`. `lines` are those of `cells` and all below.
+priv fn last_label_lines(page: NumberPage, lines: [WordLine], cells: LineCells, first: u64, end: u64) -> u64 {
+    if end >= cells.rows() || !cells.has(end - 1, 0) { return 0 }
+    let step = lines[end].top - lines[end - 1].top
+    let label: view PageWord = page.words[cells.cell(end - 1, 0)[0]]
+    let last = end
+    while last < cells.rows() && cells.has_label_only(last) && is_same_step(lines, last, step) {
+        let w: view PageWord = page.words[cells.cell(last, 0)[0]]
+        if (w.x - label.x).abs() > 1.0 || w.is_bold != label.is_bold || ((w.bottom - w.top) - (label.bottom - label.top)).abs() > 0.5 { return 0 }
+        last += 1
+    }
+    // a text that goes on is no label
+    if last == end || (last < lines.len() && lines[last].top - lines[last - 1].top < 1.18 * step) { return 0 }
+    let alike: u64 = 0
+    let i = first + 1
+    while i < end {
+        let from = i
+        while i < end && cells.has_label_only(i) && is_same_step(lines, i, step) { i += 1 }
+        if i - from == last - end { alike += 1 }
+        // rows start further apart than the lines of a label
+        if i < end && lines[i].top - lines[i - 1].top < 1.18 * step { return 0 }
+        i += 1
+    }
+    if alike < 2 || !goes_on_as_above(page, cells, first, end) { 0 } else { last - end }
+}
+
+/// Whether the text in line `end` goes on with the label above it as the second lines of the labels further up do. It doesn't if it
+/// starts otherwise than in lower case and all of those do, or if its first word had room in the line above and none of theirs had.
+priv fn goes_on_as_above(page: NumberPage, cells: LineCells, first: u64, end: u64) -> bool {
+    let edge = 0f32
+    for r in first..end { if cells.has(r, 0) { edge = edge.max(page.words[cells.cell(r, 0)[cells.cell(r, 0).len() - 1]].right) } }
+    let (is_low, is_full) = (true, true)
+    for r in first + 1..end {
+        if !cells.has_label_only(r) || !cells.has(r - 1, 0) || cells.has_label_only(r - 1) { continue }
+        if !starts_lowercase(page.words[cells.cell(r, 0)[0]].text) { is_low = false }
+        if had_room_above(page, cells, r, edge) { is_full = false }
+    }
+    !(is_low && !starts_lowercase(page.words[cells.cell(end, 0)[0]].text)) && !(is_full && had_room_above(page, cells, end, edge))
+}
+
+/// Whether the first word of the label in line `r` would have ended before `edge` at the end of the line above.
+priv fn had_room_above(page: NumberPage, cells: LineCells, r: u64, edge: f32) -> bool {
+    let above = cells.cell(r - 1, 0)
+    let before: view PageWord = page.words[above[above.len() - 1]]
+    let next: view PageWord = page.words[cells.cell(r, 0)[0]]
+    before.right + before.space + (next.right - next.x) <= edge
+}
+
+/// Whether line `i` is about `step` below the one above it.
+priv fn is_same_step(lines: [WordLine], i: u64, step: f32) -> bool { ((lines[i].top - lines[i - 1].top) - step).abs() <= 0.05 * step }
+
 /// Whether some of the text is far larger than the rest, as the headings and numbers of a designed page beside its short texts are.
 priv fn has_far_larger_text(page: NumberPage, cells: LineCells) -> bool { is_largest_far_above(cells.words.map { w => page.words[w].bottom - page.words[w].top }) }
 
@@ -700,6 +774,11 @@ priv fn starts_as_sentence(page: NumberPage, cells: LineCells, r: u64) -> bool {
     for c in 0..cells.columns { if cells.cell(r, c).len() > 11 { return true } }
     let first = cells.cell(r, 0)
     first.len() > 2 && starts_lowercase(page.words[first[0]].text)
+}
+
+/// The words `own` of a line, for a cell.
+priv fn words_piece(page: NumberPage, line: WordLine, own: [u64]) -> PagePiece {
+    PagePiece { x: page.words[own[0]].x, right: page.words[own[own.len() - 1]].right, top: line.top, bottom: line.bottom, text: cell_text(page, own), is_value: false, words: own.to_vec() }
 }
 
 /// The table that lines `run` make, if they look like one. `has_signs` says whether the page has signs of currency on their own.
@@ -737,6 +816,8 @@ priv fn build_aligned_table(page: NumberPage, sizes: Vec<TextSize>, has_signs: b
     while end - first > 1 && cells.filled(end - 1) < 2 { end -= 1 }
     let columns = spaces.len() + 1
     if end - first < 3 { return .None }
+    // but for the rest of the last row's label, which has no say in whether this is a table
+    let rest = last_label_lines(page, all.view_of()[from..], cells, first, end)
     if end - first < cells.rows() { cells.keep_rows(first, end) }
     let lines = all.view_of()[from + first..from + end]
     let long: Vec<bool> = []
@@ -764,7 +845,7 @@ priv fn build_aligned_table(page: NumberPage, sizes: Vec<TextSize>, has_signs: b
         for c in 0..columns {
             let n = value_count(page, cells.cell(r, c))
             if n > 0 { values += 1 }
-            if n > 1 && n == cells.cell(r, c).len() { shared += 1 }
+            if n > 1 && n == cells.cell(r, c).len() && !is_spaced_phone(page, cells.cell(r, c)) { shared += 1 }
         }
     }
     if shared * 10 > values { return .None }
@@ -777,9 +858,7 @@ priv fn build_aligned_table(page: NumberPage, sizes: Vec<TextSize>, has_signs: b
         for c in 0..columns {
             if !cells.has(i, c) { continue }
             let own = cells.cell(i, c).to_vec()
-            let e = page.words[own[own.len() - 1]].right
-            let piece = PagePiece { x: page.words[own[0]].x, right: e, top: lines[i].top, bottom: lines[i].bottom, text: cell_text(page, own), is_value: false, words: own.clone() }
-            add_piece(mut rows[last][c], page, piece)
+            add_piece(mut rows[last][c], page, words_piece(page, lines[i], own))
             used.append_move(own)
         }
     }
@@ -796,6 +875,10 @@ priv fn build_aligned_table(page: NumberPage, sizes: Vec<TextSize>, has_signs: b
     let prose = (long.count { l => l })
     if (prose > 1 || (columns == 2 && prose > 0)) && !describes_entries(rows, long) { return .None }
     if columns == 2 && (rows.count { row => row[0].text.ends_with(":") }) * 2 > rows.len() { return .None }
+    for l in all.view_of()[from + end..from + end + rest] {
+        add_piece(mut rows[rows.len() - 1][0], page, words_piece(page, l, l.words))
+        used.append_move(l.words.clone())
+    }
     let boxes = cells_bbox(rows)
     let items: Set<u64> = Set.new()
     for w in used { if page.words[w].item is .Some(i) { items.insert(i) } }

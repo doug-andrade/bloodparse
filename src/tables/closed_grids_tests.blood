@@ -332,3 +332,37 @@ test "keys are sorted by all of their bytes, and stay as they come where these a
         }
     }
 }
+
+/// A form with a border around it, a line under each row and every other row shaded. The line between labels and values is white, so that
+/// it shows in the shaded rows alone.
+priv fn shaded_form(ys: [f32]) -> Vec<GraphicPrimitive> {
+    let out: Vec<GraphicPrimitive> = []
+    for y in ys { out.push(rule(72.0, y, 372.0, y)) }
+    for x in [72.0f32, 372.0] { out.push(rule(x, ys[0], x, ys[ys.len() - 1])) }
+    for i in 0..ys.len() - 1 {
+        if i % 2 == 0 { out.push(plain_box(72.0, ys[i], 300.0, ys[i + 1] - ys[i], "#d4deef")) }
+        out.push(.Stroke { x1: 172.0, y1: ys[i], x2: 172.0, y2: ys[i + 1], color: .Some("#ffffff"), width: 0.5 })
+    }
+    out
+}
+
+test "a line that only shows in shaded rows parts the others too" {
+    let lines = [
+        texts_at(104.0, ["Town", "Rome"])
+        texts_at(124.0, ["Office to", "anna@example.com"])
+        texts_at(136.0, ["write to", ""])
+        texts_at(154.0, ["Country", "Italy"])
+        texts_at(174.0, ["Role", "Secretary"])
+        texts_at(194.0, ["Phone", "0551234567"])
+    ].to_vec()
+    let form = shaded_form([100.0, 120.0, 150.0, 170.0, 190.0, 210.0])
+    assert grid_rows(lines, form) == [["Town | Rome", "Office to write to | anna@example.com", "Country | Italy", "Role | Secretary", "Phone | 0551234567"].to_vec()]
+}
+
+test "a title over both columns of a shaded form stays one cell" {
+    let form = shaded_form([100.0, 120.0, 140.0, 160.0, 180.0, 200.0])
+    let title = styled_line([("Where the office of the firm is", 75.0, "Arial")], 124.0, 10.0)
+    let apart = styled_line([("Rome", 75.0, "Arial"), ("Italy", 230.0, "Arial")], 164.0, 10.0)
+    let lines = [texts_at(104.0, ["Town", "Rome"]), title, texts_at(144.0, ["Country", "Italy"]), apart, texts_at(184.0, ["Phone", "0551234567"])].to_vec()
+    assert grid_rows(lines, form) == [["Town | Rome", "Where the office of the firm is (2x1)", "Country | Italy", "Rome Italy (2x1)", "Phone | 0551234567"].to_vec()]
+}
