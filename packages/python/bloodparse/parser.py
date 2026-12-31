@@ -24,6 +24,7 @@ from .types import (
     LiteParseConfig,
     PageComplexityStats,
     ParseBatch,
+    ParseError,
     ParseResult,
     ScreenshotResult,
 )
@@ -35,6 +36,8 @@ def _document(file_data: Union[str, Path, bytes]) -> Document:
     path = Path(file_data)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {path}")
+    if path.is_dir():
+        raise ParseError(f"Expected a document, got a directory: {path}")
     absolute = str(path.absolute())
     return Document(absolute, b"", absolute)
 

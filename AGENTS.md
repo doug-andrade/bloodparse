@@ -39,9 +39,6 @@ scripts/check_docs.py                  # after a change to the docs, or to which
 - Add LlamaIndex's model weights (OCRia-nano), their config, their lists of characters or their output, or a command that
   downloads them: they aren't open source. The checks make up models of their own. Files of the accuracy test sets stay out too.
 - Publish a package, tag a version or reserve a name without Doug's word.
-- Put links to private pages in commits or pull requests: no `Claude-Session` line, session or thread link, and no "Generated
-  with Claude Code". Keep `Co-Authored-By` in commits. A pull request from a cloud thread gets a footer with a session
-  link: send its description again with `gh api -X PATCH`, which makes it general.
 
 ## Blood
 - Pinned to 0.0.28 in `workspace.blood` and `scripts/setup.sh`. Don't bump it in other work.

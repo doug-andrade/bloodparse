@@ -43,7 +43,7 @@ def has_socket(pid):
 
 def alive(pid):
     state = "".join(lines("ps", "-o", "stat=", "-p", str(pid))).strip()
-    return state != "" and "Z" not in state
+    return state != "" and state[0] not in "ZX"  # it has ended, and is being removed
 
 
 class Silent(http.server.BaseHTTPRequestHandler):

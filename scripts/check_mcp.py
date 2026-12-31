@@ -84,7 +84,14 @@ class Server:
 
 def is_running(pid):
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return state != "" and not state.startswith("Z")
+    return state != "" and state[0] not in "ZX"  # it has ended, and is being removed
+
+
+def photo_pdf(pages, text_pages=0):
+    """Every page is the photo of a receipt, after some pages of text with the same line at the top."""
+    data = (pathlib.Path(BP).parent / "fixtures" / "pdf" / "receipt_scan.pdf").read_bytes()
+    photo = data[data.index(b"stream\n") + 7:data.index(b"endstream")].hex()
+    return pictures_pdf(pages, "/Width 600/Height 600/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter[/ASCIIHexDecode/DCTDecode]", photo, 288, 288, text_pages)
 
 
 def photo_pdf(pages, text_pages=0):
