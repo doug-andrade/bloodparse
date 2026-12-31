@@ -116,6 +116,8 @@ Of the 706 pages whose words are scored, this many have such a warning, by that 
 scored twice. Pages with text in the file get a warning only where OCR read them all the same, such as a scan with a few letters of its
 own.
 
+- **With `--ocr-data fast`** the limits, which were chosen for the usual data, do about as well: of the pages set aside, 14 of 28 with
+  words under 70 have a warning, and 0 of 244 with 80 and over.
 - **Badly read pages without a warning** mostly have text in the file that is wrong or stored in the wrong order, such as Hindi and Thai,
   or words in a picture that OCR left out.
 - **Nothing is said of tables or of the order.** No simple sign of a wrong table was found: of 47 pages with under half of a table right, a
