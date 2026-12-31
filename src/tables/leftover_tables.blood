@@ -60,6 +60,8 @@ const EVEN_SPACE: f32 = 0.15
 const MOST_STRETCHED: f32 = 4.0
 /// How many drawn lines frame a table.
 const LEAST_FRAME_LINES: u64 = 3
+/// How many drawn lines beside a table are compared with each other.
+const MOST_NEAR_LINES: u64 = 1000
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
@@ -161,9 +163,11 @@ priv fn stand_apart(lines: Vec<Vec<TextPiece>>, s: LineStretch, x: f32, high: f3
 priv fn is_ruled_beside(page: WholePage, r: TextReading, x: f32, high: f32) -> bool {
     let box = box_of_words(page.words, r.words)
     let near = page.rules.filter { l => l.at > box.top - high && l.at < box.bottom + high }
-    if box.left > x || box.right < x || (near.any { l => l.from < x && l.to > x }) { return false }
-    for a in near {
-        if a.to - a.from < 10.0 * high { continue }
+    if near.len() > MOST_NEAR_LINES || box.left > x || box.right < x || (near.any { l => l.from < x && l.to > x }) { return false }
+    for k in 0..near.len() {
+        let a = near[k]
+        // each length is looked at once
+        if a.to - a.from < 10.0 * high || (near.view_of()[0..k].any { l => l.from == a.from && l.to == a.to }) { continue }
         let same = near.filter { l => (l.from - a.from).abs() < 1.0 && (l.to - a.to).abs() < 1.0 }
         // columns that are each underlined are one table
         if same.len() < LEAST_FRAME_LINES || (same.any { l => near.any { o => (o.at - l.at).abs() < 1.0 && (o.to < l.from || o.from > l.to) } }) { continue }
