@@ -1,0 +1,23 @@
+name: Compiled code
+description: Gives Blood what it compiled for main before, so that it compiles only what changed. With `save`, keeps it.
+inputs:
+  job: { description: "the name of the job, as each compiles other things", required: true }
+  save: { description: "true at the end of the job", default: "false" }
+runs:
+  using: composite
+  steps:
+    - if: inputs.save != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/blood
+        key: blood-${{ runner.arch }}-${{ inputs.job }}-${{ hashFiles('workspace.blood') }}-${{ github.sha }}
+        restore-keys: blood-${{ runner.arch }}-${{ inputs.job }}-${{ hashFiles('workspace.blood') }}-
+    # Pull requests only read it: they would push out what main keeps, as GitHub keeps 10 GB in all.
+    - if: inputs.save == 'true' && github.event_name != 'pull_request'
+      run: blood cache prune --max-gb 1
+      shell: bash
+    - if: inputs.save == 'true' && github.event_name != 'pull_request'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/blood
+        key: blood-${{ runner.arch }}-${{ inputs.job }}-${{ hashFiles('workspace.blood') }}-${{ github.sha }}

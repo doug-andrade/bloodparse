@@ -5,6 +5,8 @@ on: # ci.yml runs it for each kind of processor. Its four jobs run at once.
       system: { type: string, required: true }
 permissions:
   contents: read
+env:
+  BLOOD_NO_VERDICT_CACHE: 1 # every test runs, also those that passed on main with the same code
 jobs:
   tests:
     runs-on: ${{ inputs.system }}
@@ -12,31 +14,47 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/compiled
+        with: { job: tests }
       - run: python3 scripts/check_docs.py
       - run: blood check
       - run: blood test
+      - uses: ./.github/actions/compiled
+        with: { job: tests, save: true }
   program:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/compiled
+        with: { job: program }
       - run: echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # its lld is on the runners already
       - run: scripts/build_release.sh # the program as it goes into the packages
       # Side by side. A pull request has the slow checks in a job of their own, and main has them here too.
       - run: scripts/run_checks.sh packages ${{ github.event_name == 'pull_request' && 'quick' || 'all' }}
+      - uses: ./.github/actions/compiled
+        with: { job: program, save: true }
   ocr:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/compiled
+        with: { job: ocr }
       - run: blood build -o ./bp # the same program without link-time optimization, which takes a minute less
       - run: scripts/run_checks.sh slow
+      - uses: ./.github/actions/compiled
+        with: { job: ocr, save: true }
   blood-package:
     runs-on: ${{ inputs.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
+      - uses: ./.github/actions/compiled
+        with: { job: blood-package }
       - run: scripts/test_blood_package.sh
+      - uses: ./.github/actions/compiled
+        with: { job: blood-package, save: true }

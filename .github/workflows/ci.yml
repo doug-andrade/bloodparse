@@ -31,7 +31,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # clang, lld and llvm-ar are on the runners already
       - run: scripts/setup.sh --wasm
+      - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/compiled
+        with: { job: wasm }
       - run: scripts/build_wasm.sh
       - run: node --test packages/wasm/package.test.mjs
       - run: node scripts/compare_wasm.mjs
       - run: node scripts/check_wasm_browser.mjs
+      - uses: ./.github/actions/compiled
+        with: { job: wasm, save: true }
