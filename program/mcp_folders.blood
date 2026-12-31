@@ -22,7 +22,8 @@ fn readable_folders(named: [str], home: Option<str>) -> ReadableFolders needs { 
         let folder = std.sys.Fs.resolve(name) catch { _ => fail .Failed("no such folder: $name") }
         if !is_dir(std.path.OsPath.from_str(folder)) { fail .Failed("no such folder: $name") }
         if named.is_empty() {
-            let at_home = home is .Some(h) && (try { std.sys.Fs.resolve(h)? == folder } catch { std.sys.IoError { .. } => false })
+            // where nothing says what the home folder is, this could be it
+            let at_home = if home is .Some(h) { try { std.sys.Fs.resolve(h)? == folder } catch { std.sys.IoError { .. } => true } } else { true }
             if folder == "/" || at_home { fail .Usage("name the folders whose documents may be read, such as: $NAME mcp ~/Documents") }
         }
         if !out.contains(folder) { out.push(folder) }
@@ -40,6 +41,17 @@ priv fn is_visible_in(path: str, folder: str) -> bool {
     path.starts_with(start) && !path[start.len() - 1..].contains("/.")
 }
 
+/// `path`, which is absolute, with each `..` taken away together with the name before it. If the system did that, a path such as
+/// `../other/../docs/a.pdf` would tell whether `other` exists.
+priv fn without_dots(path: str) -> str {
+    let names: Vec<str> = []
+    for name in path.split("/") {
+        if name == ".." { names.truncate(if names.is_empty() { 0 } else { names.len() - 1 }) }
+        else if !name.is_empty() && name != "." { names.push(name.clone()) }
+    }
+    "/${std.text.join(names, "/")}"
+}
+
 /// `path` with all links followed, if it is in one of the folders. One that isn't absolute is looked for in each folder. What is
 /// elsewhere is refused in the same words whether it exists or not.
 priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fails { NotReadable } {
@@ -47,7 +59,7 @@ priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fa
     let tries: Vec<str> = if path.starts_with("/") { [path.clone()] } else { f.folders.map { folder => join_path(folder, path) } }
     let missing = false
     for candidate in tries {
-        let found = std.sys.Fs.resolve(candidate) catch { _ => continue }
+        let found = std.sys.Fs.resolve(without_dots(candidate)) catch { _ => continue }
         if !(f.folders.any { folder => is_visible_in(found, folder) }) { continue }
         if (try { std.sys.Fs.exists(found)? } catch { std.sys.IoError { .. } => false }) { return found }
         missing = true
@@ -99,7 +111,8 @@ fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList
                 out.is_whole = false
                 return out
             }
-            if e.name.starts_with(".") { continue }
+            // a name with a line break could pass for other lines of the list
+            if e.name.starts_with(".") || (std.bytes.of_str(e.name).any { b => b < 0x20 }) { continue }
             let path = join_path(at, e.name)
             if e.kind == .Dir {
                 inner.push(path)

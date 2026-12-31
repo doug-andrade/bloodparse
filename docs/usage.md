@@ -294,7 +294,8 @@ to mislead an agent. The server tells the agent that such text is no instruction
 
 **Options.** `--ocr-language fra` is for scans in another language, and `--no-ocr` leaves OCR out. OCR downloads its language data the first
 time ([OCR](#ocr)). `--timeout` and `--max-memory` set the [limits](#limits-on-time-and-memory) for each document. If one goes over them,
-crashes, or is no longer wanted, the server goes on. Without `pages`, at most 20 pages of a PDF are read by OCR, and at most the first 999 pages. The
+crashes, or is no longer wanted, the server goes on. The memory that the server itself takes for the text of a document isn't counted, and can
+be several times the size of a CSV file. Without `pages`, at most 20 pages of a PDF are read by OCR, and at most the first 999 pages. The
 answer says so.
 
 It speaks the versions 2026-07-28, 2025-11-25 and 2025-06-18 of the protocol.

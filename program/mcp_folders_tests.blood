@@ -13,3 +13,8 @@ test "only documents that are read without LibreOffice are given out" {
     for name in ["a.pdf", "a.PDF", "a.docx", "a.xls", "a.odp", "a.rtf", "a.csv", "a.tsv", "a.png", "a.svg"] { assert is_readable_document(name) }
     for name in ["a", "pdf", "a.txt", "a.env", "id_rsa", "a.pem", "a.key", "a.pdf.txt", "a.html", "a.json"] { assert !is_readable_document(name) }
 }
+
+test "two dots take away the name before them, whether it exists or not" {
+    assert without_dots("/a/docs/../../a/./docs//b.pdf") == "/a/docs/b.pdf"
+    assert without_dots("/../..") == "/" && without_dots("/a/..") == "/" && without_dots("/a/x..y/...") == "/a/x..y/..."
+}

@@ -2,7 +2,7 @@
 """Checks `bp mcp`, the server for AI agents (program/mcp_server.blood), as a client does: over stdin and stdout, in each version of
 the protocol. Also which files it gives out, and what it does when a document crashes or never ends, or when a call is cancelled.
 Works on Linux and macOS, and needs no package of Python."""
-import base64, json, os, pathlib, signal, struct, subprocess, sys, tempfile, time, zipfile
+import base64, json, os, pathlib, signal, struct, subprocess, sys, tempfile, time, zipfile, zlib
 
 from check_draw_guard import BP, made_pdf
 
@@ -99,6 +99,13 @@ def scanned_pdf(pages):
     return (out + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\n%%EOF\n").encode()
 
 
+def noise_png(width, height):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
+
+
 def workbook(path, sheets):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>")
@@ -185,10 +192,21 @@ def check_reading(docs):
     long = server.text("search_document", path="long.pdf", query="Page 998 says")
     assert "- page 998, " in long and 'Only the first 999 of 1005 pages were read. For others, give "pages", such as "1000-1005".' in long, long
     assert "- page 1004, " in server.text("search_document", path="long.pdf", query="Page 1004 says", pages="1000-1005")
+    assert '"pages": "1000-1005" in read_document too' in server.text("search_document", path="long.pdf", query="Page 1004 says", pages="1000-1005")
 
     image = server.call("page_image", path="plain.pdf", page=2)[0]
     data = base64.b64decode(image["data"])
     assert image["mimeType"] == "image/png" and data[:4] == b"\x89PNG" and struct.unpack(">II", data[16:24]) == (1000, 1333), image["mimeType"]
+    # sizes that need more than one drawing, and one that no drawing suits
+    for width, height in ((14400, 14400), (200000, 200000), (5000, 700)):
+        (docs / "sized.pdf").write_bytes(made_pdf(["text"]).replace(b"[0 0 600 800]", b"[0 0 %d %d]" % (width, height)))
+        data = base64.b64decode(server.call("page_image", path="sized.pdf", page=1)[0]["data"])
+        assert 1900 < max(struct.unpack(">II", data[16:24])) <= 2000, (width, height, data[16:24])
+    (docs / "sized.pdf").write_bytes(made_pdf(["text"]).replace(b"[0 0 600 800]", b"[0 0 14400 1]"))
+    assert server.refusal("page_image", path="sized.pdf", page=1)
+    (docs / "noise.png").write_bytes(noise_png(1500, 1500))
+    data = base64.b64decode(server.call("page_image", path="noise.png", page=1)[0]["data"])
+    assert 1000000 < len(data) <= 3500000, len(data)
     assert "out of range" in server.refusal("page_image", path="plain.pdf", page=9)
     assert "PDFs and pictures only" in server.refusal("page_image", path="book.xlsx", page=1)
     assert "\"path\"" in server.refusal("read_document")
@@ -210,6 +228,12 @@ def check_files(folder, docs):
         assert OUTSIDE in server.refusal("list_documents", folder=folder_name), folder_name
     assert "Page 1" in server.text("read_document", path="to_plain.pdf")
     assert "Page 1" in server.text("read_document", path="sub/../plain.pdf")
+    # what is outside isn't told by whether a path through it works
+    (docs / "two\nlines.pdf").write_bytes(made_pdf(["text"]))
+    for through in ("../docs-private", "../nothing", ".hidden", ".nothing", "/root", "/nothing"):
+        back = f"{through}/..{docs}/plain.pdf" if through[0] == "/" else f"{through}/{'../docs/' if '/' in through else '../'}plain.pdf"
+        assert "Page 1" in server.text("read_document", path=back), back
+    assert "two" not in server.text("list_documents")
     outside = ["../secret.pdf", str(folder / "secret.pdf"), str(folder / "nothing.pdf"), "way_out.pdf", "out/secret.pdf", "../docs-private/secret.pdf",
                ".secret.pdf", ".hidden/secret.pdf", "to_hidden.pdf", "sub/../../secret.pdf", "nothing/../../secret.pdf", "plain.pdf/../../secret.pdf", "/etc/passwd", "/etc/nothing"]
     for name in outside:

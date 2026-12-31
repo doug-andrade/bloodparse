@@ -22,6 +22,18 @@ fn DocumentText.add_page(mut d: DocumentText, number: u64, markdown: str, is_onl
     d.text.push("\n\n")
 }
 
+/// A damaged document can have a warning for each page, and they come with every answer.
+priv const MOST_WARNINGS: u64 = 10
+priv const MOST_WARNING_BYTES: u64 = 300
+
+fn DocumentText.add_warnings(mut d: DocumentText, warnings: [str]) {
+    for i in 0..std.num.min(warnings.len(), MOST_WARNINGS) {
+        let w = warnings[i].clone()
+        d.notes.push(if w.len() > MOST_WARNING_BYTES { "${w[0..w.floor_char_boundary(MOST_WARNING_BYTES)]}…" } else { w })
+    }
+    if warnings.len() > MOST_WARNINGS { d.notes.push("There are ${warnings.len() - MOST_WARNINGS} more warnings, for other pages or of other kinds. Ask for fewer pages to see theirs.") }
+}
+
 /// The number of the page that the byte at `at` belongs to.
 priv fn page_at(d: DocumentText, at: u64) -> u64 {
     let out: u64 = 1
@@ -91,7 +103,8 @@ priv const MOST_FOUND: u64 = 30
 priv const AROUND: u64 = 120
 
 /// The lines with `words`, whatever the case, each with its page and where `read_document` can go on reading. In Markdown a paragraph is one line.
-fn find_words(d: DocumentText, words: str) -> str fails { NotReadable } {
+/// `pages` are those that `d` was read with: a place counts from the first of them.
+fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { NotReadable } {
     let wanted = plain_line(words, true)
     if wanted.is_empty() { fail NotReadable { why: "\"query\" has no words to look for" } }
     let lines: Vec<str> = []
@@ -112,6 +125,7 @@ fn find_words(d: DocumentText, words: str) -> str fails { NotReadable } {
     }
     let head = if found == 0 { "Nothing found." } else if found == 1 { "Found in 1 line or paragraph:" } else { "Found in $found lines or paragraphs:" }
     if found > MOST_FOUND { lines.push("Only the first $MOST_FOUND are shown.") }
+    if found > 0 && pages is .Some(p) { lines.push("Each \"start\" counts only with \"pages\": \"$p\" in read_document too.") }
     for n in d.notes { lines.push(n.clone()) }
     std.text.join([head, std.text.join(lines, "\n")], "\n").trim()
 }

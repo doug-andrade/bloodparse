@@ -169,7 +169,7 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
     if config.max_pages == MOST_PAGES && config.target_pages.is_none() && read.total_pages > MOST_PAGES {
         out.notes.push("Only the first $MOST_PAGES of ${read.total_pages} pages were read. For others, give \"pages\", such as \"${MOST_PAGES + 1}-${std.num.min(read.total_pages, 2 * MOST_PAGES)}\".")
     }
-    for w in read.warnings { out.notes.push(if w.page_num is .Some(n) { "Warning, page $n: ${w.message}" } else { "Warning: ${w.message}" }) }
+    out.add_warnings(read.warnings.map { w => if w.page_num is .Some(n) { "Warning, page $n: ${w.message}" } else { "Warning: ${w.message}" } })
     r.last_key = key
     r.last = out.clone()
     out
@@ -179,22 +179,30 @@ fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, pas
 priv const IMAGE_DPI: f32 = 120.0
 /// Models make pictures smaller than this anyway, and some clients refuse larger ones.
 priv const MOST_IMAGE_SIDE: u64 = 2000
+/// In base64 this is less than 5 MB, which is the most that some models take.
+priv const MOST_IMAGE_BYTES: u64 = 3500000
+/// How often a page is drawn until it is small enough. PDFium draws a very large page at fewer dpi than asked for, so the first
+/// times may change nothing.
+priv const MOST_DRAWINGS: u64 = 8
 
 /// A page of a PDF, or a picture, as a PNG file.
 fn DocumentReader.image(mut r: DocumentReader, path: str, page: u32, password: Option<str>, stop: std.sync.Atomic<u32>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { NotReadable } {
     let file = r.settings.folders.document(path)?
     if !is_pdf(file) && !is_picture(file) { fail NotReadable { why: "page_image shows pages of PDFs and pictures only; read_document reads $path" } }
     let config = r.config(password)
-    config.dpi = .Some(IMAGE_DPI)
     let request = Request { op: "screenshot", path: .Some(file.clone()), page_numbers: .Some([page]) }
-    let (json, png) = r.ask(config, request, stop)?
-    let shots = result_in<Vec<PageShot>>(json)?
-    if shots.is_empty() { fail NotReadable { why: "page $page can't be drawn" } }
-    let side = std.num.max(shots[0].width, shots[0].height)
-    if side > MOST_IMAGE_SIDE {
-        config.dpi = .Some(IMAGE_DPI * MOST_IMAGE_SIDE.to_f32() / side.to_f32())
-        let (_, smaller) = r.ask(config, request, stop)?
-        return smaller
+    let dpi = IMAGE_DPI
+    for _ in 0..MOST_DRAWINGS {
+        config.dpi = .Some(dpi)
+        let (json, png) = r.ask(config, request, stop)?
+        let shots = result_in<Vec<PageShot>>(json)?
+        if shots.is_empty() || png.is_empty() { break }
+        let side = std.num.max(shots[0].width, shots[0].height)
+        if side <= MOST_IMAGE_SIDE && png.len() <= MOST_IMAGE_BYTES { return png }
+        let smaller = std.num.min(MOST_IMAGE_SIDE.to_f32() / side.to_f32(), 1.0f32)
+        // the bytes grow with the area
+        if png.len() > MOST_IMAGE_BYTES { smaller = std.num.min(smaller, 0.95 * (MOST_IMAGE_BYTES.to_f32() / png.len().to_f32()).sqrt()) }
+        dpi *= smaller
     }
-    png
+    fail NotReadable { why: "page $page can't be drawn as an image of up to $MOST_IMAGE_SIDE pixels a side" }
 }
