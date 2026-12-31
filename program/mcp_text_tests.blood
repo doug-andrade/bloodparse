@@ -57,7 +57,7 @@ test "a line longer than a part is cut between characters, and a start inside on
 test "words are found whatever their case, marks and line" {
     let found = find_words(two_pages(), "THE FEE", .None)?
     assert found.starts_with("Found in 2 places:\n- page 1, start ")
-    assert found.contains("The fee is due") && found.contains("- page 3, start ") && found.contains("Ünder 5_000 the FEE is waived.")
+    assert found.contains("The *fee* is due") && found.contains("- page 3, start ") && found.contains("Ünder 5\\_000 the FEE is waived.")
     assert find_words(two_pages(), "ünder  5_000", .None)?.starts_with("Found in 1 place")
     assert find_words(two_pages(), "waved", .None)? == "Nothing found."
     assert (try find_words(two_pages(), " * ", .None)) is .Err(_)
@@ -94,7 +94,7 @@ test "words that go on in the next lines are found where they begin, once" {
     d.add_page(1, "Alpha one.\n\nthe file. **--ocr-language**\nfra", false)
     d.add_page(2, "reads French\n\nfra reads fra reads", false)
     let found = find_words(d, "--OCR-language fra reads French", .None)?
-    assert found == "Found in 1 place:\n- page 1, start ${d.text.find("the file")?}: Alpha one. the file. --ocr-language fra reads French"
+    assert found == "Found in 1 place:\n- page 1, start ${d.text.find("the file")?}: Alpha one. the file. **--ocr-language** fra reads French"
     // once over the lines, and in each line once
     assert find_words(d, "fra reads", .None)?.starts_with("Found in 2 places:")
     assert find_words(d, "french fra", .None)?.starts_with("Found in 1 place:\n- page 2, ")
@@ -126,4 +126,15 @@ test "a line with nothing but marks doesn't part the words, and long queries are
     assert find_words(d, "command bp", .None)?.starts_with("Found in 1 place:")
     assert find_words(d, "é".repeat(500), .None)? == "Nothing found."
     assert (try find_words(d, "é".repeat(501), .None)) is .Err(e) && e.why.contains("it has 1002 bytes, and 1000 are the most")
+}
+
+test "what is found is shown with every sign that the document has" {
+    let d = DocumentText {}
+    let lines: Vec<str> = ["for $\\gamma \\leqslant 1$ holds", "2023\\* was **restated**", "C:\\\\Users\\\\new", "`a * b` is 2\\*\\*3"]
+    d.add_page(1, std.text.join(lines, "\n\n"), true)
+    for (words, i) in [("gamma leqslant", 0u64), ("was restated", 1u64), ("users\\new", 2u64), ("a  b is", 3u64)] {
+        let found = find_words(d, words, .None)?
+        assert found.starts_with("Found in 1 place:") && found.ends_with(": ${lines[i]}")
+    }
+    assert find_words(d, "holds 2023 was", .None)?.ends_with(": ${lines[0]} ${lines[1]}")
 }

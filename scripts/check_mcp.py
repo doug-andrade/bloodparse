@@ -2,7 +2,7 @@
 """Checks `bp mcp`, the server for AI agents (program/mcp_server.blood), as a client does: over stdin and stdout, in each version of
 the protocol. Also which files it gives out, and what it does when a document crashes or never ends, or when a call is cancelled.
 Works on Linux and macOS, and needs no package of Python."""
-import base64, json, os, pathlib, signal, struct, subprocess, sys, tempfile, time, zipfile, zlib
+import base64, json, os, pathlib, re, signal, struct, subprocess, sys, tempfile, time, zipfile, zlib
 
 from check_draw_guard import BP, made_pdf
 
@@ -359,6 +359,48 @@ def check_mac_disk(folder):
         subprocess.run(["hdiutil", "detach", "-quiet", "-force", str(disk)], check=True)
 
 
+def check_quotes(folder):
+    """What a search shows has to stand in the document just so, as an agent passes it on: a lost sign makes another formula, path or
+    option of it. Words from all over real documents are looked for, and read again where the search says that they are."""
+    docs = folder / "quotes"
+    docs.mkdir()
+    fixtures = pathlib.Path(BP).parent / "fixtures"
+    for file in sorted(f for f in fixtures.rglob("*") if f.suffix in (".pdf", ".docx", ".xlsx", ".pptx", ".csv")):
+        (docs / f"{len(list(docs.iterdir()))}-{file.name}").symlink_to(file)
+    # signs that Markdown or a search could lose
+    (docs / "signs.csv").write_text("what,sign\npath,C:\\Users\\new_folder\\*.pdf\nproduct,5 * 3 is 15\npower,2**10\ncode,`a_b` != c\noption,--ocr-language\n")
+    server = Server("--no-ocr", fixtures, docs)
+    wrong, tried = [], 0
+    for file in sorted(docs.iterdir()):
+        found = server.ask("tools/call", {"name": "read_document", "arguments": {"path": str(file.resolve())}})["result"]
+        if found.get("isError"):
+            continue
+        text = found["content"][0]["text"]
+        if text.startswith("No text was found."):
+            continue
+        lines = [line for line in text.split("\n") if len(line.split()) > 2 and not line.startswith("<!-- page ")]
+        # those with odd signs, and some others
+        chosen = [line for line in lines if re.search(r"[\\\\*`_$]", line)][:6] + lines[::max(1, len(lines) // 6)]
+        for line in chosen:
+            words = line.split()
+            query = " ".join(words[len(words) // 3:][:6])
+            # rules and empty cells have no words
+            if not re.search(r"\w", query):
+                continue
+            tried += 1
+            said = server.text("search_document", path=str(file.resolve()), query=query)
+            places = re.findall(r"^- (?:page (\d+), )?start (\d+): …?(.*?)…?$", said, re.M)
+            plain = " ".join(re.sub(r"<!-- page \d+ -->", "", text).split())
+            if not places:
+                wrong.append((file.name, query, "not found"))
+            for page, start, shown in places:
+                if " ".join(shown.split()) not in plain and len(found["content"]) == 1:
+                    wrong.append((file.name, query, shown))
+    server.end()
+    assert tried > 100, tried
+    assert not wrong, f"{len(wrong)} of {tried}: {wrong[:12]}"
+
+
 def check_scans(docs):
     server = Server(docs)
     said = server.text("read_document", path="scans.pdf")
@@ -469,6 +511,7 @@ def main():
         docs = make_files(folder)
         for name, check in (("each version of the protocol", lambda: check_versions(docs)), ("which files are given out", lambda: check_files(folder, docs)),
                             ("reading, searching and pictures", lambda: check_reading(docs)), ("scans", lambda: check_scans(docs)),
+                            ("quotes from real documents", lambda: check_quotes(folder)),
                             ("limits, crashes and cancelled calls", lambda: check_trouble(docs)), ("nonsense", lambda: check_nonsense(docs))):
             begin = time.time()
             check()

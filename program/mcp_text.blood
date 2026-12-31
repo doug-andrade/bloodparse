@@ -75,15 +75,24 @@ fn text_part(d: DocumentText, start: u64) -> (str, str) {
     (d.text[from..end].clone(), std.text.join(notes, "\n"))
 }
 
+/// What a character is to a search: a mark of Markdown is passed over.
+priv enum LetterKind { Mark, Space, Letter }
+
+priv fn kind_of(code: u32) -> LetterKind {
+    if code == '*' || code == '`' || code == '\\' { return .Mark }
+    if code == ' ' || code == '\t' || code == '\n' || code == '\r' || code == 0xa0 { return .Space }
+    .Letter
+}
+
 /// Text to compare: no marks of Markdown, one space for any white space, and small letters where asked for, with as many bytes as
 /// the others.
 priv fn plain_line(line: str, small: bool) -> str {
     let out = ""
     let space = false
     for c in line.chars() {
-        let code: u32 = c
-        if code == '*' || code == '`' || code == '\\' { continue }
-        if code == ' ' || code == '\t' || code == '\n' || code == '\r' || code == 0xa0 {
+        let kind = kind_of(c)
+        if kind is .Mark { continue }
+        if kind is .Space {
             space = !out.is_empty()
             continue
         }
@@ -113,16 +122,39 @@ priv struct LineAt { start: u64, end: u64, len: u64 }
 /// Whether search passes over a line, as nothing on it is the document's own words.
 priv fn is_between(line: str) -> bool { line.trim().is_empty() || (line.starts_with("<!-- page ") && line.ends_with(" -->")) }
 
-/// Lines as one, as `plain_line` gives them, and where the last begins in it.
-priv fn joined_lines(d: DocumentText, lines: [LineAt], small: bool) -> (str, u64) {
+/// Lines as one, as `plain_line` gives them in small letters, and where the last begins in it.
+priv fn joined_lines(d: DocumentText, lines: [LineAt]) -> (str, u64) {
     let out = ""
     let last: u64 = 0
     for l in lines {
         if !out.is_empty() { out.push(" ") }
         last = out.len()
-        out.push(plain_line(d.text[l.start..l.end], small))
+        out.push(plain_line(d.text[l.start..l.end], true))
     }
     (out, last)
+}
+
+/// Where in `line` the character stands that is at `at` of what `plain_line` gives for it.
+priv fn place_in_line(line: str, at: u64) -> u64 {
+    let (len, here) = (0u64, 0u64)
+    let space = false
+    for c in line.chars() {
+        let begin = here
+        let letter = ""
+        letter.push_char(c)
+        here += letter.len()
+        let kind = kind_of(c)
+        if kind is .Mark { continue }
+        if kind is .Space {
+            space = len > 0
+            continue
+        }
+        if space { len += 1 }
+        space = false
+        if len >= at { return begin }
+        len += letter.len()
+    }
+    line.len()
 }
 
 /// `at`, or where the next character begins if it is inside one.
@@ -164,23 +196,19 @@ fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { No
         if !joint.is_empty() && (try joint.find(wanted)) is .Ok(near) && near < tail.len() {
             let all = before.clone()
             all.push(here)
-            let (text, last) = joined_lines(d, all, true)
+            let (text, last) = joined_lines(d, all)
             let first = next_boundary(text, if last + 1 > wanted.len() { last + 1 - wanted.len() } else { 0 })
             // what begins there and is found before the last line goes on in it
             if (try std.text.find_from(text, wanted, first)) is .Ok(place) && place < last {
                 found += 1
                 if found <= MOST_FOUND {
-                    let (shown, _) = joined_lines(d, all, false)
-                    let begins = 0u64
-                    for i in 0..all.len() { if joined_lines(d, all[0..i + 1], true).1 <= place { begins = i } }
-                    lines.push(found_place(d, all[begins].start, shown, place, wanted.len()))
+                    lines.push(found_place(d, all, place, wanted.len()))
                 }
             }
         }
         if (try plain.find(wanted)) is .Ok(place) {
             found += 1
-            // both have the same length
-            if found <= MOST_FOUND { lines.push(found_place(d, here.start, plain_line(line, false), place, wanted.len())) }
+            if found <= MOST_FOUND { lines.push(found_place(d, [here], place, wanted.len())) }
         }
         if !many_words { continue }
         before.push(here)
@@ -203,10 +231,26 @@ fn find_words(d: DocumentText, words: str, pages: Option<str>) -> str fails { No
     std.text.join([head, std.text.join(lines, "\n")], "\n").trim()
 }
 
-/// Says where the `len` bytes at `place` of `shown` stand, with what is around them. `start` is that of their line.
-priv fn found_place(d: DocumentText, start: u64, shown: str, place: u64, len: u64) -> str {
-    let from = shown.floor_char_boundary(if place > AROUND { place - AROUND } else { 0 })
-    let to = shown.floor_char_boundary(std.num.min(place + len + AROUND, shown.len()))
+/// Says where the `len` bytes at `place` of `joined_lines` stand, with what is around them. It is shown just as the document has it, as
+/// the agent may pass it on: `2\*3`, `\gamma` and `C:\\a` say something else without their signs.
+priv fn found_place(d: DocumentText, lines: [LineAt], place: u64, len: u64) -> str {
+    let shown = ""
+    let (from, to, start) = (0u64, 0u64, 0u64)
+    let before: u64 = 0
+    for l in lines {
+        let line: view str = d.text[l.start..l.end]
+        if !shown.is_empty() { shown.push(" ") }
+        // the words begin in the last line that begins before them
+        if before <= place {
+            start = l.start
+            from = shown.len() + place_in_line(line, place - before)
+        }
+        if place + len > before { to = shown.len() + place_in_line(line, place + len - before) }
+        shown.push(line)
+        before += l.len + 1
+    }
+    from = shown.floor_char_boundary(if from > AROUND { from - AROUND } else { 0 })
+    to = shown.floor_char_boundary(std.num.min(to + AROUND, shown.len()))
     let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}, " }
-    "- ${page}start $start: ${if from > 0 { "…" } else { "" }}${shown[from..to]}${if to < shown.len() { "…" } else { "" }}"
+    "- ${page}start $start: ${if from > 0 { "…" } else { "" }}${shown[from..to].trim()}${if to < shown.len() { "…" } else { "" }}"
 }
