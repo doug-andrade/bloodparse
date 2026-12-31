@@ -204,7 +204,8 @@ Scores for tables, 0.2 and now, without OCR: 82.9 to 83.6 (ParseBench), 80.4 to 
 the pages set aside, whose totals were read several times on the way, and 88.3 to 89.6, 87.8 to 88.6 and 73.1 to 74.8 on those worked with. On documents
 that no rule was made on, and of which only totals were read, reports and papers went from 90.8 to 91.9, web pages printed as PDF from 86.2 to 88.5,
 and tables of text from 74.1 to 91.8. The reading order is the same within 0.3, but for the pages set aside of olmOCR-bench: 84.1 to 83.3. Without OCR, Markdown of 31
-reports, papers and manuals takes as long as before, within 1%, and 1 to 2% more memory. A book of 849 pages in two columns of small print takes 11 to 18% longer. The tests are in `leftover_tables_tests.blood`, `table_ends_tests.blood`,
+reports, papers and manuals takes about 1% longer, and about 1.5 to 2% more memory once the
+functions of both programs are put in order anew. A book of 849 pages in two columns of small print takes 16 to 17% longer. The tests are in `leftover_tables_tests.blood`, `table_ends_tests.blood`,
 `turned_headers_tests.blood` and `page_blocks_tests.blood`.
 
 A table of a few rows more than three lines apart, with fewer than five columns, may be read as text now, and so may a small one that made LiteParse's rules join two regions.
