@@ -60,7 +60,7 @@ priv fn arguments<T: std.Json>(call: mcp.Tool.Call) -> T fails { NotReadable } {
 }
 
 /// Carries out a call. What goes wrong is told to the agent, which can often do better with the next.
-priv fn DocumentReader.answer(mut r: DocumentReader, call: mcp.Tool.Call, stop: std.sync.Atomic<u32>) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Process } {
+priv fn DocumentReader.answer(mut r: DocumentReader, call: mcp.Tool.Call, stop: std.sync.Atomic<u32>) -> mcp.Tool.Result needs { McpFiles, std.sys.Fs, std.sys.Process } {
     try {
         if call.name == "list_documents" {
             let a = arguments<ListArguments>(call)?
@@ -104,7 +104,7 @@ priv struct Desk {
     stop: std.sync.Atomic<u32>
 }
 
-fn run_mcp(c: McpCommand) -> u8 needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
+fn run_mcp(c: McpCommand) -> u8 needs { McpFiles, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
     let folders = readable_folders(c.folders, std.sys.Env.var("HOME"))?
     // the copy checks the environment too, but its message would come late
     for name in ["BLOODPARSE_TIMEOUT", "BLOODPARSE_MAX_MEMORY"] { let _ = limit_in(name)? }
@@ -119,7 +119,7 @@ fn run_mcp(c: McpCommand) -> u8 needs { std.tasks.Tasks, std.sys.Env, std.sys.Fs
 }
 
 /// Answers messages until stdin ends or nobody reads stdout any more.
-priv fn serve_mcp(settings: McpSettings) -> u8 needs { std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+priv fn serve_mcp(settings: McpSettings) -> u8 needs { McpFiles, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
     let session = new_session()?
     let runner = mcp.stdio.Runner.new()
     let inbox = mcp.stdio.Inbox.new()?
@@ -183,7 +183,7 @@ priv fn serve_mcp(settings: McpSettings) -> u8 needs { std.tasks.Tasks, std.sys.
 }
 
 /// Carries out the calls that come, and wakes the other task after each.
-priv fn carry_out(settings: McpSettings, desk: Desk, waker: mcp.stdio.Waker) needs { std.sys.Fs, std.sys.Process } {
+priv fn carry_out(settings: McpSettings, desk: Desk, waker: mcp.stdio.Waker) needs { McpFiles, std.sys.Fs, std.sys.Process } {
     let reader = DocumentReader.new(settings)
     loop {
         let call = desk.calls.recv() catch { _ => { break } }

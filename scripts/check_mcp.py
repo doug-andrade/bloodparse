@@ -247,6 +247,9 @@ def check_files(folder, docs):
     assert "not found" in server.refusal("read_document", path="https://example.com/a.pdf")
     server.end()
 
+    if sys.platform == "darwin":
+        check_mac_names(folder, docs)
+
     # without a folder it is the one that the server was started in, but never everything
     server = Server(cwd=docs / "sub", HOME=str(folder))
     assert "apple" in server.text("read_document", path="deep/table.csv")
@@ -261,6 +264,44 @@ def check_files(folder, docs):
     server = Server(docs / "sub", folder / "docs-private")
     assert "Page 1" in server.text("read_document", path="secret.pdf")
     assert len(server.text("list_documents").split("\n")) == 2
+    server.end()
+
+
+def check_mac_names(folder, docs):
+    """Folders by other letters than they have on the disk, and those that the Finder hides."""
+    other = docs.parent / "DOCS"
+    accents = [folder / "Me\u0301moires", folder / "M\u00e9moires"]
+    accents[0].mkdir()
+    (accents[0] / "a.pdf").write_bytes(made_pdf(["text"]))
+    if other.exists():
+        for named, asked in ((docs, other), (other, docs), accents, accents[::-1]):
+            server = Server(named)
+            file = "a.pdf" if asked in accents else "plain.pdf"
+            assert "Page 1" in server.text("read_document", path=str(asked / file)), (named, asked)
+            assert OUTSIDE in server.refusal("read_document", path=str(folder / "DOCS-PRIVATE" / "secret.pdf"))
+            assert OUTSIDE in server.refusal("read_document", path=str(folder / "SECRET.pdf"))
+            if asked not in accents:
+                assert OUTSIDE in server.refusal("read_document", path=str(asked / ".HIDDEN" / "secret.pdf"))
+                assert "apple" in server.text("read_document", path="SUB/Deep/table.csv")
+            server.end()
+        done = subprocess.run([BP, "mcp"], cwd=docs, env={**os.environ, "HOME": str(other)}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert done.returncode == 2, done
+    library = docs / "Library"
+    (library / "in").mkdir(parents=True)
+    for path in (library / "in" / "a.pdf", docs / "flagged.pdf"):
+        path.write_bytes(made_pdf(["text"]))
+    for path in (library, docs / "flagged.pdf"):
+        subprocess.run(["chflags", "hidden", str(path)], check=True)
+    server = Server(docs)
+    for path in ("Library/in/a.pdf", "flagged.pdf", "Library/nothing.pdf"):
+        assert OUTSIDE in server.refusal("read_document", path=path), path
+    assert OUTSIDE in server.refusal("list_documents", folder="Library")
+    listed = server.text("list_documents")
+    assert "Library" not in listed and "flagged" not in listed, listed
+    server.end()
+    # one that is named is meant
+    server = Server(library)
+    assert "Page 1" in server.text("read_document", path="in/a.pdf")
     server.end()
 
 

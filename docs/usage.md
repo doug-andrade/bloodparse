@@ -283,7 +283,8 @@ Python, `uvx bloodparse mcp FOLDER` works too.
 **Which files it gives out.** Only documents in the folders that you name, and in the folders in them:
 
 - A link is followed before it is judged, so one that leads out of the folders is refused.
-- Files and folders whose names start with a dot are refused, unless you name such a folder yourself.
+- Files and folders whose names start with a dot are refused, and on a Mac those that the Finder hides, such as `~/Library`. To give out such a
+  folder, name it yourself.
 - Only the kinds of files that bloodparse reads by itself are given out: PDFs, pictures, Office, OpenDocument, RTF, CSV and TSV files. LibreOffice
   is never started, as it may load what a file links to.
 - If you name no folder, it is the one that the program is started in. If that is your home folder or `/`, the server doesn't start.

@@ -488,7 +488,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
 }
 
 /// Runs the command in `args` and answers the exit code.
-pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, BatchMemory, Limits, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, BatchMemory, Limits, McpFiles, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     let command = try { parse_arguments(args)? } catch { u => { return cli.report(move u) } }
     try {
         provide { GlyphShapes.Folder(font_db_dir()) } {

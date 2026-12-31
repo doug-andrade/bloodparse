@@ -1,11 +1,38 @@
 /// Which files `bloodparse mcp` lets an agent read: documents in the folders that the person named, and no others.
 ///
 /// A path is followed through all links before it is judged, so a link in a folder doesn't lead out of it. Files and folders whose
-/// names start with a dot are left out, as those often hold keys and settings. So is what isn't a document that bloodparse
+/// names start with a dot are left out, and on a Mac those that the Finder hides, as they often hold keys and settings. So is what isn't a document that bloodparse
 /// reads by itself: LibreOffice isn't started, as it may load what a file links to.
 ///
 /// Who may change these folders could still swap a file for a link between the check and the reading of it.
 namespace bloodparse;
+
+shareable extern service McpFiles {
+    /// Both do nothing but on a Mac, see mcp_files.c.
+    fn name_on_disk(path: [u8], mut out: [u8]) -> u64 = "bloodparse_name_on_disk";
+    fn has_hidden_flag(path: [u8]) -> i32 = "bloodparse_has_hidden_flag";
+}
+
+/// `folder` as it is written on the disk. A Mac also finds it by other letters, such as `/users/me/DOCS`, and paths are compared
+/// letter by letter here.
+priv fn as_on_disk(folder: str) -> str needs { McpFiles } {
+    let out = Vec.filled<u8>(4096, 0)
+    let len = McpFiles.name_on_disk(std.bytes.of_str(folder), mut out)
+    if len == 0 { folder.clone() } else { std.text.from_utf8_lossy(out[0..len]) }
+}
+
+/// Whether the Finder hides `path` or a folder on the way to it from `folder`, which it is in.
+priv fn is_hidden_below(path: str, folder: str) -> bool needs { McpFiles } {
+    let at = path.clone()
+    while at.len() > folder.len() {
+        if McpFiles.has_hidden_flag(std.bytes.of_str(at)) != 0 { return true }
+        let end = at.len()
+        while end > 0 && at.byte(end - 1) != '/' { end -= 1 }
+        if end < 2 { break }
+        at = at[0..end - 1].clone()
+    }
+    false
+}
 
 /// The folders, with all links followed.
 struct ReadableFolders { folders: Vec<str> }
@@ -14,16 +41,16 @@ struct NotReadable { why: str }
 
 /// The folders in `named`, or else the one that the program was started in. That one has to be meant: some programs start
 /// their servers in `/` or in the person's home folder, where nearly everything is.
-fn readable_folders(named: [str], home: Option<str>) -> ReadableFolders needs { std.sys.Fs } fails { CommandError } {
+fn readable_folders(named: [str], home: Option<str>) -> ReadableFolders needs { McpFiles, std.sys.Fs } fails { CommandError } {
     let out: Vec<str> = []
     let names: Vec<str> = named.to_vec()
     if names.is_empty() { names.push(".") }
     for name in names {
-        let folder = std.sys.Fs.resolve(name) catch { _ => fail .Failed("no such folder: $name") }
+        let folder = as_on_disk(std.sys.Fs.resolve(name) catch { _ => fail .Failed("no such folder: $name") })
         if !is_dir(std.path.OsPath.from_str(folder)) { fail .Failed("no such folder: $name") }
         if named.is_empty() {
             // where nothing says what the home folder is, this could be it
-            let at_home = if home is .Some(h) { try { std.sys.Fs.resolve(h)? == folder } catch { std.sys.IoError { .. } => true } } else { true }
+            let at_home = if home is .Some(h) { try { as_on_disk(std.sys.Fs.resolve(h)?) == folder } catch { std.sys.IoError { .. } => true } } else { true }
             if folder == "/" || at_home { fail .Usage("name the folders whose documents may be read, such as: $NAME mcp ~/Documents") }
         }
         if !out.contains(folder) { out.push(folder) }
@@ -54,22 +81,28 @@ priv fn without_dots(path: str) -> str {
 
 /// `path` with all links followed, if it is in one of the folders. One that isn't absolute is looked for in each folder. What is
 /// elsewhere is refused in the same words whether it exists or not.
-priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fails { NotReadable } {
+priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { McpFiles, std.sys.Fs } fails { NotReadable } {
     if path.contains("\0") { fail NotReadable { why: "the path is not valid" } }
     let tries: Vec<str> = if path.starts_with("/") { [path.clone()] } else { f.folders.map { folder => join_path(folder, path) } }
     let missing = false
     for candidate in tries {
         let found = std.sys.Fs.resolve(without_dots(candidate)) catch { _ => continue }
-        if !(f.folders.any { folder => is_visible_in(found, folder) }) { continue }
+        // only folders are asked about, as a file can have several names on the disk
+        if is_dir(std.path.OsPath.from_str(found)) { found = as_on_disk(found) } else {
+            let end = found.len()
+            while end > 0 && found.byte(end - 1) != '/' { end -= 1 }
+            found = join_path(as_on_disk(if end < 2 { "/" } else { found[0..end - 1].clone() }), found[end..])
+        }
+        if !(f.folders.any { folder => is_visible_in(found, folder) && !is_hidden_below(found, folder) }) { continue }
         if (try { std.sys.Fs.exists(found)? } catch { std.sys.IoError { .. } => false }) { return found }
         missing = true
     }
     if missing { fail NotReadable { why: "file not found: $path" } }
-    fail NotReadable { why: "$path is not in a folder that this server may read, or its name or a folder's starts with a dot. It may read: ${std.text.join(f.folders, ", ")}" }
+    fail NotReadable { why: "$path is not in a folder that this server may read, or it is hidden. It may read: ${std.text.join(f.folders, ", ")}" }
 }
 
 /// The document at `path`, with all links followed.
-fn ReadableFolders.document(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fails { NotReadable } {
+fn ReadableFolders.document(f: ReadableFolders, path: str) -> str needs { McpFiles, std.sys.Fs } fails { NotReadable } {
     let found = resolve_in(f, path)?
     let stat = std.sys.Fs.stat(found) catch { _ => fail NotReadable { why: "file not found: $path" } }
     if stat.kind == .Dir { fail NotReadable { why: "$path is a folder; list_documents says what is in it" } }
@@ -89,7 +122,7 @@ priv const MOST_LOOKED_AT: u64 = 50000
 
 /// The documents in `folder` and the folders in it, or in all that may be read. Links to folders aren't followed, so that none is
 /// listed twice or forever.
-fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList needs { std.sys.Fs } fails { NotReadable } {
+fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList needs { McpFiles, std.sys.Fs } fails { NotReadable } {
     let out = DocumentList {}
     let todo: Vec<str> = f.folders.clone()
     if folder is .Some(name) {
@@ -115,7 +148,7 @@ fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList
             if e.name.starts_with(".") || (std.bytes.of_str(e.name).any { b => b < 0x20 }) { continue }
             let path = join_path(at, e.name)
             if e.kind == .Dir {
-                inner.push(path)
+                if McpFiles.has_hidden_flag(std.bytes.of_str(path)) == 0 { inner.push(path) }
                 continue
             }
             if !is_readable_document(e.name) { continue }

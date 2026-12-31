@@ -127,7 +127,7 @@ priv const MOST_SCANNED_PAGES: u64 = 20
 priv const MOST_PAGES: u64 = DEFAULT_MAX_PAGES - 1
 
 /// The Markdown of a document, or of `pages`, such as "1-5,10".
-fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, password: Option<str>, stop: std.sync.Atomic<u32>) -> DocumentText needs { std.sys.Fs, std.sys.Process } fails { NotReadable } {
+fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, password: Option<str>, stop: std.sync.Atomic<u32>) -> DocumentText needs { McpFiles, std.sys.Fs, std.sys.Process } fails { NotReadable } {
     let file = r.settings.folders.document(path)?
     let stat = std.sys.Fs.stat(file) catch { _ => fail NotReadable { why: "file not found: $path" } }
     let asked: Vec<Option<str>> = [.Some(file.clone()), .Some("${stat.modified.ns} ${stat.len} ${stat.inode}"), pages.clone(), password.clone()]
@@ -186,7 +186,7 @@ priv const MOST_IMAGE_BYTES: u64 = 3500000
 priv const MOST_DRAWINGS: u64 = 8
 
 /// A page of a PDF, or a picture, as a PNG file.
-fn DocumentReader.image(mut r: DocumentReader, path: str, page: u32, password: Option<str>, stop: std.sync.Atomic<u32>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { NotReadable } {
+fn DocumentReader.image(mut r: DocumentReader, path: str, page: u32, password: Option<str>, stop: std.sync.Atomic<u32>) -> Vec<u8> needs { McpFiles, std.sys.Fs, std.sys.Process } fails { NotReadable } {
     let file = r.settings.folders.document(path)?
     if !is_pdf(file) && !is_picture(file) { fail NotReadable { why: "page_image shows pages of PDFs and pictures only; read_document reads $path" } }
     let config = r.config(password)
