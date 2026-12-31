@@ -435,3 +435,27 @@ test "a narrow justified column makes no table" {
         (133.0, [("level,", 72.0), ("and", 116.0), ("the", 145.0), ("rest", 174.0), ("fed", 208.0), ("nothing", 237.0), ("at", 286.0), ("all.", 311.0)])
     ]) == []
 }
+
+test "numbers that are all followed by the same sign are a table and no two lists" {
+    assert leftover_rows([
+        (100.0, [("Latitude", 72.0), ("Longitude", 240.0)])
+        (112.0, [("40°32'20\" N", 72.0), ("73°04'57\" W", 240.0)])
+        (124.0, [("40°30'58\" N", 72.0), ("72°58'25\" W", 240.0)])
+        (136.0, [("40°34'07\" N", 72.0), ("70°19'23\" W", 240.0)])
+    ]) == [["Latitude | Longitude", "40°32'20\" N | 73°04'57\" W", "40°30'58\" N | 72°58'25\" W", "40°34'07\" N | 70°19'23\" W"]]
+}
+
+test "a table close to the text around it is found, and the text stays out of it" {
+    let text: Vec<(str, f32)> = [("the area is closed by", 72.0), ("lines that join the", 185.0), ("points of this table", 288.0)]
+    let rows: Vec<(f32, Vec<(str, f32)>)> = [
+        (100.0, text)
+        (111.0, [("and by no other line,", 72.0), ("as is shown on all", 185.0), ("of the charts of it", 288.0)])
+        (122.0, [("Part", 100.0), ("Place", 280.0)])
+        (133.0, [("Bow", 100.0), ("Front", 280.0)])
+        (144.0, [("Keel", 100.0), ("Below", 280.0)])
+        (155.0, [("Stern", 100.0), ("Back", 280.0)])
+        (166.0, [("which holds until the", 72.0), ("owner has it changed", 185.0), ("by a letter to them", 288.0)])
+        (177.0, [("and has paid for all", 72.0), ("of the work that the", 185.0), ("change had caused us", 288.0)])
+    ]
+    assert leftover_rows(rows) == [["Part | Place", "Bow | Front", "Keel | Below", "Stern | Back"]]
+}
