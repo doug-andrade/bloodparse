@@ -1,0 +1,200 @@
+/// How `bloodparse mcp` reads documents: a copy of this program that runs the hidden command `serve` does it, as for
+/// batch_jobs.blood. So a document that crashes the copy doesn't end the server, one over the limits on time and memory is
+/// stopped, and so is one that the agent no longer wants.
+namespace bloodparse;
+
+/// What the person who started the server chose.
+struct McpSettings {
+    /// Starts a copy.
+    command: std.sys.Command
+    folders: ReadableFolders
+    ocr_enabled: bool
+    ocr_language: str
+}
+
+/// What reads for the server. It is used by one task.
+linear struct DocumentReader {
+    settings: McpSettings
+    /// The copy that runs, if there is one.
+    copies: Vec<std.sys.IoChild>
+    /// The JSON of the last configuration that the copy got.
+    configured: str = ""
+    /// The last document that was read and what it was asked for with, as the next question is often about it too.
+    last_key: str = ""
+    last: DocumentText = DocumentText {}
+}
+
+fn DocumentReader.new(settings: McpSettings) -> DocumentReader {
+    DocumentReader { settings: settings.clone(), copies: Vec.new_linear<std.sys.IoChild>() }
+}
+
+fn DocumentReader.close(move r: DocumentReader) needs { std.sys.Process } {
+    let DocumentReader { copies, .. } = move r
+    copies.drain_with { move c => std.sys.IoChild.abort(move c) }
+}
+
+/// The parts of `serve`'s answers that are used here.
+@derive(std.Json)
+priv struct ReadPage { page_num: u64, markdown: str }
+@derive(std.Json)
+priv struct ReadWarning { page_num: Option<u64> = .None, message: str }
+@derive(std.Json)
+priv struct ReadDocument { total_pages: u64, pages: Vec<ReadPage>, warnings: Vec<ReadWarning> }
+@derive(Copy, std.Json)
+priv struct PageNeed { page_number: u64, needs_ocr: bool }
+@derive(Copy, std.Json)
+priv struct PageShot { width: u64, height: u64, size: u64 }
+@derive(std.Json)
+priv struct Answer<T> { result: Option<T> = .None, error: Option<str> = .None }
+
+/// How often a wait for the copy looks whether the agent still wants the answer.
+priv const LOOK_EVERY_NS: u64 = 50000000
+
+/// Has the copy carry out `request`, and gives the JSON of the answer and the bytes beside it. Ends the copy where `stop` says so.
+priv fn DocumentReader.ask(mut r: DocumentReader, config: LiteParseConfig, request: Request, stop: std.sync.Atomic<u32>) -> (str, Vec<u8>) needs { std.sys.Process } fails { NotReadable } {
+    let copy = match move (try r.copies.pop_linear()) {
+        .Ok(c) => move c
+        .Err(_) => {
+            r.configured = ""
+            // what it says about its work goes to the client's log
+            let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+            std.sys.spawn_io(r.settings.command, options) catch { e => fail NotReadable { why: ParseError.from_io(e).message() } }
+        }
+    }
+    let wanted = std.json.encode(config)
+    let ready = true
+    if wanted != r.configured {
+        ready = exchange(mut copy, std.json.encode(Request { op: "configure", config: .Some(config.clone()) }), stop).is_some()
+        r.configured = wanted
+    }
+    let answer: Option<(str, Vec<u8>)> = if ready { exchange(mut copy, std.json.encode(request), stop) } else { .None }
+    let .Some(a) = answer else {
+        std.sys.IoChild.abort(move copy)
+        fail NotReadable { why: if stop.load(.SeqCst) != 0 { "cancelled" } else { "the program that read the document ended early, as it does if a document crashes it" } }
+    }
+    r.copies.push_linear(move copy)
+    a
+}
+
+/// `.None` where the copy ended or `stop` was set.
+priv fn exchange(mut copy: std.sys.IoChild, request: str, stop: std.sync.Atomic<u32>) -> Option<(str, Vec<u8>)> {
+    let out = std.bytes.Bytes.new()
+    try {
+        copy.write_all(frame_head(request.len(), 0))?
+        copy.write_all(std.bytes.of_str(request))?
+    } catch { std.sys.IoError { .. } => { return .None } }
+    while !is_whole_answer(out.view_of()) {
+        if stop.load(.SeqCst) != 0 { return .None }
+        let got = copy.read_stdout_within(mut out, LOOK_EVERY_NS) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind is .TimedOut { continue }
+                return .None
+            }
+        }
+        if got == 0 { return .None }
+    }
+    let data = 16 + std.bytes.load_u64_be(out.view_of(), 0)
+    .Some((std.text.from_utf8_lossy(out.view_of()[16..data]), out.view_of()[data..out.len()].to_vec()))
+}
+
+priv fn result_in<T: std.Json>(json: str) -> T fails { NotReadable } {
+    let answer = std.json.decode<Answer<T>>(json) catch { _ => fail NotReadable { why: "the reader gave an unexpected answer" } }
+    if answer.error is .Some(why) { fail NotReadable { why: why.clone() } }
+    let Answer { result, .. } = move answer
+    let .Some(found) = move result else { fail NotReadable { why: "the reader gave no answer" } }
+    found
+}
+
+/// LibreOffice is never used, see mcp_folders.blood. The server says itself where pages are left out.
+priv fn DocumentReader.config(r: DocumentReader, password: Option<str>) -> LiteParseConfig {
+    LiteParseConfig {
+        output_format: .Markdown
+        details_unused: true
+        outline_unused: true
+        quiet: true
+        num_workers: AS_MANY_WORKERS_AS_FIT
+        office_reader: .Direct
+        ocr_enabled: r.settings.ocr_enabled
+        ocr_language: r.settings.ocr_language.clone()
+        password: password.clone()
+    }
+}
+
+/// How many pages of a PDF are read by OCR where nobody chose any. Each takes a second or so, and few agents wait for hundreds.
+priv const MOST_SCANNED_PAGES: u64 = 20
+
+/// How many are read where nobody chose any: one below the default, whose warning names an option that an agent can't give.
+priv const MOST_PAGES: u64 = DEFAULT_MAX_PAGES - 1
+
+/// The Markdown of a document, or of `pages`, such as "1-5,10".
+fn DocumentReader.text(mut r: DocumentReader, path: str, pages: Option<str>, password: Option<str>, stop: std.sync.Atomic<u32>) -> DocumentText needs { std.sys.Fs, std.sys.Process } fails { NotReadable } {
+    let file = r.settings.folders.document(path)?
+    let stat = std.sys.Fs.stat(file) catch { _ => fail NotReadable { why: "file not found: $path" } }
+    let asked: Vec<Option<str>> = [.Some(file.clone()), .Some("${stat.modified.ns} ${stat.len} ${stat.inode}"), pages.clone(), password.clone()]
+    let key = std.json.encode(asked)
+    if key == r.last_key { return r.last.clone() }
+
+    let chosen: Vec<u32> = []
+    if pages is .Some(p) { chosen = parse_target_pages(p) catch { e => fail NotReadable { why: "\"pages\" is such as \"1-5,10\": ${e.message}" } } }
+    let config = r.config(password)
+    // as many as were chosen; what the pages of an Office file are is known only once it was read
+    config.max_pages = std.u32.MAX.to_u64()
+    let notes: Vec<str> = []
+    if is_pdf(file) {
+        // their Markdown is there all the same, unlike that of Office files
+        config.pages_unused = true
+        if pages.is_none() { config.max_pages = MOST_PAGES }
+        config.target_pages = pages.clone()
+        if pages.is_none() && r.settings.ocr_enabled {
+            let (json, _) = r.ask(config, Request { op: "is_complex", path: .Some(file.clone()) }, stop)?
+            let needs = result_in<Vec<PageNeed>>(json)?
+            let scanned: u64 = 0
+            for n in needs {
+                if n.needs_ocr { scanned += 1 }
+                if scanned <= MOST_SCANNED_PAGES { continue }
+                config.target_pages = .Some("1-${n.page_number - 1}")
+                notes.push("Only pages 1 to ${n.page_number - 1} were read, as many pages are scans, which take long. For others, give \"pages\", such as \"${n.page_number}-${n.page_number + MOST_SCANNED_PAGES - 1}\".")
+                break
+            }
+        }
+    }
+    let (json, _) = r.ask(config, Request { op: "parse", path: .Some(file.clone()), text_items_apart: true }, stop)?
+    let read = result_in<ReadDocument>(json)?
+    let out = DocumentText { notes }
+    for p in read.pages {
+        if !chosen.is_empty() && !chosen.contains(p.page_num.to_u32()) { continue }
+        out.add_page(p.page_num, p.markdown, read.total_pages <= 1)
+    }
+    if out.pages.is_empty() && !chosen.is_empty() { out.notes.push("The document has none of these pages: it has ${read.total_pages}.") }
+    if config.max_pages == MOST_PAGES && config.target_pages.is_none() && read.total_pages > MOST_PAGES {
+        out.notes.push("Only the first $MOST_PAGES of ${read.total_pages} pages were read. For others, give \"pages\", such as \"${MOST_PAGES + 1}-${std.num.min(read.total_pages, 2 * MOST_PAGES)}\".")
+    }
+    for w in read.warnings { out.notes.push(if w.page_num is .Some(n) { "Warning, page $n: ${w.message}" } else { "Warning: ${w.message}" }) }
+    r.last_key = key
+    r.last = out.clone()
+    out
+}
+
+/// Sharp enough to read small print, and few bytes.
+priv const IMAGE_DPI: f32 = 120.0
+/// Models make pictures smaller than this anyway, and some clients refuse larger ones.
+priv const MOST_IMAGE_SIDE: u64 = 2000
+
+/// A page of a PDF, or a picture, as a PNG file.
+fn DocumentReader.image(mut r: DocumentReader, path: str, page: u32, password: Option<str>, stop: std.sync.Atomic<u32>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { NotReadable } {
+    let file = r.settings.folders.document(path)?
+    if !is_pdf(file) && !is_picture(file) { fail NotReadable { why: "page_image shows pages of PDFs and pictures only; read_document reads $path" } }
+    let config = r.config(password)
+    config.dpi = .Some(IMAGE_DPI)
+    let request = Request { op: "screenshot", path: .Some(file.clone()), page_numbers: .Some([page]) }
+    let (json, png) = r.ask(config, request, stop)?
+    let shots = result_in<Vec<PageShot>>(json)?
+    if shots.is_empty() { fail NotReadable { why: "page $page can't be drawn" } }
+    let side = std.num.max(shots[0].width, shots[0].height)
+    if side > MOST_IMAGE_SIDE {
+        config.dpi = .Some(IMAGE_DPI * MOST_IMAGE_SIDE.to_f32() / side.to_f32())
+        let (_, smaller) = r.ask(config, request, stop)?
+        return smaller
+    }
+    png
+}

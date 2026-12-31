@@ -46,6 +46,7 @@ jobs:
       - run: python3 scripts/compare_extras.py
       - run: python3 scripts/compare_items.py
       - run: python3 scripts/compare_jobs.py
+      - run: python3 scripts/check_mcp.py
       - run: python3 scripts/compare_layout.py
       - run: python3 scripts/compare_ocr.py
       - run: python3 scripts/compare_ocr_merge.py

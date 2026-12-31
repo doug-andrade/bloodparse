@@ -1,0 +1,121 @@
+/// Which files `bloodparse mcp` lets an agent read: documents in the folders that the person named, and no others.
+///
+/// A path is followed through all links before it is judged, so a link in a folder doesn't lead out of it. Files and folders whose
+/// names start with a dot are left out, as those often hold keys and settings. So is what isn't a document that bloodparse
+/// reads by itself: LibreOffice isn't started, as it may load what a file links to.
+///
+/// Who may change these folders could still swap a file for a link between the check and the reading of it.
+namespace bloodparse;
+
+/// The folders, with all links followed.
+struct ReadableFolders { folders: Vec<str> }
+
+struct NotReadable { why: str }
+
+/// The folders in `named`, or else the one that the program was started in. That one has to be meant: some programs start
+/// their servers in `/` or in the person's home folder, where nearly everything is.
+fn readable_folders(named: [str], home: Option<str>) -> ReadableFolders needs { std.sys.Fs } fails { CommandError } {
+    let out: Vec<str> = []
+    let names: Vec<str> = named.to_vec()
+    if names.is_empty() { names.push(".") }
+    for name in names {
+        let folder = std.sys.Fs.resolve(name) catch { _ => fail .Failed("no such folder: $name") }
+        if !is_dir(std.path.OsPath.from_str(folder)) { fail .Failed("no such folder: $name") }
+        if named.is_empty() {
+            let at_home = home is .Some(h) && (try { std.sys.Fs.resolve(h)? == folder } catch { std.sys.IoError { .. } => false })
+            if folder == "/" || at_home { fail .Usage("name the folders whose documents may be read, such as: $NAME mcp ~/Documents") }
+        }
+        if !out.contains(folder) { out.push(folder) }
+    }
+    ReadableFolders { folders: out }
+}
+
+/// Whether a file of this name is one that bloodparse reads without LibreOffice.
+fn is_readable_document(name: str) -> bool { is_pdf(name) || is_picture(name) || is_direct_format(name) }
+
+/// Whether `path` is `folder` or in it, with no part after `folder` that starts with a dot. Both have no links, `.` or `..`.
+priv fn is_visible_in(path: str, folder: str) -> bool {
+    if path == folder { return true }
+    let start = if folder.ends_with("/") { folder.clone() } else { "$folder/" }
+    path.starts_with(start) && !path[start.len() - 1..].contains("/.")
+}
+
+/// `path` with all links followed, if it is in one of the folders. One that isn't absolute is looked for in each folder. What is
+/// elsewhere is refused in the same words whether it exists or not.
+priv fn resolve_in(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fails { NotReadable } {
+    if path.contains("\0") { fail NotReadable { why: "the path is not valid" } }
+    let tries: Vec<str> = if path.starts_with("/") { [path.clone()] } else { f.folders.map { folder => join_path(folder, path) } }
+    let missing = false
+    for candidate in tries {
+        let found = std.sys.Fs.resolve(candidate) catch { _ => continue }
+        if !(f.folders.any { folder => is_visible_in(found, folder) }) { continue }
+        if (try { std.sys.Fs.exists(found)? } catch { std.sys.IoError { .. } => false }) { return found }
+        missing = true
+    }
+    if missing { fail NotReadable { why: "file not found: $path" } }
+    fail NotReadable { why: "$path is not in a folder that this server may read, or its name or a folder's starts with a dot. It may read: ${std.text.join(f.folders, ", ")}" }
+}
+
+/// The document at `path`, with all links followed.
+fn ReadableFolders.document(f: ReadableFolders, path: str) -> str needs { std.sys.Fs } fails { NotReadable } {
+    let found = resolve_in(f, path)?
+    let stat = std.sys.Fs.stat(found) catch { _ => fail NotReadable { why: "file not found: $path" } }
+    if stat.kind == .Dir { fail NotReadable { why: "$path is a folder; list_documents says what is in it" } }
+    if stat.kind != .File { fail NotReadable { why: "$path is not an ordinary file" } }
+    if !is_readable_document(found) { fail NotReadable { why: "$path is not a document that this server reads: PDF, Word, Excel, PowerPoint, OpenDocument, RTF, CSV, TSV or a picture" } }
+    found
+}
+
+struct ListedDocument { path: str, bytes: u64 }
+
+/// What `list` found. `is_whole` is false where a limit ended it.
+struct DocumentList { documents: Vec<ListedDocument> = [], is_whole: bool = true }
+
+/// The most documents that are listed, and the most files and folders that are looked at for them.
+const MOST_LISTED: u64 = 300
+priv const MOST_LOOKED_AT: u64 = 50000
+
+/// The documents in `folder` and the folders in it, or in all that may be read. Links to folders aren't followed, so that none is
+/// listed twice or forever.
+fn ReadableFolders.list(f: ReadableFolders, folder: Option<str>) -> DocumentList needs { std.sys.Fs } fails { NotReadable } {
+    let out = DocumentList {}
+    let todo: Vec<str> = f.folders.clone()
+    if folder is .Some(name) {
+        let found = resolve_in(f, name)?
+        if !is_dir(std.path.OsPath.from_str(found)) { fail NotReadable { why: "$name is not a folder" } }
+        todo = [found]
+    }
+    todo.reverse()
+    let looked_at: u64 = 0
+    while !todo.is_empty() {
+        let at = todo[todo.len() - 1].clone()
+        todo.truncate(todo.len() - 1)
+        // one that can't be opened has nothing to show
+        let entries = std.sys.Fs.list(at) catch { _ => continue }
+        let inner: Vec<str> = []
+        for e in entries {
+            looked_at += 1
+            if looked_at > MOST_LOOKED_AT {
+                out.is_whole = false
+                return out
+            }
+            if e.name.starts_with(".") { continue }
+            let path = join_path(at, e.name)
+            if e.kind == .Dir {
+                inner.push(path)
+                continue
+            }
+            if !is_readable_document(e.name) { continue }
+            let found = f.document(path) catch { _ => continue }
+            let stat = std.sys.Fs.stat(found) catch { _ => continue }
+            if out.documents.len() == MOST_LISTED {
+                out.is_whole = false
+                return out
+            }
+            out.documents.push(ListedDocument { path, bytes: stat.len })
+        }
+        inner.reverse()
+        todo.append_move(move inner)
+    }
+    out
+}

@@ -1,0 +1,15 @@
+namespace bloodparse;
+
+test "the tools are described in a way that the protocol takes" {
+    let tools = mcp_tools()?
+    let names = tools.map { t => t.name.clone() }
+    assert names == ["list_documents", "read_document", "search_document", "page_image"]
+    let _ = mcp.Catalog.new(mcp.Catalog.Spec { tools })?
+}
+
+test "a list says how large the documents are and whether there are more" {
+    let documents: Vec<ListedDocument> = [ListedDocument { path: "/a/b.pdf", bytes: 999 }, ListedDocument { path: "/a/c.pdf", bytes: 1499 }, ListedDocument { path: "/a/d.pdf", bytes: 2560000 }]
+    assert listed_documents(DocumentList { documents: documents.clone() }) == "/a/b.pdf (999 bytes)\n/a/c.pdf (1 KB)\n/a/d.pdf (2.6 MB)"
+    assert listed_documents(DocumentList { documents, is_whole: false }).contains("There are more")
+    assert listed_documents(DocumentList {}) == "No documents were found."
+}

@@ -490,6 +490,8 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
 - [x] Limits on time and memory by default, on Linux and Mac, in batches and the Python and Node packages too (`program/limits.blood`).
       Ordinary files take no longer than before on Linux. Left out: LibreOffice's memory, files that use up the stack, the library
       for other Blood projects, and WebAssembly
+- [x] A server for AI agents by the Model Context Protocol (`bp mcp`, `program/mcp_server.blood`), for files on the same computer, over stdin and
+      stdout. Left out: files that need LibreOffice, and telling the agent how many hidden sheets, rows or slides were left out
 - [ ] Less OCR for pages where only a few characters have no meaning, such as the apostrophes of one font. The whole page is read again for
       those
   - [x] Tesseract leaves out lines whose words are dropped for the page's own text, with the same output: page 8 of arXiv 1512.03385

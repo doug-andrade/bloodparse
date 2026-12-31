@@ -1,0 +1,76 @@
+namespace bloodparse;
+
+priv fn two_pages() -> DocumentText {
+    let d = DocumentText {}
+    d.add_page(1, "# Terms\n\nThe *fee* is due\non **Monday**.\n", false)
+    d.add_page(3, "Ünder 5\\_000 the FEE is waived.", false)
+    d
+}
+
+test "each page of several is marked, and a single one isn't" {
+    assert two_pages().text.starts_with("<!-- page 1 -->\n\n# Terms\n\nThe *fee*")
+    assert two_pages().text.ends_with("\n\n<!-- page 3 -->\n\nÜnder 5\\_000 the FEE is waived.\n\n")
+    let one = DocumentText {}
+    one.add_page(1, "\nText.\n", true)
+    assert one.text == "Text.\n\n"
+}
+
+test "a short text comes whole, with what there is to know of it" {
+    let d = two_pages()
+    let (part, note) = text_part(d, 0)
+    assert part == d.text && note == ""
+    d.notes.push("Warning: odd")
+    let (_, warned) = text_part(d, 0)
+    assert warned == "Warning: odd"
+    let (nothing, said) = text_part(DocumentText {}, 0)
+    assert nothing == "" && said == "No text was found."
+}
+
+test "the parts of a long text make up the whole, and end at the ends of lines" {
+    let d = DocumentText {}
+    let line = std.text.repeat("wörds ", 100)
+    for n in 1..=100 { d.add_page(n, line, false) }
+    let (at, all) = (0u64, "")
+    let parts: u64 = 0
+    while at < d.text.len() {
+        let (part, note) = text_part(d, at)
+        assert !part.is_empty() && part.len() <= 40000 && part.ends_with("\n")
+        all.push(part)
+        at += part.len()
+        parts += 1
+        assert note.contains(if at < d.text.len() { "\"start\": $at." } else { "This is the end." })
+    }
+    assert all == d.text && parts == 2
+}
+
+test "a line longer than a part is cut between characters, and a start inside one is moved back" {
+    let d = DocumentText {}
+    d.add_page(1, "x${std.text.repeat("ü", 30000)}", true)
+    let (part, _) = text_part(d, 0)
+    assert part.len() == 39999 && d.text.starts_with(part)
+    let (inside, _) = text_part(d, 2)
+    assert inside.starts_with("ü")
+    let (_, after) = text_part(d, std.u64.MAX)
+    assert after.starts_with("The text ends before")
+}
+
+test "words are found whatever their case, marks and line" {
+    let found = find_words(two_pages(), "THE FEE")?
+    assert found.starts_with("Found in 2 lines or paragraphs:\n- page 1, start ")
+    assert found.contains("The fee is due") && found.contains("- page 3, start ") && found.contains("Ünder 5_000 the FEE is waived.")
+    assert find_words(two_pages(), "ünder  5_000")?.starts_with("Found in 1 line")
+    assert find_words(two_pages(), "waved")? == "Nothing found."
+    assert (try find_words(two_pages(), " * ")) is .Err(_)
+}
+
+test "what is found says where to read on, and long lines and lists are cut" {
+    let d = DocumentText {}
+    d.add_page(1, "First.\n\n${std.text.repeat("é ", 200)}needle${std.text.repeat(" é", 200)}", true)
+    let found = find_words(d, "needle")?
+    assert found.contains("- start 8: …") && found.ends_with("…") && found.len() < 400
+    let (part, _) = text_part(d, 8)
+    assert part.starts_with("é é")
+    let many = DocumentText {}
+    many.add_page(1, std.text.repeat("needle\n", 31), true)
+    assert find_words(many, "needle")?.ends_with("Only the first 30 are shown.")
+}

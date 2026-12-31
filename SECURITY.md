@@ -14,6 +14,7 @@ Please report, for example:
 - a document that makes bloodparse run code, or read or write outside its own memory;
 - a document or picture that shows, changes or sends other files of the computer. SVG files with `--svg-linked-pictures` may
   show pictures from other files: that is what the option is for;
+- a way for an agent to read a file through `bloodparse mcp` that [the guide](docs/usage.md#for-ai-agents-an-mcp-server) says it can't;
 - a password, a login or a page that ends up where it shouldn't, such as at another host than the OCR server you named;
 - a download that is used without its checksum being right.
 
@@ -32,6 +33,8 @@ These aren't secrets, so an ordinary issue is fine for them:
   batch of one job.
 - **The limits don't cover everything.** LibreOffice's own memory isn't counted, and each job of `batch-parse --jobs` and each program
   of a pool has the whole limit to itself. The library for other Blood projects and the package for the browser have no limits.
+- **`bloodparse mcp` looks at a path before it opens the file.** Somebody who can change the folders that you named could swap the file for a
+  link to another in between.
 - **Programs and libraries that you name are run as they are:** LibreOffice, ONNX Runtime and the models beside it.
 
 ## If you read files from strangers

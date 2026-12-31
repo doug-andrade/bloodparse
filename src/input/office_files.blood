@@ -38,7 +38,7 @@ pub fn is_supported_extension(path: str) -> bool {
     ext == "pdf" || (OFFICE_EXTENSIONS.any { e => e == ext }) || (IMAGE_EXTENSIONS.any { e => e == ext })
 }
 
-priv fn is_picture(path: str) -> bool {
+fn is_picture(path: str) -> bool {
     let ext = file_extension(path)
     IMAGE_EXTENSIONS.any { e => e == ext }
 }

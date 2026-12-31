@@ -15,6 +15,8 @@ enum Command {
     Screenshot(ScreenshotCommand)
     /// Say as JSON which pages need OCR or have a difficult layout; exits with 1 if any needs OCR
     IsComplex(IsComplexCommand)
+    /// Let an AI agent read the documents in some folders, as an MCP server on stdin and stdout
+    Mcp(McpCommand)
     /// Print each page as a line of JSON, as it is read or after layout [dev tool]
     @cli.Command(hidden: true) Dump(DumpCommand)
     /// Answer requests on stdin, for the Node and Python packages
@@ -233,6 +235,20 @@ struct IsComplexCommand {
     svg_linked_pictures: bool
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
+}
+
+@derive(cli.Command)
+struct McpCommand {
+    /// Folders whose documents the agent may read [default: the folder it is started in, unless that is / or your home folder]
+    @cli.Command(positional: true) folders: Vec<str>
+    /// Disable OCR: read only the text in the PDF
+    no_ocr: bool
+    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu")
+    @cli.Command(default: "eng") ocr_language: str = "eng"
     /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
@@ -493,6 +509,7 @@ pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, BatchMemory, Li
                     set_limits(c.timeout, c.max_memory)?
                     run_is_complex(c)?
                 }
+                .Mcp(c) => run_mcp(c)?
                 .Dump(c) => run_dump(c)?
                 .Serve(c) => {
                     set_limits(c.timeout, c.max_memory)?

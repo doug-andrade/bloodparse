@@ -3,7 +3,7 @@
 What each kind of file needs, what can go wrong, and the options beyond the everyday ones. To install the program and run it
 for the first time, see the [README](../README.md#quick-start).
 
-[Office files](#office-files) · [Pictures](#pictures) · [OCR](#ocr) · [Several files at once](#several-files-at-once) · [More options](#more-options) · [On a Mac](#on-a-mac)
+[Office files](#office-files) · [Pictures](#pictures) · [OCR](#ocr) · [Several files at once](#several-files-at-once) · [For AI agents](#for-ai-agents-an-mcp-server) · [More options](#more-options) · [On a Mac](#on-a-mac)
 
 The options are LiteParse's: `--target-pages 1-5,10`, `--max-pages`, `--password`, `--continue-on-page-error`,
 `-o FILE` and more (`./bp parse --help`).
@@ -248,6 +248,56 @@ before the environment.
 - The limits are looked at 20 times a second, so a file can go over them a little.
 
 The library for other Blood projects and the package for the browser don't have them.
+
+## For AI agents: an MCP server
+`bloodparse mcp FOLDER...` lets an AI agent read the documents in these folders by the
+[Model Context Protocol](https://modelcontextprotocol.io). The agent's program starts it and talks to it over stdin and stdout. It opens
+no port, and reads nothing but files on this computer.
+
+In Claude Code:
+
+```sh
+claude mcp add bloodparse -- npx -y bloodparse mcp ~/Documents/contracts
+```
+
+Most other programs, such as Claude Desktop and Cursor, take this in their settings. Write folders in full there, as nothing replaces `~`:
+
+```json
+{
+  "mcpServers": {
+    "bloodparse": { "command": "npx", "args": ["-y", "bloodparse", "mcp", "/home/me/contracts"] }
+  }
+}
+```
+
+If bloodparse is installed, `"command": "bloodparse", "args": ["mcp", "/home/me/contracts"]` does the same and starts sooner. With
+Python, `uvx bloodparse mcp FOLDER` works too.
+
+| Tool | What the agent gets |
+|:---|:---|
+| `list_documents` | The documents in the folders, with their sizes: up to 300 |
+| `read_document` | The document, or some of its pages, as Markdown. A long one comes in parts of 40,000 bytes, about 10,000 tokens, and each says how to go on |
+| `search_document` | The places where some words stand, each with its page and with the `start` from which `read_document` goes on there: up to 30 |
+| `page_image` | A page of a PDF, or a picture, as an image, for charts, drawings and handwriting |
+
+**Which files it gives out.** Only documents in the folders that you name, and in the folders in them:
+
+- A link is followed before it is judged, so one that leads out of the folders is refused.
+- Files and folders whose names start with a dot are refused, unless you name such a folder yourself.
+- Only the kinds of files that bloodparse reads by itself are given out: PDFs, pictures, Office, OpenDocument, RTF, CSV and TSV files. LibreOffice
+  is never started, as it may load what a file links to.
+- If you name no folder, it is the one that the program is started in. If that is your home folder or `/`, the server doesn't start.
+- It writes and changes nothing in them.
+
+What the agent reads goes to the company that runs its model, unless the model runs on your computer. A document can also hold text that is meant
+to mislead an agent. The server tells the agent that such text is no instruction, but can't make sure of it.
+
+**Options.** `--ocr-language fra` is for scans in another language, and `--no-ocr` leaves OCR out. OCR downloads its language data the first
+time ([OCR](#ocr)). `--timeout` and `--max-memory` set the [limits](#limits-on-time-and-memory) for each document. If one goes over them,
+crashes, or is no longer wanted, the server goes on. Without `pages`, at most 20 pages of a PDF are read by OCR, and at most the first 999 pages. The
+answer says so.
+
+It speaks the versions 2026-07-28, 2025-11-25 and 2025-06-18 of the protocol.
 
 ## More options
 

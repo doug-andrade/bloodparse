@@ -87,6 +87,13 @@ npx skills add doug-andrade/bloodparse
 
 teaches Claude Code, Codex, Cursor and others to read documents with it. [The skill](skills/bloodparse/SKILL.md) is one file.
 
+Agents that can't run commands, or shouldn't, get an [MCP server](docs/usage.md#for-ai-agents-an-mcp-server) from version 0.3 on. It gives them the documents in the
+folders that you name, and nothing else:
+
+```sh
+claude mcp add bloodparse -- npx -y bloodparse mcp ~/Documents/contracts
+```
+
 ## blood types
 
 | in | read with |

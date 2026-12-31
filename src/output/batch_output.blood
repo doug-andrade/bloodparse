@@ -51,11 +51,11 @@ pub fn collect_files(dir: str, recursive: bool, extension: Option<str>) -> Batch
     BatchFiles { files, unlisted }
 }
 
-priv fn is_dir(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
+fn is_dir(path: std.path.OsPath) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat_follow_os(path)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
 }
 
-priv fn join_path(dir: str, name: str) -> str {
+fn join_path(dir: str, name: str) -> str {
     if dir.is_empty() || dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
 }
 
