@@ -21,10 +21,10 @@ the version is set, with the program of the last release beside its `libpdfium.s
 
 The sets and the 61 documents for step 2 aren't in this repository, as most of them may not be passed on.
 
-**Proposed, until Doug has decided:** a release is held if any of these is so.
+**A release is held if any of these is so**, as Doug decided:
 - A fact that the last release read rightly is wrong now.
-- One of the 40 changed pages has become `serious`, or among the 20 at random not more became better than worse.
-- On the new pages, or on those set aside, fewer are `right` than with the last release, or more are `serious`.
+- One of the changed pages that were judged has become `serious`.
+- On the new pages, or on those set aside, fewer are `right` than with the last release.
 
 It goes on once the fault is mended, or once Doug has let it pass by name. What he let pass is written in the release notes. Each fault found
 gets its facts, so that step 1 finds it from then on.
