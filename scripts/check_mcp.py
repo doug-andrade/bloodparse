@@ -430,7 +430,9 @@ def check_folder_search(folder):
     assert "Sheet 3 total" in server.text("read_document", path="in/side/c.xlsx", pages="2")
     start = int(said.split("start ")[1].split(":")[0])
     assert "Sheet 3 total" in server.text("read_document", path="in/side/c.xlsx", start=start).split("\n")[0]
-    assert server.text("search_folder", query="unicorn", folder="in/side").startswith("Nothing found in the 1 document.")
+    assert server.text("search_folder", query="unicorn", folder="in/side").startswith("Nothing found in the only document.")
+    assert server.text("search_folder", query="total", folder="in/side").startswith("Found in the only document:\n\nin/side/c.xlsx: ")
+    assert server.text("search_folder", query="says", start=6).startswith("Nothing found in document 7 of 7.")
     assert "no words" in server.refusal("search_folder", query="**") and "2000 bytes" in server.refusal("search_folder", query="a " * 1000)
     assert "too large: there are 7" in server.refusal("search_folder", query="says", start=7)
     for outside in ("..", "/", ".hidden", str(folder)):

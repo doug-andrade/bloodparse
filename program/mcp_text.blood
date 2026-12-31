@@ -35,7 +35,8 @@ fn DocumentText.add_warnings(mut d: DocumentText, warnings: [str]) {
         let w = warnings[i].clone()
         d.notes.push(if w.len() > MOST_WARNING_BYTES { "${w[0..w.floor_char_boundary(MOST_WARNING_BYTES)]}…" } else { w })
     }
-    if warnings.len() > MOST_WARNINGS { d.notes.push("There are ${warnings.len() - MOST_WARNINGS} more warnings, for other pages or of other kinds. Ask for fewer pages to see theirs.") }
+    let left = if warnings.len() > MOST_WARNINGS { warnings.len() - MOST_WARNINGS } else { 0 }
+    if left > 0 { d.notes.push("There ${if left == 1 { "is 1 more warning" } else { "are $left more warnings" }}, for other pages or of other kinds. Ask for fewer pages to see theirs.") }
 }
 
 /// The number of the page that the byte at `at` belongs to.

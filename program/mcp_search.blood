@@ -65,8 +65,9 @@ fn DocumentReader.search_folder(mut r: DocumentReader, query: str, folder: Optio
         with_words += 1
         body.push("\n\n$name: ${found.said()}\n${std.text.join(found.shown, "\n")}")
     }
-    let of = if start == 0 && next == total { "the ${counted(total, "document")}" } else { "documents ${start + 1} to $next of $total" }
-    let out = if with_words == 0 { "Nothing found in $of." } else { "Found in $with_words of $of:$body" }
+    let is_one = next - start == 1
+    let of = if is_one && total == 1 { "the only document" } else if is_one { "document $next of $total" } else if start == 0 && next == total { "the ${counted(total, "document")}" } else { "documents ${start + 1} to $next of $total" }
+    let out = if with_words == 0 { "Nothing found in $of." } else { "Found in ${if is_one { "" } else { "$with_words of " }}$of:$body" }
     let said: Vec<str> = []
     if next < total { said.push("This is not all. To go on, ask again with the same arguments and \"start\": $next.") }
     if !list.is_whole { said.push("There are more documents than this server looks through at once: give \"folder\" to search those in one folder.") }

@@ -87,6 +87,9 @@ test "many and long warnings are cut" {
     d.add_warnings(warnings)
     let (_, note) = text_part(d, 0)
     assert d.notes.len() == 11 && note.len() < 4000 && note.contains("There are 890 more warnings")
+    let other = two_pages()
+    other.add_warnings(warnings[0..11])
+    assert text_part(other, 0).1.contains("There is 1 more warning, for")
 }
 
 test "words that go on in the next lines are found where they begin, once" {

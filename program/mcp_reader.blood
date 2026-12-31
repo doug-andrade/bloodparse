@@ -305,7 +305,8 @@ fn DocumentReader.quick_text(mut r: DocumentReader, file: str, stop: std.sync.At
         if w.len() > 300 { w = "${w[0..w.floor_char_boundary(300)]}…" }
         out.text.notes.push(if warnings[i].page_num is .Some(n) { "page $n: $w" } else { w })
     }
-    if warnings.len() > MOST_QUICK_WARNINGS { out.text.notes.push("and ${warnings.len() - MOST_QUICK_WARNINGS} more warnings, which read_document gives") }
+    let left = if warnings.len() > MOST_QUICK_WARNINGS { warnings.len() - MOST_QUICK_WARNINGS } else { 0 }
+    if left > 0 { out.text.notes.push("and ${if left == 1 { "1 more warning" } else { "$left more warnings" }}, which read_document gives") }
     if of_pdf && total_pages > MOST_PAGES { out.text.notes.push("only the first $MOST_PAGES of $total_pages pages were searched") }
     if notes is .Some(said) { for n in said { out.text.notes.push(for_agent(n)) } }
     out
