@@ -2,7 +2,6 @@
 place of its Rust bindings."""
 
 from pathlib import Path
-from stat import S_ISDIR
 from typing import (
     Any,
     Dict,
@@ -35,11 +34,9 @@ def _document(file_data: Union[str, Path, bytes]) -> Document:
     if isinstance(file_data, bytes):
         return Document(None, file_data, f"<{len(file_data)} bytes>")
     path = Path(file_data)
-    try:
-        mode = path.stat().st_mode
-    except (FileNotFoundError, NotADirectoryError):
-        raise FileNotFoundError(f"File not found: {path}") from None
-    if S_ISDIR(mode):
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+    if path.is_dir():
         raise ParseError(f"Expected a document, got a directory: {path}")
     absolute = str(path.absolute())
     return Document(absolute, b"", absolute)
