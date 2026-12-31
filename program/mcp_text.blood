@@ -277,6 +277,6 @@ priv fn found_place(d: DocumentText, lines: [LineAt], place: u64, len: u64) -> s
     from = shown.floor_char_boundary(if from > AROUND { from - AROUND } else { 0 })
     to = shown.floor_char_boundary(std.num.min(to + AROUND, shown.len()))
     let page = if d.pages.len() < 2 { "" } else { "page ${page_at(d, start)}" }
-    let at = if !d.has_starts { "${if page.is_empty() { "page 1" } else { page }}" } else if page.is_empty() { "start $start" } else { "$page, start $start" }
+    let at = if !d.has_starts { "page ${page_at(d, start)}" } else if page.is_empty() { "start $start" } else { "$page, start $start" }
     "- $at: ${if from > 0 { "…" } else { "" }}${shown[from..to].trim()}${if to < shown.len() { "…" } else { "" }}"
 }

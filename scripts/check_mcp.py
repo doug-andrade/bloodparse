@@ -435,6 +435,35 @@ def check_folder_search(folder):
     assert "too large: there are 7" in server.refusal("search_folder", query="says", start=7)
     for outside in ("..", "/", ".hidden", str(folder)):
         assert OUTSIDE in server.refusal("search_folder", query="says", folder=outside)
+    # what is damaged is said, with the right page: the first two are lost here, and then the second
+    three = made_pdf(["text"] * 3)
+    (folder / "odd").mkdir()
+    (folder / "odd" / "last.pdf").write_bytes(three.replace(b"/Type/Page/", b"/Type/Pagf/", 2))
+    cut = three.index(b"/Type/Page/", three.index(b"/Type/Page/") + 1)
+    (folder / "odd" / "middle.pdf").write_bytes(three[:cut] + b"/Type/Pagf/" + three[cut + 11:])
+    # a scan that is stored in strips
+    (folder / "odd" / "strips.pdf").write_bytes(photo_pdf(1).replace(b"q 288 0 0 288 0 0 cm /I Do Q", b" ".join(b"q 270 0 0 30 9 %d cm /I Do Q" % (9 + 34 * i) for i in range(8))))
+    for i in range(90):
+        (folder / "odd" / f"photo{i}.png").write_bytes(noise_png(20, 20))
+    odd = Server(folder / "odd")
+    said = odd.text("search_folder", query="Page 3 says line 1 ")
+    assert "last.pdf: 1 place, 11 times in all\n- page 3: " in said and "middle.pdf: 1 place, 11 times in all\n- page 3: " in said, said
+    assert "last.pdf: page 1: " in said and "middle.pdf: page 2: " in said, said
+    named, start = [], 0
+    while start is not None:
+        said = odd.text("search_folder", query="unicorn", start=start)
+        named += re.findall(r"photo\d+\.png|strips\.pdf \(1 page\)", said.split("search_document on each of: ")[1].split("\n")[0])
+        more = re.search(r'"start": (\d+)\.', said)
+        start = int(more[1]) if more else None
+    assert len(named) == len(set(named)) == 91 and "strips.pdf (1 page)" in named, named
+    odd.end()
+    blind = Server("--no-ocr", folder / "odd")
+    assert "started without OCR" in blind.text("search_folder", query="unicorn")
+    for name in ("strips.pdf", "photo1.png"):
+        for tool, more in (("search_document", {"query": "jeans"}), ("read_document", {})):
+            assert "Not read: 1 page that is a scan or picture" in blind.text(tool, path=name, **more), (name, tool)
+    assert "Not read" not in blind.text("read_document", path="middle.pdf")
+    blind.end()
     # what was read before is kept meanwhile, as OCR takes long
     server.text("read_document", path="scan.pdf")
     server.text("search_folder", query="says")

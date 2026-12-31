@@ -6,9 +6,10 @@ namespace bloodparse;
 priv const SEARCH_NS: u64 = 25_000_000_000
 /// How many bytes about documents with the words an answer has, before it leaves the others to the next.
 priv const MOST_ANSWER: u64 = 20_000
-/// How many places are shown of one document, and how many documents are named in a note.
+/// How many places are shown of one document, and how many documents are named in a note. With so
+/// many of those that it couldn't search an answer ends, and the next goes on, so that each is named.
 priv const MOST_SHOWN: u64 = 3
-priv const MOST_NAMED: u64 = 10
+priv const MOST_NAMED: u64 = 40
 /// How many documents are looked for. Their names alone take memory.
 const MOST_SEARCHED: u64 = 20_000
 
@@ -17,7 +18,8 @@ priv struct Named { names: Vec<str> = [], count: u64 = 0 }
 
 priv fn Named.add(mut n: Named, name: str) {
     n.count += 1
-    if n.names.len() < MOST_NAMED { n.names.push(if name.len() > 300 { "${name[0..name.floor_char_boundary(300)]}…" } else { name.clone() }) }
+    // one document can have several notes
+    if n.names.len() < MOST_NAMED + 10 { n.names.push(if name.len() > 300 { "${name[0..name.floor_char_boundary(300)]}…" } else { name.clone() }) }
 }
 
 priv fn Named.said(n: Named) -> str { "${std.text.join(n.names, "; ")}${if n.count > n.names.len() { "; and ${n.count - n.names.len()} more" } else { "" }}" }
@@ -40,7 +42,7 @@ fn DocumentReader.search_folder(mut r: DocumentReader, query: str, folder: Optio
     let (failed, scans, figures, notes) = (Named {}, Named {}, Named {}, Named {})
     let next = start
     while next < total {
-        if next > start && (std.sys.Clock.now() - begin > SEARCH_NS || body.len() > MOST_ANSWER) { break }
+        if next > start && (std.sys.Clock.now() - begin > SEARCH_NS || body.len() > MOST_ANSWER || scans.count == MOST_NAMED || failed.count == MOST_NAMED || notes.count >= MOST_NAMED) { break }
         let path: str = list.documents[next].path.clone()
         next += 1
         let name = if !root.is_empty() && path.starts_with(root) { path[root.len()..].clone() } else { path.clone() }
@@ -68,7 +70,10 @@ fn DocumentReader.search_folder(mut r: DocumentReader, query: str, folder: Optio
     let said: Vec<str> = []
     if next < total { said.push("This is not all. To go on, ask again with the same arguments and \"start\": $next.") }
     if !list.is_whole { said.push("There are more documents than this server looks through at once: give \"folder\" to search those in one folder.") }
-    if scans.count > 0 { said.push("Scanned pages and pictures were not searched. To search them, use search_document on each of: ${scans.said()}.") }
+    if scans.count > 0 { 
+        let how = if r.settings.ocr_enabled { "To search them, use search_document on each of" } else { "This server was started without OCR, so only page_image shows what is on them" }
+        said.push("Scanned pages and pictures were not searched. $how: ${scans.said()}.")
+    }
     if figures.count > 0 { said.push("These may have words in figures or drawings, which were not searched: ${figures.said()}.") }
     if failed.count > 0 { said.push("Not searched, as they couldn't be read: ${failed.said()}.") }
     if notes.count > 0 { said.push("Notes: ${notes.said()}.") }
