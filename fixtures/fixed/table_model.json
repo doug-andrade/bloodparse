@@ -1,68 +1,138 @@
 {
  "made_up_pages": {
-  "layout_noisy": [
-   0,
-   "bc3fba283226bf819fb4414ff25021ffa06112fa412573879e4d65cf278307cc"
-  ],
-  "two_scales": [
-   0,
-   "4ee822019ca335f156270b371b8eb646578f412743914fdcd9f9af763eaafb18"
-  ],
-  "plain": [
-   0,
-   "e63657b3b0f0d391ba4170b243429e86d6e3709dfad94bb6d5bec2a4d1af85ac"
-  ],
-  "layout": [
-   0,
-   "8dc3fc41b939cca4fd180278af35549eadcf26541167f5c440b1efa3222601c0"
-  ],
-  "picture": [
-   0,
-   "5db5d5f750ec6e57c66f321dcf31b567af8ad571637b0573f6d4dba8bbb211ba"
-  ]
+  "layout_noisy": {
+   "json": [
+    0,
+    "76629676dd2701a7ea80d9624eed7f315eae2e2cb67bfd7073ba8f8b86cfce53"
+   ],
+   "markdown": [
+    0,
+    "b890035d973da1eb02071e00a1aba30e8bb47367c7b3c4e91f0d02701a5ea637"
+   ],
+   "text": [
+    0,
+    "21b02166be130fc1c96d58693d2a8827194134e99ec4d24a6e6fed953ed75935"
+   ]
+  },
+  "two_scales": {
+   "json": [
+    0,
+    "76629676dd2701a7ea80d9624eed7f315eae2e2cb67bfd7073ba8f8b86cfce53"
+   ],
+   "markdown": [
+    0,
+    "7e8ee8b49cb6f70573827aed31649bb365328dee93bf12ba56acf73999f5f0da"
+   ],
+   "text": [
+    0,
+    "21b02166be130fc1c96d58693d2a8827194134e99ec4d24a6e6fed953ed75935"
+   ]
+  },
+  "plain": {
+   "json": [
+    0,
+    "76629676dd2701a7ea80d9624eed7f315eae2e2cb67bfd7073ba8f8b86cfce53"
+   ],
+   "markdown": [
+    0,
+    "1afae622bf337ef3eb17ba5d7c22034ffe5581aa0d9bca289e57fead6bec40c9"
+   ],
+   "text": [
+    0,
+    "21b02166be130fc1c96d58693d2a8827194134e99ec4d24a6e6fed953ed75935"
+   ]
+  },
+  "layout": {
+   "json": [
+    0,
+    "76629676dd2701a7ea80d9624eed7f315eae2e2cb67bfd7073ba8f8b86cfce53"
+   ],
+   "markdown": [
+    0,
+    "cb907ead74815b4ea07a390920f594d8f66700c57cf58e16f2cbf56f85b796ef"
+   ],
+   "text": [
+    0,
+    "21b02166be130fc1c96d58693d2a8827194134e99ec4d24a6e6fed953ed75935"
+   ]
+  },
+  "picture": {
+   "json": [
+    0,
+    "76629676dd2701a7ea80d9624eed7f315eae2e2cb67bfd7073ba8f8b86cfce53"
+   ],
+   "markdown": [
+    0,
+    "b311fb8f8e1a683a0769de63feff0130a7410a19f71105ed0bd1bcc820c7015f"
+   ],
+   "text": [
+    0,
+    "21b02166be130fc1c96d58693d2a8827194134e99ec4d24a6e6fed953ed75935"
+   ]
+  }
  },
  "made_up_tables": {
-  "plain": [
-   0,
-   "d0f84c45f01306bedd5d7adf1884381cac59dd94b328fc6eb9235614cfd4688d"
-  ],
-  "layout": [
-   0,
-   "55e49cf9430e24fa67d31fedd3cafa1db18410519c3e1f9488b1262df7c837f5"
-  ],
-  "layout_noisy": [
-   0,
-   "db56b48936d93a1550ee799b8baa2758c7de92223b9519b3a1a0408145404389"
-  ],
-  "two_scales": [
-   0,
-   "fb53d77a91d66ffbf2f4d2117b7933ee9f798ba97cc1853f15a44e14fbb13e30"
-  ],
-  "picture": [
-   0,
-   "73788c92ac36990f4daf84a341f80cf7edd477710af86fc95adbb3f66e3b968f"
-  ]
+  "plain": {
+   "markdown": [
+    0,
+    "d0f84c45f01306bedd5d7adf1884381cac59dd94b328fc6eb9235614cfd4688d"
+   ]
+  },
+  "layout": {
+   "markdown": [
+    0,
+    "55e49cf9430e24fa67d31fedd3cafa1db18410519c3e1f9488b1262df7c837f5"
+   ]
+  },
+  "layout_noisy": {
+   "markdown": [
+    0,
+    "db56b48936d93a1550ee799b8baa2758c7de92223b9519b3a1a0408145404389"
+   ]
+  },
+  "two_scales": {
+   "markdown": [
+    0,
+    "fb53d77a91d66ffbf2f4d2117b7933ee9f798ba97cc1853f15a44e14fbb13e30"
+   ]
+  },
+  "picture": {
+   "markdown": [
+    0,
+    "73788c92ac36990f4daf84a341f80cf7edd477710af86fc95adbb3f66e3b968f"
+   ]
+  }
  },
  "borderless_tables": {
-  "plain": [
-   0,
-   "ced86c8b06973c624f24063406409c161da002b96639cafb00226e1de6dae7d1"
-  ],
-  "layout": [
-   0,
-   "7c39c46e54a7e4a9d09b3af04e2005bd89d3bcd343e8028af6626749e328273b"
-  ],
-  "layout_noisy": [
-   0,
-   "f2eb0babff3c3f600feb47ad5452eda3a731a85e0f03e4bffc33c89e647df827"
-  ],
-  "two_scales": [
-   0,
-   "2eac6c4fd49b09e8f071ea71ebdcc0fa3e9bd07b15efb07ee549ea7c57e46829"
-  ],
-  "picture": [
-   0,
-   "4bd57e92d90cd463b80f4855f45aa5950f194153f145553451ac3ffbc1eacc36"
-  ]
+  "plain": {
+   "markdown": [
+    0,
+    "ced86c8b06973c624f24063406409c161da002b96639cafb00226e1de6dae7d1"
+   ]
+  },
+  "layout": {
+   "markdown": [
+    0,
+    "7c39c46e54a7e4a9d09b3af04e2005bd89d3bcd343e8028af6626749e328273b"
+   ]
+  },
+  "layout_noisy": {
+   "markdown": [
+    0,
+    "f2eb0babff3c3f600feb47ad5452eda3a731a85e0f03e4bffc33c89e647df827"
+   ]
+  },
+  "two_scales": {
+   "markdown": [
+    0,
+    "2eac6c4fd49b09e8f071ea71ebdcc0fa3e9bd07b15efb07ee549ea7c57e46829"
+   ]
+  },
+  "picture": {
+   "markdown": [
+    0,
+    "4bd57e92d90cd463b80f4855f45aa5950f194153f145553451ac3ffbc1eacc36"
+   ]
+  }
  }
 }

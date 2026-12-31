@@ -125,6 +125,17 @@ priv fn is_ligature_wide(c: RawChar) -> bool {
     h > 0.0 && c.loose.width().abs() / h > 0.38
 }
 
+/// Whether the letters around character `i`, which stands before one, are exactly as wide as it is, as in a font for code.
+/// Every sign is wide there. Not in LiteParse, which reads "a:b" as "atib" then.
+priv fn is_in_code_font(chars: [RawChar], i: u64) -> bool {
+    let w = chars[i].loose.width().abs()
+    w > 0.0 && is_as_wide(chars, i + 1, w) && is_as_wide(chars, if is_whitespace(chars[i - 1].unicode) { i + 2 } else { i - 1 }, w)
+}
+
+priv fn is_as_wide(chars: [RawChar], i: u64, w: f32) -> bool {
+    i < chars.len() && (chars[i].loose.width().abs() - w).abs() <= 0.005 * w
+}
+
 /// Word's Calibri and Cambria subsets map their "ti" glyph to ":", "^" or "9" ("fes:val"). It is
 /// read as "ti" inside a lowercase word: for the punctuation when it is as wide as a ligature,
 /// for the "9" when no other digit is near, as in hexadecimal codes.
@@ -132,7 +143,7 @@ priv fn is_misread_ti(chars: [RawChar], i: u64, c: u32) -> bool {
     if !(c == ':' || c == '^' || c == '9') || i == 0 || i + 1 >= chars.len() { return false }
     if !is_lowercase(chars[i + 1].unicode) { return false }
     let prev = chars[i - 1].unicode
-    if c != '9' { return (is_lowercase(prev) || is_whitespace(prev)) && is_ligature_wide(chars[i]) }
+    if c != '9' { return (is_lowercase(prev) || is_whitespace(prev)) && is_ligature_wide(chars[i]) && !is_in_code_font(chars, i) }
     is_lowercase(prev) && !has_digit_near(chars, i, true) && !has_digit_near(chars, i, false)
 }
 
@@ -150,7 +161,7 @@ priv fn has_digit_near(chars: [RawChar], i: u64, forward: bool) -> bool {
 /// The same subsets' "ft" glyph reads as ">".
 priv fn is_misread_ft(chars: [RawChar], i: u64, c: u32) -> bool {
     c == '>' && i > 0 && i + 1 < chars.len() && is_lowercase(chars[i - 1].unicode)
-        && is_lowercase(chars[i + 1].unicode) && is_ligature_wide(chars[i])
+        && is_lowercase(chars[i + 1].unicode) && is_ligature_wide(chars[i]) && !is_in_code_font(chars, i)
 }
 
 /// Greek fonts often map mu to the micro sign; next to a Greek letter it is the letter.

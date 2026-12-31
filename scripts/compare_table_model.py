@@ -6,7 +6,7 @@ the model reads of each page, the tables, blocks, kinds of text and lines, and d
 --table-model. It leaves out the scores behind them to stay small, which the other modes compare. To save them again
 from a LiteParse build: compare_table_model.py --save LITEPARSE DUMP_TABLE_MODEL (see scripts/dump_table_model.rs).
 To compare other PDFs: compare_table_model.py --with LITEPARSE DUMP_TABLE_MODEL PDF..., with --model FILE for a model
-of your own. Where the Markdown differs on purpose (DIFFERENCES.md), fixtures/fixed/table_model.json has the digest that
+of your own. Where a parse differs on purpose (DIFFERENCES.md), fixtures/fixed/table_model.json has the digest that
 ./bp must match instead. To save those, by the name of the PDF: compare_table_model.py --save-fixed NAME...
 -v shows the first differences of each page."""
 import concurrent.futures, difflib, gzip, hashlib, json, os, pathlib, subprocess, sys, tempfile
@@ -158,9 +158,9 @@ def main():
         if mode == "--save-fixed":
             for pdf, m in jobs:
                 if pdf.stem not in args[1:]: continue
-                ours = digest(run(ROOT / "bp", "parse", pdf, "--no-ocr", "-q", "--format", "markdown", "--table-model", models[m]))
-                theirs_saved = json.loads(gzip.decompress((DIR / f"{pdf.stem}.json.gz").read_bytes()))["models"][m]["parses"]["markdown"]
-                if ours != theirs_saved: fixed.setdefault(pdf.stem, {})[m] = ours
+                theirs_saved = json.loads(gzip.decompress((DIR / f"{pdf.stem}.json.gz").read_bytes()))["models"][m]["parses"]
+                ours = {f: digest(a) for f, a in parses(ROOT / "bp", pdf, models[m]).items()}
+                if differ := {f: d for f, d in ours.items() if d != theirs_saved[f]}: fixed.setdefault(pdf.stem, {})[m] = differ
                 else: fixed.get(pdf.stem, {}).pop(m, None)
                 ours_pages = [brief(x) for x in lines_of(run(ROOT / "bp", "dump", pdf, "--table-model", models[m]))]
                 differ = {str(w["page"]): g for w, g in zip(saved_pages(pdf, m), ours_pages) if any(diffs(w, g))}
@@ -175,7 +175,7 @@ def main():
             t = s["models"][m]
             ours = fixed_pages.get(pdf.stem, {}).get(m, {})
             t["pages"] = [ours.get(str(x["page"]), x) for x in saved_pages(pdf, m)]
-            if m in fixed.get(pdf.stem, {}): t["parses"]["markdown"] = fixed[pdf.stem][m]
+            t["parses"].update(fixed.get(pdf.stem, {}).get(m, {}))
             return t
 
         def check(job):

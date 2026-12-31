@@ -210,6 +210,20 @@ test "a 9 that stands for ti is read as before" {
     }
 }
 
+/// A font for code has signs as wide as its letters. Word's "ti", which can also read ":", is wider than the letters beside it.
+test "a sign of a font for code isn't read as ti or ft" {
+    provide { Pdfium, PdfiumText.Live, GlyphShapes.Unknown } {
+        let text = "BT /F1 10 Tf 50 700 Td (latest:build x>y) Tj 0 -20 Td (scan :all) Tj ET"
+        let code = "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"
+        assert read_both_ways(pdf_with(code, text, []), false)? == ["latest:build x>y", "scan :all"]
+        // as in Calibri, where "ti" is 557 wide and "ft" 616, and its letters are not
+        let widths = ""
+        for c in 32..123 { widths.push(if c == 58 { "557 " } else if c == 62 { "616 " } else if c == 32 { "226 " } else { "525 " }) }
+        let word = "<< /Type /Font /Subtype /TrueType /BaseFont /Calibri /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 122 /Widths [$widths] >>"
+        assert read_both_ways(pdf_with(word, "BT /F1 10 Tf 50 700 Td (na:onal a>er) Tj ET", []), false)? == ["national after"]
+    }
+}
+
 test "dot leaders end items on the short way too" {
     provide { Pdfium, PdfiumText.Live, GlyphShapes.Unknown } {
         let data = pdf_with(PLAIN_FONT, "BT /F1 10 Tf 50 700 Td (Total . . . . . 330,100) Tj 0 -20 Td (.....after) Tj 0 -20 Td [(Total) -1200 (.) -1200 (.) -1200 (12)] TJ ET", [])

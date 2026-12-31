@@ -319,6 +319,9 @@ Text, JSON and Markdown have these letters now, found on pages of the accuracy t
   `covered_glyphs_tests.blood`). That goes for signs, letters and digits of ASCII whose place a neighbour's glyph of the same font, size and line
   reaches over; other empty glyphs stay out. Of a sign drawn twice, as for a shadow, one copy
   stays where PDFium keeps one of its neighbour's. The text of 2,068 PDFs, nearly all from the web, stayed the same with it.
+- **":", "^" and ">" between small letters in a font for code** stay as they are. Some files of Word read ":" for the ligature "ti" and
+  ">" for "ft", so LiteParse takes a wide sign for one, and "servercore:latest" reads "servercoretilatest". Here a sign that is exactly as
+  wide as the letters around it stays (`is_in_code_font` in `page_text.blood`), as every sign is that wide in such a font.
 - **Files saved again by Preview on a Mac** may number the glyphs of a font anew and keep the old table of letters, so that "shifts"
   reads "shi!s". If the names of the glyphs show that, they are used.
 - **Small capitals and old-style figures** with codes of their own, the codes that Word writes for the Symbol font, and the names and

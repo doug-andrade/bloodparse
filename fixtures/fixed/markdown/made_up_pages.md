@@ -683,7 +683,7 @@ h. Sec. 2. Method of it
 
 i. ? ? j. vol.
 
-[Workers which method for](<http://x/(y)>) was:Table of Contentstiend).'
+[Workers which method for](<http://x/(y)>) was:Table of Contents:end).'
 
 1.5. Migrant Workers Today
 
