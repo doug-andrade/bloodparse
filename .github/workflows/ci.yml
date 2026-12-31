@@ -10,58 +10,20 @@ concurrency: # a new push to a pull request ends the run of the one before
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  linux:
-    name: ${{ matrix.name }} # main requires the check `linux`, so its name has to stay
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux, system: ubuntu-24.04 }
-          - { name: linux-arm64, system: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.system }}
-    timeout-minutes: 60
+  linux-x64:
+    uses: ./.github/workflows/linux.yml
+    with: { system: ubuntu-24.04 }
+  linux-arm64:
+    uses: ./.github/workflows/linux.yml
+    with: { system: ubuntu-24.04-arm }
+  linux: # main requires the check `linux`, so its name has to stay
+    needs: linux-x64
+    if: always() # a check that is skipped counts as passed, so this one has to run and fail
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            vendor/tesseract
-            vendor/tessdata
-          key: tesseract-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_tesseract.sh', 'scripts/tesseract_lines.patch', 'scripts/tesseract_pictures.patch') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: vendor/resvg
-          key: resvg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_resvg.sh', 'scripts/resvg_licenses.py') }}
-      - run: scripts/setup.sh
-      - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: python3 scripts/check_docs.py
-      - run: blood check
-      - run: sudo ldconfig "$PWD/vendor/lib" # tests load PDFium too
-      - run: blood test
-      - run: sudo apt-get update && sudo apt-get install -y lld
-      - run: scripts/build_release.sh # the program as it goes into the packages
-      - run: python3 scripts/compare.py
-      - run: python3 scripts/compare_blocks.py
-      - run: python3 scripts/compare_complexity.py
-      - run: python3 scripts/compare_extras.py
-      - run: python3 scripts/compare_items.py
-      - run: python3 scripts/compare_jobs.py
-      - run: python3 scripts/check_mcp.py
-      - run: python3 scripts/compare_layout.py
-      - run: python3 scripts/compare_ocr.py
-      - run: python3 scripts/compare_ocr_merge.py
-      - run: python3 scripts/compare_ocria.py
-      - run: python3 scripts/compare_office.py
-      - run: python3 scripts/compare_pictures.py
-      - run: python3 scripts/compare_signals.py
-      - run: python3 scripts/compare_tesseract.py
-      - run: python3 scripts/compare_text_tables.py
-      - run: python3 scripts/compare_ruled_tables.py
-      - run: python3 scripts/compare_screenshots.py
-      - run: python3 scripts/compare_table_model.py
-      - run: scripts/build_packages.sh
-      - run: scripts/test_packages.sh
-      - run: scripts/test_blood_package.sh
+      - run: '[ "$RESULT" = success ]'
+        env: { RESULT: '${{ needs.linux-x64.result }}' }
   wasm:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
