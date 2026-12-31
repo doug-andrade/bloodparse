@@ -161,7 +161,7 @@ test "signs under a neighbour's glyph in turned and slanted text and in forms" {
         }
         // on a Mac our reader leaves slanted text to PDFium
         let slanted = code_page(one_by_one("aa[!]wa[!]bWa", "1 0 0.3 1 50 200"))
-        assert read_with_pdfium(slanted.clone())? == "aa!=a!==a"
+        assert read_with_pdfium(slanted)? == "aa!=a!==a"
         if !has_unknown_angles() { assert read_code(slanted)? == "aa!=a!==a" }
         assert read_code(code_page("/X1 Do", one_by_one("aa[!]wsa[!]wa", "1 0 0 1 50 100")))? == "aa!= a!=a"
     }
