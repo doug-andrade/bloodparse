@@ -20,6 +20,10 @@ const MOST_COVERED: u64 = 8
 /// How wide the box of such an object is while PDFium puts the text together. PDFium leaves out what is under 0.01 wide, and
 /// looks at all boxes to tell whether a page's lines go across or down, so this is hardly more.
 const LENT_WIDTH: f32 = 0.05
+/// How many marks around an object are looked at for one of its own.
+const MOST_MARKS: i32 = 8
+/// How many characters whose places start at the same distance from the left are compared for copies.
+const MOST_IN_COLUMN: u64 = 200
 /// How far around a character a letter is looked for that tells the height and the foot of its line.
 const LINE_HEIGHT_REACH: u64 = 64
 
@@ -35,6 +39,11 @@ pub struct CoveredGlyph {
     by_place: Option<RectF>
     /// It has its character from an /ActualText. If not, the font says what it is, which PDFium only tells with the page's text.
     has_text: bool
+    /// That is a "-". PDFium joins a "-" after one of an /ActualText to it.
+    is_hyphen: bool
+    /// The mark that says so is around nothing else, so it can be taken off for the time. PDFium then puts the font's character
+    /// there, which is not joined.
+    has_own_mark: bool
 }
 
 /// What has to be known of a text object to tell whether another is drawn over it.
@@ -89,7 +98,18 @@ fn place_covered(mut chars: Vec<RawChar>, covered: [CoveredGlyph]) {
         if chars[i].object != 0 && found.contains(chars[i].object) { found.push_entry(chars[i].object, i) }
     }
     for g in covered {
-        let .Some(i) = its_code_char(chars, found.lookup(g.object) ?? []) else { continue }
+        let own = found.lookup(g.object) ?? []
+        if g.has_own_mark && has_stand_in(chars, own) {
+            chars[own[0]].unicode = '-'
+            chars[own[0]].code = 0
+            chars[own[0]].kind = CHAR_IN_PLACE
+        }
+        let .Some(i) = its_code_char(chars, own) else { continue }
+        if g.by_place.is_some() && says_it_too(chars, i, found.lookup(g.by) ?? []) {
+            // no character, which is passed over
+            chars[i].unicode = 0
+            continue
+        }
         let over = drawn_over(chars, found.lookup(g.by) ?? [], g)
         let from = if over is .Some(k) && chars[k].code != 0 { chars[k].loose } else { line_box_at(chars, i, g.place, g.is_level) }
         chars[i].loose = in_line(g.place, from, g.is_level)
@@ -124,6 +144,91 @@ fn with_code_char(chars: [RawChar], covered: [CoveredGlyph]) -> Set<u64> {
         if seen.insert(c.object) && is_code_char(c.unicode) && !c.is_unmapped() { let _ = out.insert(c.object) } else { let _ = out.remove(c.object) }
     }
     out
+}
+
+/// Which objects of `covered` with a "-" the font gives one character for, so that it can be told where that stands, and which
+/// are better left out. That is so for the others, unless the character right after them is known to be no "-".
+fn sort_hyphens(chars: [RawChar], covered: [CoveredGlyph]) -> (Set<u64>, Set<u64>) {
+    let stand_ins: Set<u64> = Set.new()
+    let left_out: Set<u64> = Set.new()
+    let found: Map<u64, Vec<u64>> = Map.new()
+    for g in covered {
+        if !g.is_hyphen { continue }
+        found.insert(g.object, [])
+        found.insert(g.by, [])
+    }
+    if found.is_empty() { return (stand_ins, left_out) }
+    for i in 0..chars.len() {
+        if found.contains(chars[i].object) { found.push_entry(chars[i].object, i) }
+    }
+    for g in covered {
+        if !g.is_hyphen { continue }
+        let own = found.lookup(g.object) ?? []
+        let theirs = found.lookup(g.by) ?? []
+        if g.has_own_mark && has_stand_in(chars, own) {
+            let _ = stand_ins.insert(g.object)
+        } else if own.is_empty() || theirs.is_empty() || theirs[0] != own[own.len() - 1] + 1 || chars[theirs[0]].unicode == '-' {
+            let _ = left_out.insert(g.object)
+        }
+    }
+    (stand_ins, left_out)
+}
+
+priv fn has_stand_in(chars: [RawChar], own: [u64]) -> bool {
+    own.len() == 1 && chars[own[0]].kind != CHAR_ACTUAL_TEXT && !is_whitespace(chars[own[0]].unicode)
+}
+
+/// Whether the glyph drawn over character `i`, with the characters `theirs`, stands for more than its own place, `i` among it, as
+/// a "!=" does that a font or an /ActualText gives for the whole sign. Its own place is the last then, or the first.
+priv fn says_it_too(chars: [RawChar], i: u64, theirs: [u64]) -> bool {
+    if theirs.len() < 2 { return false }
+    let rest = if i < theirs[0] { theirs[..theirs.len() - 1] } else { theirs[1..] }
+    rest.any { k => chars[k].unicode == chars[i].unicode }
+}
+
+/// Whether two of the characters may be one that is drawn twice, as for a shadow or with a copy that can't be seen. It is also
+/// so for more in one column than are looked at.
+fn may_be_twice(covered: [CoveredGlyph]) -> bool {
+    let places: Vec<RectF> = []
+    for g in covered { places.push(g.place) }
+    places.sort_by { a, b => total_cmp(a.left, b.left) }
+    for i in 0..places.len() {
+        let (a, reach) = (places[i], place_reach(places[i]))
+        let n: u64 = 1
+        while i + n < places.len() && places[i + n].left - a.left < reach {
+            if n > MOST_IN_COLUMN || (places[i + n].bottom - a.bottom).abs() < reach { return true }
+            n += 1
+        }
+    }
+    false
+}
+
+/// How far apart copies of one character are at most: a little less than it is wide, as the next one can be the same.
+priv fn place_reach(place: RectF) -> f32 { 0.9 * place.width().abs().max(place.tall().abs()) }
+
+/// Those of `covered` whose neighbour is in `chars`, the page's text without them. PDFium leaves out the second copy of what is
+/// drawn, but can't tell with these, so one goes when the glyph over it does.
+fn with_drawn(chars: [RawChar], covered: [CoveredGlyph]) -> Set<u64> {
+    let drawn: Set<u64> = Set.new()
+    for c in chars { let _ = drawn.insert(c.object) }
+    let out: Set<u64> = Set.new()
+    for g in covered { if drawn.contains(g.by) { let _ = out.insert(g.object) } }
+    out
+}
+
+/// Takes those out of `found` that lie under the same glyph in the place of one before.
+fn drop_copies(mut found: Set<u64>, covered: [CoveredGlyph]) {
+    // a glyph has no more than `MOST_COVERED` on each side
+    let under: Map<u64, Vec<RectF>> = Map.new()
+    for g in covered {
+        if !found.contains(g.object) { continue }
+        let reach = place_reach(g.place)
+        if under.lookup(g.by) is .Some(others) && (others.any { o => (o.left - g.place.left).abs() < reach && (o.bottom - g.place.bottom).abs() < reach }) {
+            let _ = found.remove(g.object)
+        } else {
+            under.push_entry(g.by, g.place)
+        }
+    }
 }
 
 /// The only character of an object, if it is one that counts here. With PDFium it may turn out to be a space.
@@ -182,7 +287,12 @@ priv fn is_on_line(c: RawChar, font_size: f32, middle: f32, is_level: bool) -> b
 
 /// A `CoveredGlyph` with its object.
 @derive(Copy)
-pub struct CoveredObject { obj: ObjH, glyph: CoveredGlyph }
+pub struct CoveredObject {
+    obj: ObjH
+    glyph: CoveredGlyph
+    /// The mark that has the /ActualText, if the glyph `has_own_mark`.
+    mark: Option<MarkH>
+}
 
 /// The characters among `objects` and in the forms there that others are drawn over.
 fn covered_objects(objects: [ObjH]) -> Vec<CoveredObject> needs { Pdfium } {
@@ -218,9 +328,14 @@ priv fn covered_object(texts: [(ObjH, RectF)], i: u64, parent: Matrix) -> Option
     let advance = code_width(font, object_glyphs(obj)?[0].code, size)?
     let blank = GlyphPiece { bounds, matrix: object_matrix(obj)?, size, end: advance }
     let mark: Option<u64> = .None
-    if object_actual_text(obj) is .Some((text, id)) && !text.is_empty() {
-        if text.len() != 1 || !is_code_char(text.byte(0).to_u32()) { return .None }
+    let hyphen: Option<MarkH> = .None
+    let is_hyphen = false
+    if object_short_text(obj) is .Some((text, id)) && text != .Some("") {
+        let own = text?
+        if own.len() != 1 || !is_code_char(own.byte(0).to_u32()) { return .None }
         mark = .Some(id)
+        is_hyphen = own == "-"
+        if is_hyphen { hyphen = own_mark(texts, i, id) }
     }
     for is_after in [true, false] {
         let .Some(k) = nearest_drawn(texts, i, is_after) else { continue }
@@ -235,7 +350,7 @@ priv fn covered_object(texts: [(ObjH, RectF)], i: u64, parent: Matrix) -> Option
         if object_font_size(by) != .Some(size) { continue }
         if !is_drawn_over_by(blank, advance, piece) { continue }
         // one text for both, which PDFium gives with the one that is drawn
-        if mark is .Some(own) && object_actual_text(by) is .Some((_, id)) && id == own { return .None }
+        if mark is .Some(own) && object_short_text(by) is .Some((_, id)) && id == own { return .None }
         let by_place: Option<RectF> = .None
         if glyphs.len() == 1 { by_place = .Some(covered_place(compose(parent, piece.matrix), piece.end)) }
         let glyph = CoveredGlyph {
@@ -245,10 +360,26 @@ priv fn covered_object(texts: [(ObjH, RectF)], i: u64, parent: Matrix) -> Option
             by: by.id()
             by_place
             has_text: mark.is_some()
+            is_hyphen
+            has_own_mark: hyphen.is_some()
         }
-        return .Some(CoveredObject { obj, glyph })
+        return .Some(CoveredObject { obj, glyph, mark: hyphen })
     }
     .None
+}
+
+/// The mark with number `id` around text object `i`, if it is the innermost and around no other text.
+priv fn own_mark(texts: [(ObjH, RectF)], i: u64, id: u64) -> Option<MarkH> needs { Pdfium } {
+    let n = Pdfium.object_count_marks(texts[i].0)
+    if n < 1 || n > MOST_MARKS { return .None }
+    let mark = Pdfium.object_mark(texts[i].0, (n - 1).to_u64())?
+    if mark.id() != id { return .None }
+    for k in i.saturating_sub(1)..std.num.min(i + 2, texts.len()) {
+        if k == i { continue }
+        if Pdfium.object_count_marks(texts[k].0) > MOST_MARKS { return .None }
+        if object_short_text(texts[k].0) is .Some((_, other)) && other == id { return .None }
+    }
+    .Some(mark)
 }
 
 /// The next text object after `i`, or before it, that draws something.
@@ -271,19 +402,45 @@ priv fn object_font_size(obj: ObjH) -> Option<f32> needs { Pdfium } {
 /// The page's text, with the characters that others are drawn over. The caller closes it.
 pub fn load_letters(page: ListedPage) -> Option<TextH> needs { Pdfium } {
     if page.covered.is_empty() { return Pdfium.load_text(page.handle) }
-    let text = load_with_boxes(page.handle, page.covered)?
-    if (page.covered.all { c => c.glyph.has_text }) { return .Some(text) }
+    let covered = page.covered.clone()
+    let is_twice = may_be_twice(covered.map { c => c.glyph })
+    if is_twice {
+        let plain = Pdfium.load_text(page.handle)?
+        let once = with_drawn(read_chars(plain), covered.map { c => c.glyph })
+        if once.is_empty() { return .Some(plain) }
+        Pdfium.close_text(plain)
+        covered.retain { c => once.contains(c.glyph.object) }
+    }
+    let text = load_with_boxes(page.handle, covered, .None)?
+    if !is_twice && (covered.all { c => c.glyph.has_text && !c.glyph.is_hyphen }) { return .Some(text) }
     // those that turn out to be a space or no such character stay left out
-    let found = with_code_char(read_chars(text), page.covered.map { c => c.glyph })
-    if found.len() == page.covered.len() { return .Some(text) }
+    let chars = read_chars(text)
+    let glyphs = covered.map { c => c.glyph }
+    let found = with_code_char(chars, glyphs)
+    if is_twice { drop_copies(mut found, glyphs) }
+    let (stand_ins, left_out) = sort_hyphens(chars, glyphs)
+    if found.len() == covered.len() && left_out.is_empty() && (glyphs.all { g => !g.has_own_mark || stand_ins.contains(g.object) }) { return .Some(text) }
     Pdfium.close_text(text)
-    load_with_boxes(page.handle, page.covered.filter { c => found.contains(c.glyph.object) })
+    load_with_boxes(page.handle, covered.filter { c => found.contains(c.glyph.object) && !left_out.contains(c.glyph.object) }, .Some(stand_ins))
 }
 
-/// Loads the page's text while the objects of `covered` have a box `LENT_WIDTH` wide.
-priv fn load_with_boxes(page: PageH, covered: [CoveredObject]) -> Option<TextH> needs { Pdfium } {
-    for c in covered { widen_box(c.obj) }
+/// Loads the page's text while the objects of `covered` have a box `LENT_WIDTH` wide, and those with a "-" and a mark of
+/// their own are without that mark, or only those in `stand_ins`.
+priv fn load_with_boxes(page: PageH, covered: [CoveredObject], stand_ins: Option<Set<u64>>) -> Option<TextH> needs { Pdfium } {
+    let unmarked: Vec<(ObjH, MarkH, ObjH)> = []
+    for c in covered {
+        widen_box(c.obj)
+        let .Some(mark) = c.mark else { continue }
+        if stand_ins is .Some(s) && !s.contains(c.glyph.object) { continue }
+        // an object that is on no page holds the mark for the time, as PDFium frees one that nothing has
+        let .Some(holder) = Pdfium.new_path(0.0, 0.0) else { continue }
+        if Pdfium.add_existing_mark(holder, mark) != 0 && Pdfium.remove_mark(c.obj, mark) != 0 { unmarked.push((c.obj, mark, holder)) } else { Pdfium.destroy_object(holder) }
+    }
     let text = Pdfium.load_text(page)
+    for u in unmarked {
+        let _ = Pdfium.add_existing_mark(u.0, u.1)
+        Pdfium.destroy_object(u.2)
+    }
     // working their boxes out again takes the width away
     for c in covered { work_out_box(c.obj) }
     text

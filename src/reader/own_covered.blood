@@ -7,24 +7,45 @@ fn letters_with_covered(mut p: DrawnPage, fonts: [ReaderFont]) -> PageLetters fa
     if !(p.runs.any { r => is_undrawn(r.bounds) }) { return measured_page_letters(p, fonts)? }
     let covered = covered_runs(p, fonts)?
     if covered.is_empty() { return measured_page_letters(p, fonts)? }
-    let out = letters_with_boxes(mut p, fonts, covered)?
+    let is_twice = may_be_twice(covered)
+    if is_twice {
+        let plain = measured_page_letters(p, fonts)?
+        let once = with_drawn(plain.chars, covered)
+        if once.is_empty() { return plain }
+        covered.retain { g => once.contains(g.object) }
+    }
+    let out = letters_with_boxes(mut p, fonts, covered, .None)?
     let found = with_code_char(out.chars, covered)
-    if found.len() != covered.len() { out = letters_with_boxes(mut p, fonts, covered.filter { g => found.contains(g.object) })? }
+    if is_twice { drop_copies(mut found, covered) }
+    let (stand_ins, left_out) = sort_hyphens(out.chars, covered)
+    if found.len() != covered.len() || !left_out.is_empty() || (covered.any { g => g.has_own_mark && !stand_ins.contains(g.object) }) {
+        out = letters_with_boxes(mut p, fonts, covered.filter { g => found.contains(g.object) && !left_out.contains(g.object) }, .Some(stand_ins))?
+    }
     place_covered(mut out.chars, covered)
     out
 }
 
-/// The page's characters while the runs of `covered` have boxes as wide as PDFium's have then.
-priv fn letters_with_boxes(mut p: DrawnPage, fonts: [ReaderFont], covered: [CoveredGlyph]) -> PageLetters fails { Refusal } {
+/// The page's characters while the runs of `covered` have boxes as wide as PDFium's have then, and those with a "-" and
+/// a mark of their own are without that mark, or only those in `stand_ins`.
+priv fn letters_with_boxes(mut p: DrawnPage, fonts: [ReaderFont], covered: [CoveredGlyph], stand_ins: Option<Set<u64>>) -> PageLetters fails { Refusal } {
     let half = LENT_WIDTH / 2.0
     let boxes: Vec<RectF> = []
+    let marks: Vec<u32> = []
     for g in covered {
         let b = p.runs[g.object - 1].bounds
         boxes.push(b)
         p.runs[g.object - 1].bounds = RectF { left: b.left - half, bottom: b.bottom - half, right: b.right + half, top: b.top + half }
+        let mark = p.runs[g.object - 1].mark
+        marks.push(mark)
+        if !g.has_own_mark { continue }
+        if stand_ins is .Some(s) && !s.contains(g.object) { continue }
+        p.runs[g.object - 1].mark = p.marks[mark.to_u64() - 1].before
     }
     let letters = try measured_page_letters(p, fonts)
-    for i in 0..covered.len() { p.runs[covered[i].object - 1].bounds = boxes[i] }
+    for i in 0..covered.len() {
+        p.runs[covered[i].object - 1].bounds = boxes[i]
+        p.runs[covered[i].object - 1].mark = marks[i]
+    }
     letters?
 }
 
@@ -48,13 +69,14 @@ priv fn covered_runs(p: DrawnPage, fonts: [ReaderFont]) -> Vec<CoveredGlyph> fai
 priv fn covered_run(p: DrawnPage, fonts: [ReaderFont], runs: [u64], i: u64) -> Option<CoveredGlyph> {
     let run = p.runs[runs[i]]
     if run.count != 1 || run.first >= p.codes.len() || run.font >= fonts.len() || run.form >= p.forms.len() { return .None }
-    let facts = last_facts(p, fonts, run)
     let text = shown_text(p, run)
+    let is_hyphen = false
     if text != 0 {
         let chars: view Vec<u32> = p.actual_texts[text - 1].chars
         if chars.len() != 1 || !is_code_char(chars[0]) { return .None }
-    } else if facts.longer != 0 || !is_code_char(facts.unicode) { return .None }
-    let advance = facts.width.to_f32() * run.size / 1000.0
+        is_hyphen = chars[0] == '-'
+    }
+    let advance = last_facts(p, fonts, run).width.to_f32() * run.size / 1000.0
     let parent = p.forms[run.form.to_u64()].matrix
     for is_after in [true, false] {
         let .Some(k) = nearest_drawn_run(p, runs, i, is_after) else { continue }
@@ -71,6 +93,8 @@ priv fn covered_run(p: DrawnPage, fonts: [ReaderFont], runs: [u64], i: u64) -> O
             by: k + 1
             by_place
             has_text: text != 0
+            is_hyphen
+            has_own_mark: is_hyphen && has_own_mark(p, runs, i)
         })
     }
     .None
@@ -93,6 +117,27 @@ priv fn shown_text(p: DrawnPage, run: TextRun) -> u64 {
     if run.mark == 0 || run.mark > p.marks.len() { return 0 }
     let text = p.marks[run.mark.to_u64() - 1].text.to_u64()
     if text == 0 || text > p.actual_texts.len() || p.actual_texts[text - 1].chars.is_empty() { 0 } else { text }
+}
+
+/// Whether the innermost mark of a run has its /ActualText and is around no other run.
+priv fn has_own_mark(p: DrawnPage, runs: [u64], i: u64) -> bool {
+    let mark = p.runs[runs[i]].mark
+    if mark == 0 || mark > p.marks.len() { return false }
+    let own = p.marks[mark.to_u64() - 1]
+    if own.params == 0 || !own.is_own || own.depth > MOST_MARKS.to_u32() { return false }
+    for k in i.saturating_sub(1)..std.num.min(i + 2, runs.len()) {
+        if k == i { continue }
+        let at = p.runs[runs[k]].mark
+        // the innermost with an /ActualText
+        while at != 0 && at <= p.marks.len() {
+            let m = p.marks[at.to_u64() - 1]
+            if m.depth > MOST_MARKS.to_u32() { return false }
+            if m.params != 0 && m.is_own { break }
+            at = m.before
+        }
+        if at == mark { return false }
+    }
+    true
 }
 
 priv fn run_piece(p: DrawnPage, fonts: [ReaderFont], run: TextRun) -> GlyphPiece {

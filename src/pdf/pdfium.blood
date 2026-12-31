@@ -225,21 +225,28 @@ pub extern service Pdfium {
     fn object_fill(obj: ObjH, mut r: u32, mut g: u32, mut b: u32, mut a: u32) -> i32 = "FPDFPageObj_GetFillColor";
     fn object_stroke(obj: ObjH, mut r: u32, mut g: u32, mut b: u32, mut a: u32) -> i32 = "FPDFPageObj_GetStrokeColor";
     fn object_stroke_width(obj: ObjH, mut w: f32) -> i32 = "FPDFPageObj_GetStrokeWidth";
-    /// How many lengths the dashes of its stroke repeat; 0 for a plain line.
     fn set_stroke_width(obj: ObjH, w: f32) -> i32 = "FPDFPageObj_SetStrokeWidth";
+    /// How many lengths the dashes of its stroke repeat; 0 for a plain line.
     fn object_dash_count(obj: ObjH) -> i32 = "FPDFPageObj_GetDashCount";
     /// These two paint it plainly, whatever painted it before.
     fn set_object_fill(obj: ObjH, r: u32, g: u32, b: u32, a: u32) -> i32 = "FPDFPageObj_SetFillColor";
     fn set_object_stroke(obj: ObjH, r: u32, g: u32, b: u32, a: u32) -> i32 = "FPDFPageObj_SetStrokeColor";
     /// 0 leaves it out of what is drawn, until the page is closed.
     fn set_object_active(obj: ObjH, active: i32) -> i32 = "FPDFPageObj_SetIsActive";
-    /// Whether it is see-through, blended or masked. A form in a group of its own counts too.
     fn transform_object(obj: ObjH, mut m: Matrix) -> i32 = "FPDFPageObj_TransformF";
+    /// Whether it is see-through, blended or masked. A form in a group of its own counts too.
     fn object_has_transparency(obj: ObjH) -> i32 = "FPDFPageObj_HasTransparency";
     fn object_clip(obj: ObjH) -> Option<ClipH> = "FPDFPageObj_GetClipPath";
     fn object_mcid(obj: ObjH) -> i32 = "FPDFPageObj_GetMarkedContentID";
     fn object_count_marks(obj: ObjH) -> i32 = "FPDFPageObj_CountMarks";
     fn object_mark(obj: ObjH, index: u64) -> Option<MarkH> = "FPDFPageObj_GetMark";
+    /// The object then has the mark too, as its innermost.
+    fn add_existing_mark(obj: ObjH, mark: MarkH) -> i32 = "FPDFPageObj_AddExistingMark";
+    /// The mark is freed if no other object has it.
+    fn remove_mark(obj: ObjH, mark: MarkH) -> i32 = "FPDFPageObj_RemoveMark";
+    /// An object that is on no page, for `destroy_object`.
+    fn new_path(x: f32, y: f32) -> Option<ObjH> = "FPDFPageObj_CreateNewPath";
+    fn destroy_object(obj: ObjH) = "FPDFPageObj_Destroy";
     fn mark_blob(mark: MarkH, key: std.ffi.CStr, mut buf: [u8], mut len: u64) -> i32 = "FPDFPageObjMark_GetParamBlobValue";
     fn form_count(obj: ObjH) -> i32 = "FPDFFormObj_CountObjects";
     fn form_object(obj: ObjH, index: u64) -> Option<ObjH> = "FPDFFormObj_GetObject";
