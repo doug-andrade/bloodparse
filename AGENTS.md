@@ -40,8 +40,8 @@ scripts/check_docs.py                  # after a change to the docs, or to which
   downloads them: they aren't open source. The checks make up models of their own. Files of the accuracy test sets stay out too.
 - Publish a package, tag a version or reserve a name without Doug's word.
 - Put links to private pages in commits or pull requests: no `Claude-Session` line, session or thread link, and no "Generated
-  with Claude Code". A cloud thread's PR has a footer with a session link: `gh api -X PATCH` makes it general.
-- Credit Claude in commits or squashes: no `Co-Authored-By: Claude`. People keep theirs.
+  with Claude Code". A pull request from a cloud thread gets a footer with a session link: send its description again with
+  `gh api -X PATCH`, which makes it general.
 
 ## Blood
 - Pinned to 0.0.28 in `workspace.blood` and `scripts/setup.sh`. Don't bump it in other work.
