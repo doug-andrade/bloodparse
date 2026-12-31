@@ -26,6 +26,8 @@ struct Request {
     pages: Vec<Page> = []
     /// For `parse`, `next` and `parse_pages`: see `put_text_items_apart`.
     text_items_apart: bool = false
+    /// For `parse`: the answer has the notes on what was left out. The packages have no field for them.
+    with_notes: bool = false
 }
 
 @derive(std.Json)
@@ -116,6 +118,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
 priv fn result_for(request: Request, r: ParseResult, c: LiteParseConfig, mut files: Vec<u8>) -> LibraryResult {
     let result = library_result(r, c, mut files)
     if request.text_items_apart { put_text_items_apart(mut result, mut files) }
+    if request.with_notes && !r.notes.is_empty() { result.notes = .Some(r.notes.clone()) }
     result
 }
 

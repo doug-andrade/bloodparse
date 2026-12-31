@@ -33,7 +33,7 @@ fn mcp_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     [
         tool("list_documents", "List documents", "Lists the documents in the folders that this server may read, or in one of them, with their sizes.",
             "\"folder\":{\"type\":\"string\",\"description\":\"Only this folder and those in it\"}", "")?
-        tool("read_document", "Read a document", "Gives the text of a PDF, a scan or photo of a page, or a Word, Excel, PowerPoint, OpenDocument, RTF or CSV file as Markdown, with headings, lists and tables. Hidden sheets, rows, slides and text are left out. A long document comes in parts: each answer says how to get the next.",
+        tool("read_document", "Read a document", "Gives the text of a PDF, a scan or photo of a page, or a Word, Excel, PowerPoint, OpenDocument, RTF or CSV file as Markdown, with headings, lists and tables. Hidden sheets, rows and slides are left out, and a note says how many. A long document comes in parts: each answer says how to get the next.",
             "$PATH_FIELD,$PAGES_FIELD,\"start\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"Where to go on, as an earlier answer or search_document said. It counts from the first of \\\"pages\\\", so give the same ones\"},$PASSWORD_FIELD", "\"path\"")?
         tool("search_document", "Search a document", "Finds words in a document, whatever their case, and gives each place with the text around it, its page, and the \"start\" from which read_document goes on there.",
             "$PATH_FIELD,\"query\":{\"type\":\"string\",\"description\":\"The words, as they stand in the document\"},$PAGES_FIELD,$PASSWORD_FIELD", "\"path\",\"query\"")?
