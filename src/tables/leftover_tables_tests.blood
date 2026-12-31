@@ -275,3 +275,73 @@ test "lines whose words are spread over the width of a text are no table" {
     for k in 1..4u64 { pieces[k].x += 15.0 * k.to_f32() * k.to_f32() }
     assert !is_spread_text(words, pieces, 10.0)
 }
+
+/// A reading of rows with these cells. Each has its first and last column, how high its letters are, and its lines: their middle, where
+/// they start and end, and their words, spread over that.
+priv fn reading_of(columns: u64, rows: [Vec<(u64, u64, f32, Vec<(f32, f32, f32, str)>)>]) -> (WholePage, TextReading) {
+    let words: Vec<PageWord> = []
+    let placed: Vec<Vec<PlacedCell>> = []
+    for row in rows {
+        let cells: Vec<PlacedCell> = []
+        for c in row {
+            let lines: Vec<Vec<u64>> = []
+            for l in c.3 {
+                let texts = words_of(l.3)
+                // as wide as its letters, with the same space between any two
+                let letters = texts.fold(0u64) { n, t => n + t.len() }.to_f32()
+                let space = 0.3 * c.2
+                let wide = (l.2 - l.1 - space * (texts.len() - 1).to_f32()) / letters
+                let x = l.1
+                let own: Vec<u64> = []
+                for t in texts {
+                    own.push(words.len())
+                    let right = x + wide * t.len().to_f32()
+                    words.push(PageWord { x, right, top: l.0 - 0.58 * c.2, bottom: l.0 + 0.58 * c.2, space, text: t.clone(), is_value: false, is_bold: false, line: 0, span: 0, item: .None })
+                    x = right + space
+                }
+                lines.push(own)
+            }
+            cells.push(PlacedCell { from: c.0, to: c.1, lines })
+        }
+        placed.push(cells)
+    }
+    let own = Vec.from_fn(words.len()) { w => w }
+    let high = letters_high(words, own)
+    let lines = placed.fold(0u64) { n, row => n + row.fold(0u64) { m, c => std.num.max(m, c.lines.len()) } }
+    (WholePage { words, own: own.clone(), space: 0.4, number_space: 0.35, lines: [], rules: [], down: [], looks: 0, may_go_across: true },
+        TextReading { rows: placed, columns, cost: 2.0 * lines.to_f32(), lines, gutters: [], words: own, high })
+}
+
+test "a column of text beside a flow chart makes no table, though a wide space parts some of its lines" {
+    let (page, r) = reading_of(4, [
+        [(0, 0, 11.0, [(142.0, 72.0, 234.0, "How the review was done")]), (2, 3, 6.0, [(143.0, 327.0, 508.0, "3,677 from one, 639 from the other = 4797 papers")])]
+        [(0, 0, 11.0, [(166.0, 72.0, 289.0, "In order to collect a good set of sources")]), (2, 2, 6.0, [(161.0, 349.0, 364.0, "-550")])]
+        [(0, 1, 11.0, [(180.0, 72.0, 291.0, "for this work we ran a review of the many"), (193.5, 72.0, 290.0, "papers on it, as others did before us in")]), (2, 2, 6.0, [(180.0, 322.0, 394.0, "4,247 after titles")]), (3, 3, 6.0, [(183.0, 430.0, 516.0, "1,661 read by people")])]
+        [(0, 1, 11.0, [(207.0, 72.0, 291.0, "2021 and 2022. We keep the data in the"), (220.5, 72.0, 290.0, "archive of our group and describe each of")]), (2, 2, 6.0, [(210.0, 351.0, 365.0, "-316")]), (3, 3, 6.0, [(210.0, 442.0, 502.0, "316 papers excluded")])]
+        [(0, 1, 11.0, [(234.0, 72.0, 289.0, "its parts in the last part of this work")]), (2, 2, 6.0, [(233.0, 319.0, 398.0, "3,931 after people"), (241.0, 348.0, 369.0, "read them")]), (3, 3, 6.0, [(232.0, 433.0, 513.0, "Does the paper have"), (240.0, 452.0, 494.0, "the word?")])]
+        [(0, 0, 11.0, [(261.0, 72.0, 242.0, "and in the notes. We ask them with")]), (1, 1, 11.0, [(261.0, 248.0, 289.0, "a list of")]), (2, 2, 6.0, [(263.0, 349.0, 367.0, "-1,579")]), (3, 3, 6.0, [(263.0, 440.0, 505.0, "1,579 papers excluded")])]
+        [(0, 0, 11.0, [(275.0, 72.0, 289.0, "words that have to do with asking and"), (288.0, 72.0, 231.0, "with writing questions (Part 4).")]), (2, 2, 6.0, [(287.0, 330.0, 387.0, "2,352 after those"), (295.0, 319.0, 397.0, "without the word")]), (3, 3, 6.0, [(294.0, 437.0, 508.0, "1,071 read by models")])]
+        [(0, 0, 11.0, [(335.0, 72.0, 251.0, "In this part we show how the data")]), (1, 1, 11.0, [(335.0, 257.0, 289.0, "is taken")]), (2, 2, 6.0, [(324.0, 351.0, 365.0, "-787")]), (3, 3, 6.0, [(322.0, 443.0, 503.0, "787 papers excluded")])]
+        [(0, 0, 11.0, [(349.0, 72.0, 290.0, "from them, which people and also models did")]), (2, 2, 6.0, [(349.0, 344.0, 445.0, "After the review")])]
+    ])
+    assert has_text_beside(page, r) && cuts_text(page, r)
+}
+
+test "a column of text beside the numbers of a chart makes no table where it goes on from row to row" {
+    let (page, r) = reading_of(3, [
+        [(0, 0, 10.0, [(100.0, 72.0, 290.0, "we would change a large number of causes that"), (112.0, 72.0, 288.0, "might explain it and that no one can control")]), (1, 1, 6.0, [(103.0, 350.0, 362.0, "0.52")])]
+        [(0, 0, 10.0, [(124.0, 72.0, 290.0, "as has been said of the choice of settings, and")]), (1, 1, 6.0, [(125.0, 350.0, 362.0, "0.50")]), (2, 2, 6.0, [(121.0, 390.0, 440.0, "Model of 410M"), (129.0, 390.0, 440.0, "Other of 410M")])]
+        [(0, 0, 10.0, [(136.0, 72.0, 290.0, "the order of the data can change how well a"), (148.0, 72.0, 270.0, "model does that comes out of it.")]), (1, 1, 6.0, [(147.0, 350.0, 362.0, "0.48")]), (2, 2, 6.0, [(142.0, 390.0, 440.0, "Model of 1.4B"), (150.0, 390.0, 440.0, "Other of 1.4B")])]
+    ])
+    assert has_text_beside(page, r) && cuts_text(page, r)
+}
+
+test "long cells of a table, each of which ends with its row, are no text beside it" {
+    let (page, r) = reading_of(2, [
+        [(0, 0, 8.0, [(100.0, 72.0, 260.0, "Opacity may not be over 10% in a six minute"), (109.0, 72.0, 110.0, "average.")]), (1, 1, 8.0, [(100.0, 290.0, 330.0, "Method 9")])]
+        [(0, 0, 8.0, [(118.0, 72.0, 262.0, "Dust may not be over 0.20 pounds in an hour"), (127.0, 72.0, 180.0, "without what condenses.")]), (1, 1, 8.0, [(118.0, 290.0, 340.0, "Method 201")])]
+        [(0, 0, 8.0, [(136.0, 72.0, 260.0, "Opacity may not be over 10% in a six minute"), (145.0, 72.0, 110.0, "average.")]), (1, 1, 8.0, [(136.0, 290.0, 330.0, "Method 9")])]
+        [(0, 0, 8.0, [(154.0, 72.0, 262.0, "Dust may not be over 0.90 pounds in an hour"), (163.0, 72.0, 180.0, "without what condenses.")]), (1, 1, 8.0, [(154.0, 290.0, 340.0, "Method 202")])]
+    ])
+    assert !has_text_beside(page, r)
+}

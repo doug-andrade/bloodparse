@@ -50,6 +50,10 @@ const LEAST_SHIFTED_LINES: u64 = 40
 const LEAST_SET_LINES: u64 = 12
 /// How many lines are too few to look for columns of running text before they are read.
 const LEAST_RUNNING_LINES: u64 = 20
+/// How many lines of text beside a chart tell that they are one.
+const LEAST_SIDE_LINES: u64 = 4
+/// The same if the text goes over several columns.
+const LEAST_WIDE_SIDE_LINES: u64 = 6
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
@@ -331,6 +335,7 @@ pub fn is_list_table(t: NumberTable) -> bool {
 /// as the text goes on in the next row. In a table a cell ends where its text does.
 priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     if has_terms(page, r) { return false }
+    if has_text_beside(page, r) { return true }
     // in how many places text goes on over the end of a row, and in how many it could
     let (flows, ends, wide) = (0u64, 0u64, 0u64)
     let (cells, chars, small, more) = (0u64, 0u64, 0u64, 0u64)
@@ -381,6 +386,61 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     // few rows of long texts are a table only where they fit nearly without a cost
     if words >= 5.5 && ((line_cost > MOST_WORDY_COST && (ends < 8 || share > 0.1)) || (share >= 0.2 && 4 * small > cells)) { return true }
     (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
+}
+
+/// Whether the first or last columns, one or more, are running text beside something else, such as a chart.
+priv fn has_text_beside(page: WholePage, r: TextReading) -> bool {
+    for k in 1..r.columns { if is_running_side(page, r, 0, k - 1) || is_running_side(page, r, r.columns - k, r.columns - 1) { return true } }
+    false
+}
+
+/// A line of text on one side of a table: its height, its words, and whether a cell starts with it.
+priv struct LineBeside { mid: f32, words: Vec<u64>, is_first: bool }
+
+/// Whether the cells in columns `from` to `to` are lines of one text: most are as long as any and go on in the next one, and hardly any has
+/// a wide space. In a table few lines go over the spaces between its columns. In a single column the text also has to go on from row to row.
+priv fn is_running_side(page: WholePage, r: TextReading, from: u64, to: u64) -> bool {
+    let lines: Vec<LineBeside> = []
+    for row in r.rows { for c in row {
+        if c.to < from || c.from > to { continue }
+        // something goes on in the other columns
+        if c.from < from || c.to > to { return false }
+        for n in 0..c.lines.len() {
+            let box = box_of_words(page.words, c.lines[n])
+            let mid = (box.top + box.bottom) / 2.0
+            if lines.find_index({ o => (o.mid - mid).abs() < 0.4 * r.high }) is .Some(k) { lines[k].words.append_copy(c.lines[n]) } else { lines.push(LineBeside { mid, words: c.lines[n].clone(), is_first: n == 0 }) }
+        }
+    } }
+    // a cell over two columns may have a few lines
+    if lines.len() < LEAST_SIDE_LINES || (from < to && lines.len() < LEAST_WIDE_SIDE_LINES) { return false }
+    lines.sort_by { a, b => total_cmp(a.mid, b.mid) }
+    // the letters of a chart may be smaller
+    let own: Vec<u64> = []
+    for l in lines { own.append_copy(l.words) }
+    let high = letters_high(page.words, own)
+    let reach = lines.map { l => box_of_words(page.words, l.words) }
+    let widest = reach.fold(0.0f32) { m, b => m.max(b.right - b.left) }
+    if widest < MOST_CELL_WIDTH * high { return false }
+    let (whole, flows, small) = (0u64, 0u64, 0u64)
+    // how many cells start, how many of them go on with the text above, and how many of these with a small letter
+    let (starts, joined, plain) = (0u64, 0u64, 0u64)
+    for k in 0..lines.len() {
+        let line = lines[k].words.clone()
+        line.sort_by { a, b => total_cmp(page.words[a].x, page.words[b].x) }
+        if !((Vec.from_fn(line.len()) { n => n }).any { n => n > 0 && page.words[line[n]].x - page.words[line[n - 1]].right >= LEFT_WIDE_SPACE * high }) { whole += 1 }
+        if k + 1 == lines.len() { break }
+        let next: view LineBeside = lines[k + 1]
+        if next.is_first { starts += 1 }
+        if reach[k].right - reach[k].left < 0.8 * widest || next.mid - lines[k].mid > CLOSE_LINES * high || ends_a_part(page.words[line[line.len() - 1]].text) { continue }
+        flows += 1
+        if next.is_first { joined += 1 }
+        if !starts_lowercase(page.words[next.words[0]].text) { continue }
+        small += 1
+        if next.is_first { plain += 1 }
+    }
+    if 3 * whole < 2 * lines.len() || 2 * flows < lines.len() { return false }
+    // rows of names may be as long as each other, but few of them start with a small letter
+    if from < to { 4 * small >= flows } else { starts > 1 && 2 * joined >= starts && 3 * plain >= joined }
 }
 
 /// Whether each row is a term of a few words, on one line with what it means.

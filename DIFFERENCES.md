@@ -199,7 +199,7 @@ without, and each reads the page region by region. Those two no longer run first
 
 1. Tables of numbers, closed grids and ruled rows, as in the sections above.
 2. What is left (`leftover_tables.blood`): lines with several parts are read as one table in the way that costs least, with the
-   costs of `whole_tables.blood`. Running text, indexes, lists beside each other, formulas, numbered lines and the axes of charts are
+   costs of `whole_tables.blood`. Running text, also a column of it beside a chart, indexes, lists beside each other, formulas, numbered lines and the axes of charts are
    refused, and so is a reading that puts two amounts at one height into one cell. The title of a table is cut off. A form to fill in, with names of columns and rows
    and nothing in it, is a table.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
