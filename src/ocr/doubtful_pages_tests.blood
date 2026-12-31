@@ -22,6 +22,12 @@ priv fn write_lines(mut image: OcrPixels, count: u64, shade: u8) {
     for line in 0..count { for n in 0u64..50 { fill(mut image, 180 + n * 18, 200 + line * 60, 4, 24, shade) } }
 }
 
+/// The same of a copy, as the look at a picture spoils it.
+priv fn shows_writing(image: OcrPixels, read: [OcrResult]) -> bool {
+    let copy = OcrPixels { data: image.data.clone(), width: image.width, height: image.height, grayscale: image.grayscale, dpi: image.dpi }
+    looks_written(mut copy, read)
+}
+
 /// A page of items with this many letters each and this confidence.
 priv fn doubt(items: [(u64, Option<f32>)], written: bool, tested: bool) -> Option<str> {
     let page: Vec<TextItem> = []
@@ -51,15 +57,15 @@ test "a page with hardly any text is in doubt only if it shows writing" {
 test "writing shows on paper of any shade" {
     for paper in [255u8, 200, 150] {
         let page = sheet(paper)
-        assert !looks_written(page, [])
+        assert !shows_writing(page, [])
         write_lines(mut page, 12, 40)
-        assert looks_written(page, [])
+        assert shows_writing(page, [])
     }
     let color = OcrPixels { data: [], width: 1275, height: 1650, grayscale: false, dpi: 150.0 }
     let page = sheet(230)
     write_lines(mut page, 12, 40)
     for p in page.data { for _ in 0u64..3 { color.data.push(p) } }
-    assert looks_written(color, [])
+    assert shows_writing(color, [])
 }
 
 test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
@@ -70,18 +76,18 @@ test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
     for y in [300u64, 800, 1300] { fill(mut empty, 70, y, 34, 34, 20) }
     fill(mut empty, 0, 820, 1275, 3, 120)
     write_lines(mut empty, 12, 190)
-    assert !looks_written(empty, [])
+    assert !shows_writing(empty, [])
     let photo = sheet(0)
     for i in 0..photo.data.len() { photo.data[i] = (i % 1275 / 8 + i * 7919 % 97).to_u8() }
-    assert !looks_written(photo, [])
+    assert !shows_writing(photo, [])
     let drawing = sheet(255)
     write_lines(mut drawing, 12, 40)
-    assert looks_written(drawing, [])
+    assert shows_writing(drawing, [])
     fill(mut drawing, 100, 1000, 1000, 500, 60)
-    assert !looks_written(drawing, [])
+    assert !shows_writing(drawing, [])
     for size in [0u32, 1, 9, 200] {
         let data: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64(), 0u8)
-        assert !looks_written(OcrPixels { data, width: size, height: size, grayscale: true, dpi: 150.0 }, [])
+        assert !shows_writing(OcrPixels { data, width: size, height: size, grayscale: true, dpi: 150.0 }, [])
     }
 }
 
@@ -94,29 +100,29 @@ priv fn write_title(mut image: OcrPixels, confidence: f32) -> OcrResult {
 test "a title that was read is no writing left unread" {
     let page = sheet(230)
     let title = write_title(mut page, 0.95)
-    assert looks_written(page, [])
-    assert !looks_written(page, [title.clone()])
+    assert shows_writing(page, [])
+    assert !shows_writing(page, [title.clone()])
     // the engine wasn't sure of it
     title.confidence = 0.6
-    assert looks_written(page, [title.clone()])
+    assert shows_writing(page, [title.clone()])
     // the rest of the page wasn't read
     title.confidence = 0.95
     write_lines(mut page, 8, 40)
-    assert looks_written(page, [title.clone()])
+    assert shows_writing(page, [title.clone()])
     // a box that reaches outside the picture, as from a careless engine
     title.bbox = [-50.0, -9.0, 99999.0, 99999.0]
-    assert !looks_written(page, [title.clone()])
+    assert !shows_writing(page, [title.clone()])
 }
 
 test "frames, ruled paper and an empty table are no writing" {
     let page = sheet(230)
     for i in 0u64..20 { fill(mut page, 100, 150 + i * 60, 1075, 3, 40) }
-    assert !looks_written(page, [])
+    assert !shows_writing(page, [])
     for i in 0u64..6 { fill(mut page, 100 + i * 214, 150, 3, 1143, 40) }
-    assert !looks_written(page, [])
+    assert !shows_writing(page, [])
     // what is written between the lines counts
     write_lines(mut page, 12, 40)
-    assert looks_written(page, [])
+    assert shows_writing(page, [])
 }
 
 test "the pages that OCR couldn't read are named" {
@@ -158,5 +164,39 @@ test "pages with the same picture are all named" {
 test "readings that were kept give the same warnings" {
     provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Blind } {
         provide { OcrEngine.Cached("/a", .Tesseract("/data"), true) } { assert OcrEngine.has_tested_confidence() }
+    }
+}
+
+test "a picture in grey and the same in color become the same small one" {
+    for dpi in [75.0f32, 150.0, 230.0] {
+        // an odd size, so that some pixels are left over
+        let grey = OcrPixels { data: [], width: 61, height: 47, grayscale: true, dpi }
+        for i in 0u64..61 * 47 { grey.data.push((i * 7919 % 256).to_u8()) }
+        let color = OcrPixels { data: [], width: 61, height: 47, grayscale: false, dpi }
+        for p in grey.data { for _ in 0u64..3 { color.data.push(p) } }
+        let first = grey.data[0].to_u64() + grey.data[1].to_u64() + grey.data[61].to_u64() + grey.data[62].to_u64()
+        let (width, height) = shrink(mut grey)
+        assert (width, height) == shrink(mut color)
+        assert width == 61 / (if dpi == 75.0 { 1 } else if dpi == 150.0 { 2 } else { 3 })
+        assert grey.data[0..width * height] == color.data[0..width * height]
+        if dpi == 150.0 { assert grey.data[0].to_u64() == first / 4 }
+    }
+}
+
+test "a line counts as one from its least length on, wherever it begins" {
+    for from in 0u64..=LINE_LENGTH + 1 {
+        for (length, is_line) in [(LINE_LENGTH - 1, false), (LINE_LENGTH, true), (LINE_LENGTH + 7, true)] {
+            let across: Vec<u8> = Vec.filled(100 * 3, PAPER)
+            let along: Vec<u8> = Vec.filled(100 * 3, PAPER)
+            for i in from..from + length {
+                across[100 + i] = INK
+                along[i * 3 + 1] = INK
+            }
+            mark_lines(mut across, 100, 3)
+            mark_lines(mut along, 3, 100)
+            let marked = if is_line { length } else { 0 }
+            assert across.filter { p => p == RULED }.len() == marked && along.filter { p => p == RULED }.len() == marked
+            assert across.filter { p => p != PAPER }.len() == length
+        }
     }
 }

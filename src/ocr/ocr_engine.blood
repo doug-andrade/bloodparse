@@ -210,7 +210,7 @@ priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngi
         return OcrAnswer { order: j.order, read: try OcrEngine.recognize_last(move j.image, j.options, mut kept) }
     }
     let read = try OcrEngine.recognize_next(j.image, j.options, mut kept)
-    let is_unread = read is .Ok(all) && has_few_letters(all) && looks_written(j.image, all)
+    let is_unread = read is .Ok(all) && has_few_letters(all) && looks_written(mut j.image, all)
     OcrAnswer { order: j.order, read, looks_written: is_unread }
 }
 
