@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+      - run: test -x /usr/lib/llvm-18/bin/ld.lld && echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # clang, lld and llvm-ar are on the runners already
       - run: scripts/setup.sh --wasm
       - run: scripts/build_wasm.sh
       - run: node --test packages/wasm/package.test.mjs

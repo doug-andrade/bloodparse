@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
-      - run: sudo apt-get update && sudo apt-get install -y lld
+      - run: test -x /usr/lib/llvm-18/bin/ld.lld && echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH" # its lld is on the runners already
       - run: scripts/build_release.sh # the program as it goes into the packages
       - run: python3 scripts/compare.py
       - run: python3 scripts/compare_blocks.py
