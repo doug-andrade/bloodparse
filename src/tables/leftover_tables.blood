@@ -54,6 +54,12 @@ const LEAST_RUNNING_LINES: u64 = 20
 const LEAST_SIDE_LINES: u64 = 4
 /// The same if the text goes over several columns.
 const LEAST_WIDE_SIDE_LINES: u64 = 6
+/// How much the spaces of a justified line may differ, in heights of the letters.
+const EVEN_SPACE: f32 = 0.15
+/// How wide such a space is at most.
+const MOST_STRETCHED: f32 = 4.0
+/// How many drawn lines frame a table.
+const LEAST_FRAME_LINES: u64 = 3
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
@@ -149,6 +155,23 @@ priv fn stand_apart(lines: Vec<Vec<TextPiece>>, s: LineStretch, x: f32, high: f3
         if (p.right - left_end).abs() < 0.3 * high { left += 1 } else if (p.right - right_end).abs() < 0.3 * high { right += 1 }
     } } }
     4 * left > n && 4 * right > n
+}
+
+/// Whether drawn lines, equally long, frame a table in one column of a page, and what else was read stands beside it in the other.
+priv fn is_ruled_beside(page: WholePage, r: TextReading, x: f32, high: f32) -> bool {
+    let box = box_of_words(page.words, r.words)
+    let near = page.rules.filter { l => l.at > box.top - high && l.at < box.bottom + high }
+    if box.left > x || box.right < x || (near.any { l => l.from < x && l.to > x }) { return false }
+    for a in near {
+        if a.to - a.from < 10.0 * high { continue }
+        let same = near.filter { l => (l.from - a.from).abs() < 1.0 && (l.to - a.to).abs() < 1.0 }
+        // columns that are each underlined are one table
+        if same.len() < LEAST_FRAME_LINES || (same.any { l => near.any { o => (o.at - l.at).abs() < 1.0 && (o.to < l.from || o.from > l.to) } }) { continue }
+        let (top, bottom) = (same.fold(a.at) { m, l => m.min(l.at) }, same.fold(a.at) { m, l => m.max(l.at) })
+        let own = r.words.filter { w => mid_of(page.words[w]) > top && mid_of(page.words[w]) < bottom && (page.words[w].x < x) == (a.from < x) }
+        if own.len() > 5 && own.all({ w => page.words[w].x > a.from - high && page.words[w].right < a.to + high }) { return true }
+    }
+    false
 }
 
 priv fn step_below(lines: Vec<Vec<TextPiece>>, k: u64) -> f32 { lines[k + 1][0].mid - lines[k][0].mid }
@@ -290,8 +313,10 @@ priv fn has_marks(rows: Vec<Vec<Cell>>, c: u64) -> bool {
     own > 3 && short * 10 >= own * 7 && signs * 2 >= short && 2 * words >= 5 * (rows.count { row => !is_blank(row[c + 1].text) })
 }
 
-/// Whether the first of two columns has the marks or numbers of a list.
+/// Whether the first of two columns has the marks or numbers of a list. A number beside a number is none.
 priv fn is_marked_list(rows: Vec<Vec<Cell>>) -> bool {
+    // few rows may be what stands beside a chart
+    if rows.len() > LEFT_FEW_ROWS && 2 * rows.count({ row => !is_blank(row[0].text) && is_plain_figure(trim_both(row[1].text)) }) > rows.len() { return false }
     let marked = rows.count { row => is_blank(row[0].text) || is_bullet_mark(row[0].text) || is_clause_number(row[0].text) || is_clause_letter(row[0].text) || is_list_letter(row[0].text) }
     marked * 2 >= rows.len()
 }
@@ -386,6 +411,39 @@ priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     // few rows of long texts are a table only where they fit nearly without a cost
     if words >= 5.5 && ((line_cost > MOST_WORDY_COST && (ends < 8 || share > 0.1)) || (share >= 0.2 && 4 * small > cells)) { return true }
     (words >= 4.5 && ends > 3 && share + 0.25 * line_cost >= 0.34) || (words >= 3.1 && ends > 4 && share >= 0.45) || (words >= 3.0 && 2 * small >= cells && line_cost >= 0.5)
+}
+
+/// Whether the columns are only the spaces of justified lines, which are stretched until each line is full. All spaces of such a line are
+/// equally wide. In a table they depend on how long the words are, as the cells start or end below each other.
+priv fn is_stretched_text(page: WholePage, r: TextReading) -> bool {
+    // how many spaces between two cells there are, and how many of them are as wide as the next space in the line
+    let (all, even) = (0u64, 0u64)
+    for row in r.rows {
+        // the words with the cells that they are in, by line
+        let lines: Vec<(f32, Vec<(u64, u64)>)> = []
+        for n in 0..row.len() { for l in row[n].lines { for w in l {
+            let mid = mid_of(page.words[w])
+            if lines.find_index({ o => (o.0 - mid).abs() < 0.4 * r.high }) is .Some(k) { lines[k].1.push((w, n)) } else { lines.push((mid, [(w, n)])) }
+        } } }
+        for l in mut lines {
+            l.1.sort_by { a, b => total_cmp(page.words[a.0].x, page.words[b.0].x) }
+            let gaps = Vec.from_fn(l.1.len() - 1) { k => page.words[l.1[k + 1].0].x - page.words[l.1[k].0].right }
+            for k in 0..gaps.len() {
+                if l.1[k].1 == l.1[k + 1].1 { continue }
+                all += 1
+                let (a, b): (view PageWord, view PageWord) = (page.words[l.1[k].0], page.words[l.1[k + 1].0])
+                if is_plain_figure(a.text) || is_plain_figure(b.text) || !(starts_lowercase(a.text) || starts_lowercase(b.text)) { continue }
+                if gaps[k] < MOST_STRETCHED * r.high && ((k > 0 && are_even(page.words, l.1, gaps, k - 1, r.high)) || (k + 1 < gaps.len() && are_even(page.words, l.1, gaps, k, r.high))) { even += 1 }
+            }
+        }
+    }
+    all > 1 && 2 * even >= all
+}
+
+/// Whether the spaces `k` and `k + 1` of a line are equally wide, though the three words there aren't.
+priv fn are_even(words: Vec<PageWord>, line: Vec<(u64, u64)>, gaps: Vec<f32>, k: u64, high: f32) -> bool {
+    let wide = Vec.from_fn(3) { n => words[line[k + n].0].right - words[line[k + n].0].x }
+    (gaps[k] - gaps[k + 1]).abs() < EVEN_SPACE * high && ((wide[0] - wide[1]).abs() > 2.0 * EVEN_SPACE * high || (wide[1] - wide[2]).abs() > 2.0 * EVEN_SPACE * high)
 }
 
 /// Whether the first or last columns, one or more, are running text beside something else, such as a chart.
@@ -516,7 +574,7 @@ priv fn is_whole_table(page: WholePage, r: TextReading, rows: Vec<Vec<Cell>>, le
     // tables or charts beside each other, with a caption for each
     if (r.rows.any { row => row.count({ c => is_caption_cell(page, c) }) > 1 }) { return false }
     if r.columns < least_columns || full < (if r.columns == 2 { 3 } else { 2 }) || is_too_dear(r) { return false }
-    if 2 * full < r.rows.len() || takes_text(r) || cuts_text(page, r) || parts_numbers(page, r) || joins_amounts(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
+    if 2 * full < r.rows.len() || takes_text(r) || is_stretched_text(page, r) || cuts_text(page, r) || parts_numbers(page, r) || joins_amounts(page, r) || is_other_text(rows, r.columns, r.cost / r.lines.to_f32(), r.lines) { return false }
     let block: Block = .Table { header: .None, rows: rows.clone() }
     if table_block_is_prose(block) && is_columns_of_prose(block) { return false }
     true
@@ -725,6 +783,8 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             state.has_full_lines = false
         }
         let .Some(r) = read else { continue }
+        // the halves are read alone later
+        if gutter is .Some(x) && is_ruled_beside(state, r, x, high) { continue }
         if row_across(state, r) is .Some(k) && s.cuts < LEFT_MOST_CUTS {
             let mids: Vec<f32> = []
             for c in r.rows[k] { for l in c.lines { for w in l { mids.push(mid_of(page.words[w])) } } }

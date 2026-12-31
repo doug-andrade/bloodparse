@@ -354,3 +354,84 @@ test "numbers and long descriptions in two columns of a table are no text beside
     ])
     assert !has_text_beside(page, r)
 }
+
+test "words of justified lines that happen to stand below each other are no table" {
+    let (page, r) = reading_of(3, [
+        [(0, 0, 8.0, [(100.0, 60.0, 90.0, "these,")]), (1, 1, 8.0, [(100.0, 108.0, 116.0, "11")]), (2, 2, 8.0, [(100.0, 134.0, 160.0, "being")])]
+        [(0, 0, 8.0, [(109.0, 60.0, 82.0, "level,")]), (1, 1, 8.0, [(109.0, 104.0, 112.0, "of")]), (2, 2, 8.0, [(109.0, 134.2, 160.0, "those")])]
+        [(0, 0, 8.0, [(118.0, 60.0, 78.0, "were")]), (1, 1, 8.0, [(118.0, 100.0, 113.0, "fed")]), (2, 2, 8.0, [(118.0, 135.0, 160.0, "daily")])]
+    ])
+    assert is_stretched_text(page, r)
+}
+
+test "words of a table that start below each other are no justified lines, nor are equal words with equal spaces" {
+    let (page, r) = reading_of(3, [
+        [(0, 0, 8.0, [(100.0, 60.0, 90.0, "oak")]), (1, 1, 8.0, [(100.0, 108.0, 116.0, "of")]), (2, 2, 8.0, [(100.0, 140.0, 160.0, "brown")])]
+        [(0, 0, 8.0, [(109.0, 60.0, 78.0, "elm")]), (1, 1, 8.0, [(109.0, 108.0, 130.0, "little")]), (2, 2, 8.0, [(109.0, 140.0, 152.0, "red")])]
+        [(0, 0, 8.0, [(118.0, 60.0, 84.0, "birch")]), (1, 1, 8.0, [(118.0, 108.0, 122.0, "tall")]), (2, 2, 8.0, [(118.0, 140.0, 164.0, "white")])]
+    ])
+    assert !is_stretched_text(page, r)
+    let (page, r) = reading_of(3, [
+        [(0, 0, 8.0, [(100.0, 60.0, 90.0, "conv3-64")]), (1, 1, 8.0, [(100.0, 105.0, 135.0, "conv3-64")]), (2, 2, 8.0, [(100.0, 150.0, 180.0, "conv3-64")])]
+        [(0, 0, 8.0, [(109.0, 60.0, 90.0, "maxpool8")]), (1, 1, 8.0, [(109.0, 105.0, 135.0, "maxpool8")]), (2, 2, 8.0, [(109.0, 150.0, 180.0, "maxpool8")])]
+    ])
+    assert !is_stretched_text(page, r)
+}
+
+test "many numbers beside numbers are a table and no list with numbers" {
+    assert leftover_rows([
+        (100.0, [("8", 72.0), ("90", 240.0)])
+        (112.0, [("6", 72.0), ("92", 240.0)])
+        (124.0, [("4", 72.0), ("95", 240.0)])
+        (136.0, [("3", 72.0), ("97", 240.0)])
+        (148.0, [("2", 72.0), ("100", 240.0)])
+        (160.0, [("1", 72.0), ("105", 240.0)])
+    ]) == [["8 | 90", "6 | 92", "4 | 95", "3 | 97", "2 | 100", "1 | 105"]]
+}
+
+priv fn placed_word(x: f32, right: f32, top: f32, bottom: f32, move text: str) -> PageWord {
+    PageWord { x, right, top, bottom, space: 2.0, text, is_value: false, is_bold: false, line: 0, span: 0, item: .None }
+}
+
+test "the raised number of a fraction stays with the rest of it" {
+    let words: Vec<PageWord> = [placed_word(60.0, 62.0, 99.5, 102.8, "1"), placed_word(62.0, 68.0, 100.0, 106.0, "⁄4"), placed_word(120.0, 126.0, 100.0, 106.0, "13")]
+    let page = WholePage { words, own: [0, 1, 2], space: 0.4, number_space: 0.35, lines: [], rules: [], down: [], looks: 0 }
+    assert pieces_of_words(page, [0, 1, 2]).map({ l => l.map { p => p.words.clone() } }) == [[[0, 1], [2]]]
+}
+
+priv fn frame(from: f32, to: f32) -> Vec<Rule> { [94.0f32, 107.0, 144.0].to_vec().map { at => Rule { at, from, to } } }
+
+/// A table with drawn lines in the left column of a page and the labels of a figure in the right one.
+priv fn table_beside_figure(move rules: Vec<Rule>) -> bool {
+    let (page, r) = reading_of(3, [
+        [(0, 0, 8.0, [(100.0, 72.0, 102.0, "model")]), (1, 1, 8.0, [(100.0, 180.0, 210.0, "error")]), (2, 2, 6.0, [(98.0, 340.0, 356.0, "64-d")])]
+        [(0, 0, 8.0, [(114.0, 72.0, 102.0, "plain")]), (1, 1, 8.0, [(114.0, 180.0, 210.0, "28.54")]), (2, 2, 6.0, [(111.0, 340.0, 356.0, "relu")])]
+        [(0, 0, 8.0, [(126.0, 72.0, 102.0, "small")]), (1, 1, 8.0, [(126.0, 180.0, 210.0, "25.03")]), (2, 2, 6.0, [(127.0, 340.0, 356.0, "relu")])]
+        [(0, 0, 8.0, [(138.0, 72.0, 102.0, "large")]), (1, 1, 8.0, [(138.0, 180.0, 210.0, "21.43")])]
+    ])
+    page.rules = rules
+    is_ruled_beside(page, r, 306.0, r.high)
+}
+
+test "a table between drawn lines that end with its column of the page doesn't take in the figure beside it" {
+    assert table_beside_figure(frame(70.0, 212.0))
+    // names with a line under each are one table, and so is one with a line over the whole page
+    let both = frame(70.0, 212.0)
+    both.append_move(frame(330.0, 370.0))
+    assert !table_beside_figure(both)
+    let crossed = frame(70.0, 212.0)
+    crossed.push(Rule { at: 120.0, from: 70.0, to: 370.0 })
+    assert !table_beside_figure(crossed)
+    // lines under the first column only
+    assert !table_beside_figure(frame(70.0, 160.0))
+}
+
+test "a narrow justified column makes no table" {
+    // spaces of 13 to 15 points in each line, as wide in one line as the next
+    assert leftover_rows([
+        (100.0, [("these,", 72.0), ("11", 117.0), ("being", 142.0), ("fed", 182.0), ("at", 212.0), ("the", 237.0), ("5", 267.0), ("percent", 287.0)])
+        (111.0, [("level,", 72.0), ("16", 117.0), ("being", 142.0), ("fed", 182.0), ("at", 212.0), ("the", 237.0), ("2", 267.0), ("percent", 287.0)])
+        (122.0, [("level,", 72.0), ("11", 117.0), ("being", 142.0), ("fed", 182.0), ("at", 212.0), ("the", 237.0), ("1", 267.0), ("percent", 287.0)])
+        (133.0, [("level,", 72.0), ("and", 116.0), ("the", 145.0), ("rest", 174.0), ("fed", 208.0), ("nothing", 237.0), ("at", 286.0), ("all.", 311.0)])
+    ]) == []
+}

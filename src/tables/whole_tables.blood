@@ -208,11 +208,20 @@ priv fn usual_spaces(words: Vec<PageWord>, own: Vec<u64>) -> (f32, f32) {
 
 /// The words `own` as pieces by line, from the top and the left.
 priv fn pieces_of_words(page: WholePage, own: Vec<u64>) -> Vec<Vec<TextPiece>> {
-    let sorted = own.clone()
-    sorted.sort_by { a, b => total_cmp(mid_of(page.words[a]), mid_of(page.words[b])) }
+    // the upper number of a fraction stands higher than the rest of it
+    let upper: Vec<(u64, f32)> = []
+    for w in own { if w > 0 && page.words[w].text.starts_with("⁄") {
+        let (a, b): (view PageWord, view PageWord) = (page.words[w - 1], page.words[w])
+        let high = b.bottom - b.top
+        if (b.x - a.right).abs() < 0.3 * high && (mid_of(a) - mid_of(b)).abs() < high && has_digit(a.text) { upper.push((w - 1, mid_of(b))) }
+    } }
+    let sorted = own.map { w => (w, mid_of(page.words[w])) }
+    for u in upper { if sorted.find_index({ s => s.0 == u.0 }) is .Some(k) { sorted[k].1 = u.1 } }
+    sorted.sort_by { a, b => total_cmp(a.1, b.1) }
     let lines: Vec<(f32, f32, Vec<u64>)> = []
-    for w in sorted {
-        let (mid, high) = (mid_of(page.words[w]), page.words[w].bottom - page.words[w].top)
+    for s in sorted {
+        let (w, mid) = s
+        let high = page.words[w].bottom - page.words[w].top
         let at: Option<u64> = .None
         for back in 1..=std.num.min(lines.len(), 6) {
             let k = lines.len() - back
