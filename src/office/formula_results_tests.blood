@@ -1,0 +1,304 @@
+/// Formulas in small workbooks made up here. What they expect was compared with LibreOffice, and with what Excel
+/// documents and saves.
+namespace bloodparse;
+
+/// The cells that the formulas below use: numbers in A, texts in B, other things in C, formats in D.
+priv const HELD_ROWS: str = """
+    <row r="1"><c r="A1"><v>1.5</v></c><c r="B1" t="str"><v>apple</v></c><c r="C1" t="b"><v>1</v></c><c r="D1" s="1"><v>0.5</v></c></row>
+    <row r="2"><c r="A2"><v>2</v></c><c r="B2" t="s"><v>0</v></c><c r="C2" t="e"><v>#N/A</v></c><c r="D2" s="2"><v>12.5</v></c></row>
+    <row r="3"><c r="A3"><v>3</v></c><c r="B3" t="str"><v>APPLE</v></c><c r="C3" t="str"><v>5</v></c><c r="D3" s="3"><v>45000</v></c></row>
+    <row r="4"><c r="A4"><v>-4</v></c><c r="B4" t="inlineStr"><is><t>x|y</t></is></c><c r="D4" s="4"><v>1234.5</v></c></row>
+    <row r="5"><c r="A5"><v>10</v></c><c r="B5" t="str"><v>Zürich</v></c><c r="C5" t="e"><v>#REF!</v></c></row>
+    <row r="6"><c r="A6"><f>A5*2</f><v>7</v></c><c r="B6" t="s"><v>1</v></c><c r="C6" t="e"><v>#DIV/0!</v></c></row>
+    """
+priv const HELD_STYLES: str = """
+    <styleSheet><numFmts><numFmt numFmtId="164" formatCode="&quot;$$&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd"/><numFmt numFmtId="166" formatCode="0;-0;;&quot;t:&quot;@"/><numFmt numFmtId="167" formatCode=";;;"/></numFmts>
+    <cellXfs><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="4"/><xf numFmtId="49"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs></styleSheet>
+    """
+priv const HELD_STRINGS: str = "<sst><si><t>pear</t></si><si><t xml:space='preserve'> two  words </t></si></sst>"
+
+priv fn escaped(formula: str) -> str { formula.replace("&", "&amp;").replace("<", "&lt;") }
+
+/// What stands in rows 11 and on of column A, where each formula is in a row of its own, or "?" for each if they are refused.
+priv fn results_of(formulas: [str], style: u64) -> Vec<str> {
+    let rows = HELD_ROWS.clone()
+    for i in 0..formulas.len() { rows.push("<row r='${i + 11}'><c r='A${i + 11}' s='$style'><f>${escaped(formulas[i])}</f><v></v></c></row>") }
+    let second = "<worksheet><sheetData><row r='1'><c r='A1'><v>100</v></c><c r='B1'><f>A1+1</f></c></row></sheetData></worksheet>"
+    let d = made_workbook("<sheetData>$rows</sheetData>", [
+        ("xl/workbook.xml", "$BOOK_START<sheet name='One' r:id='s1'/><sheet name=\"It's 2\" state='hidden' r:id='s2'/></sheets></workbook>")
+        ("xl/worksheets/sheet2.xml", second), ("xl/styles.xml", HELD_STYLES), ("xl/sharedStrings.xml", HELD_STRINGS)
+    ])
+    let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions { markdown: false })
+    let .Ok(doc) = r else { return ["unreadable"] }
+    if doc.unsaved > 0 { return Vec.filled(formulas.len(), "?") }
+    let lines = doc.pages[0].content.split("\n")
+    // the name, an empty line, six rows, an empty line
+    let out: Vec<str> = []
+    for i in 0..formulas.len() { out.push(if i + 9 < lines.len() { lines[i + 9].clone() } else { "" }) }
+    out
+}
+
+priv fn result_of(formula: str) -> str { results_of([formula.clone()], 0)[0].clone() }
+priv fn result_as(formula: str, style: u64) -> str { results_of([formula.clone()], style)[0].clone() }
+
+/// Fails with the formula and what it gave, for lines such as "1+1 -> 2".
+priv fn check_lines(lines: [str]) {
+    let formulas: Vec<str> = []
+    let wanted: Vec<str> = []
+    for l in lines {
+        let parts = l.split(" -> ")
+        formulas.push(parts[0].clone())
+        wanted.push(parts[1].clone())
+    }
+    let got = results_of(formulas, 0)
+    let told: Vec<str> = []
+    for i in 0..lines.len() { told.push("${formulas[i]} -> ${if i < got.len() { got[i].clone() } else { "" }}") }
+    assert told == lines.to_vec()
+}
+
+/// Each of them alone sends the workbook to LibreOffice.
+priv fn check_refused(formulas: [str]) {
+    let understood: Vec<str> = []
+    for f in formulas { if result_of(f) != "?" { understood.push(f.clone()) } }
+    let none: Vec<str> = []
+    assert understood == none
+}
+
+test "operators and what comes first" {
+    check_lines([
+        "1+2*3 -> 7", "(1+2)*3 -> 9", "-2^2 -> 4", "0-2^2 -> -4", "2^3^2 -> 64", "2^-1 -> 0.5", "10-2-3 -> 5", "12/2/3 -> 2", "2*50% -> 1", "- - 3 -> 3", "+A1 -> 1.5"
+        "1&2+3 -> 15", "1+1=2 -> TRUE", "\"a\"&\"b\"=\"AB\" -> TRUE", "A1>=1.5 -> TRUE", "A1<>1.5 -> FALSE", "2<3 -> TRUE", ".5+1.5E1 -> 15.5", " 1 +\n1 -> 2"
+    ])
+}
+
+test "cells and sheets" {
+    check_lines(["A2 -> 2", "$$A$$2+A$$3 -> 5", "A9 -> 0", "A9&\"x\" -> x", "A9=\"\" -> TRUE", "B1 -> apple", "C1 -> TRUE", "C2 -> #N/A", "A6 -> 7", "'It''s 2'!A1 -> 100", "'it''s 2'!B1*2 -> 202", "A12+A2 -> 7", "D4*2 -> 2469"])
+}
+
+test "numbers and texts turn into each other" {
+    check_lines(["\"5\"+1 -> 6", "C3*2 -> 10", "\"-1.5\"+0 -> -1.5", "B1+1 -> #VALUE!", "\"\"+1 -> #VALUE!", "1/3&\"\" -> 0.333333333333333", "A1&B1 -> 1.5apple", "\"say \"\"hi\"\"\" -> say \"hi\"", "B1>5 -> TRUE"])
+    check_refused(["\"1,000\"+1", "\"2024-01-01\"+1", "\" 5\"+1", "\"5%\"+1", "\"true\"+1", "C1&\"\"", "10^15&\"\"", "0.00001&\"\"", "D1&\"\""])
+}
+
+test "sums and counts" {
+    check_lines([
+        "SUM(A1:A5) -> 12.5", "SUM(A1:A5,10,A2) -> 24.5", "sum('It''s 2'!A:B) -> 201", "SUM(A1:B5) -> 12.5", "SUM(C3) -> 0", "AVERAGE(A1:A5) -> 2.5", "MIN(A1:A5) -> -4", "MAX(A1:A5,11) -> 11", "MIN(B1:B2) -> 0", "AVERAGE(B1:B2) -> #DIV/0!"
+        "COUNT(A1:B6) -> 6", "COUNTA(A1:C4) -> 11", "SUM(C2) -> #N/A", "SUM(A1:A3)/SUM(A1:A5) -> 0.52", "SUM(0.1,0.2) -> 0.3"
+    ])
+    // Excel adds one number after the other, and keeps what that loses, also from one range to the next
+    check_lines(["SUM(1000.1,0.3,-1000) -> 0.399999999999977", "1000.1+0 -> 1000.1", "0.3+0 -> 0.3", "-1000+0 -> -1000", "0.1+0 -> 0.1", "SUM(A12:A14) -> 0.399999999999977", "SUM(A15,A12:A14) -> 0.5", "AVERAGE(A12:A14) -> 0.133333333333326"])
+    // TRUE counts for LibreOffice only, and of two errors each gives another
+    check_refused(["SUM(C1)", "COUNT(A1:C1)", "SUM(C2:C6)", "SUM(TRUE)", "SUM(\"5\")", "SUM(0.1,0.2,-0.3)", "SUM(-0.9,-0.1,0.7,0.3)", "0.1+0.2-0.3", "ROUND(0.1+0.2-0.3,2)", "SUMPRODUCT(B1:B1,A1:A1)", "SUM((A1:A2,A3))"])
+}
+
+test "sums over some cells" {
+    check_lines([
+        "COUNTIF(A1:A5,\">1.5\") -> 3", "COUNTIF(A1:A5,2) -> 1", "COUNTIF(A1:A5,\"<>2\") -> 4", "COUNTIF(B1:B5,\"Apple\") -> 2", "COUNTIF(B1:B4,\"<>apple\") -> 2", "SUMIF(B1:B4,B1,A1:A4) -> 4.5"
+        "SUMIF(A1:A5,\"<=\"&A2) -> -0.5", "SUMPRODUCT(A1:A3,A1:A3) -> 15.25", "SUMPRODUCT(A1:A2,B1:B2) -> 0", "SUMPRODUCT(A1:A5) -> 12.5"
+    ])
+    check_refused([
+        "COUNTIF(B1:B4,\"a*\")", "COUNTIF(C3:C3,5)", "COUNTIF(A1:A9,\"<>2\")", "COUNTIF(B1:B4,\"\")", "COUNTIF(B1:B4,\"May 3\")", "COUNTIF(C1:C3,\"x\")", "SUMIF(B1:B4,\"apple\",A1:A3)"
+        "COUNTIF(B1:B4,B1&\"${std.text.join(Vec.filled(251, "x"), "")}\")", "SUMPRODUCT(A1:A3,A1:A2)", "SUMPRODUCT((A1:A3>1)*A1:A3)", "COUNTIF(B1:B5,\"é\")"
+    ])
+}
+
+test "rounding" {
+    check_lines([
+        "ROUND(1.005,2) -> 1.01", "ROUND(-2.5,0) -> -3", "ROUND(1234.5,-2) -> 1200", "ROUND(0.37*50*0.19,2) -> 3.52", "ROUND(B1,1) -> #VALUE!", "ABS(-3.5) -> 3.5"
+        "INT(-1.5) -> -2", "INT(7) -> 7", "MOD(7,3) -> 1", "MOD(-7,3) -> 2", "MOD(7,-3) -> -2", "MOD(5.5,2) -> 1.5", "MOD(5,0) -> #DIV/0!", "MOD(6,3) -> 0"
+    ])
+    check_refused(["INT(2.9999999999999996)", "MOD(0.3,0.1)", "MOD(10^12,7)", "ROUND(1,1.5)", "ROUND(1,)"])
+}
+
+test "conditions" {
+    check_lines([
+        "IF(A1>1,\"yes\",\"no\") -> yes", "IF(A1>2,1) -> FALSE", "IF(0,1/0,5) -> 5", "IF(C2,1,2) -> #N/A", "IFERROR(1/0,\"none\") -> none", "IFERROR(A2,0) -> 2", "AND(A1>1,A2) -> TRUE"
+        "OR(FALSE,0) -> FALSE", "NOT(A1>1) -> FALSE", "AND(A1:A5) -> TRUE", "OR(C1,FALSE) -> TRUE", "(A1>1)*5 -> 5", "AND(TRUE,1/0) -> #DIV/0!"
+    ])
+    check_refused(["IF(B1,1,2)", "AND(B1)", "OR(A1:B2)", "IF(A1>1,,2)", "C1=1", "C1>FALSE", "B1<B2", "B5=\"ZÜRICH\"", "--(A1>1)"])
+}
+
+test "functions for texts" {
+    check_lines([
+        "LEFT(B1,2)&RIGHT(B1,2) -> aple", "LEFT(B1) -> a", "MID(B1,2,3) -> ppl", "MID(B1,4,9) -> le", "LEN(B5) -> 6", "LEFT(B5,2) -> Zü", "RIGHT(B5,5) -> ürich", "LEN(B6) -> 12", "TRIM(B6)&\".\" -> two words."
+        "UPPER(B1)&LOWER(B3) -> APPLEapple", "CONCATENATE(B1,\"-\",A2) -> apple-2", "_xlfn.CONCAT(A9,\"x\") -> x", "LEN(1.5) -> 3", "LEN(MID(B1,9,1)) -> 0", "B4&\"|\" -> x|y|"
+    ])
+    check_refused(["UPPER(B5)", "LEFT(B1,-1)", "LEFT(B1,1.5)", "MID(B1,0,1)", "CONCAT(B1,1)", "_xlfn.CONCAT(B1:B2)", "LEN(\"😀\")"])
+}
+
+test "looking values up" {
+    check_lines([
+        "VLOOKUP(3,A1:B5,2,0) -> APPLE", "VLOOKUP(\"plum\",B1:D4,3,FALSE) -> #N/A", "MATCH(\"pear\",B1:B5,0) -> 2", "MATCH(-4,A1:A5,0) -> 4"
+        "INDEX(A1:A5,3) -> 3", "INDEX(A1:B5,2,2) -> pear", "INDEX(A1:B1,2) -> apple", "INDEX(A1:A5,MATCH(\"APPLE\",B1:B5,0)) -> 1.5", "INDEX(A1:A5,MATCH(\"plum\",B1:B5,0)) -> #N/A"
+    ])
+    // the price is in dollars, which LibreOffice would show
+    check_refused(["VLOOKUP(\"pear\",B1:D4,3,FALSE)", "VLOOKUP(3,A1:B5,2)", "VLOOKUP(3,A1:B5,2,TRUE)", "VLOOKUP(\"p*\",B1:C4,1,FALSE)", "MATCH(3,A1:A5)", "MATCH(3,A1:B5,0)", "MATCH(1/0,A1:B5,0)", "VLOOKUP(1/0,A1:B5,3,0)", "INDEX(A1:B5,1/0)", "INDEX(A1:A5,9)", "INDEX(C1:C4,4)", "VLOOKUP(2,A1:B2,3,0)", "VLOOKUP(\"apple\",B1:C1,2,0)", "INDEX(A1:B5,2)"])
+    assert result_as("VLOOKUP(\"pear\",B1:D4,3,FALSE)", 2) == "$$12.50"
+}
+
+test "errors" {
+    check_lines(["1/0 -> #DIV/0!", "1/0+1 -> #DIV/0!", "C2&\"x\" -> #N/A", "-B1 -> #VALUE!", "C2=1 -> #N/A"])
+    check_refused(["C2+C6", "C5", "C5+1", "IFERROR(C5,0)", "#REF!+1", "0^0", "(-8)^(1/3)", "10^400", "SUM(C2,C6)"])
+}
+
+test "results in the format of their cell" {
+    assert result_as("A1*1000", 4) == "1,500.00" && result_as("A1", 1) == "150%" && result_as("D3+30", 3) == "2023-04-14" && result_as("B1", 4) == "apple" && result_as("1/0", 4) == "#DIV/0!"
+    assert result_as("D2*2", 2) == "$$25.00" && result_as("D1+D2", 4) == "13.00" && result_of("COUNT(D1:D4)") == "4" && result_of("D1*2") == "?"
+    // half a percent is left to round, or a half that the binary number doesn't quite have
+    assert result_as("0.125*1", 1) == "?" && result_as("0.126*1", 1) == "13%" && result_as("1.005*1", 4) == "1.01" && result_as("D3+0.5", 3) == "?" && result_as("10^11+0.3", 4) == "?" && result_as("10^15", 4) == "?" && result_of("-10^15") == "?" && result_of("10^14") == "100000000000000"
+    // a format that LibreOffice takes over from other cells, TRUE as a number, a text cell, and days before March 1900
+    assert result_of("D1") == "?" && result_of("D3+1") == "?" && result_of("SUM(D1:D2)") == "?" && result_of("5%") == "?" && result_of("+D4") == "?" && result_of("IF(TRUE,D4)") == "?" && result_of("-D4") == "-1234.5" && result_as("A1>1", 4) == "?" && result_as("A1", 5) == "?" && result_as("A1", 3) == "?"
+}
+
+test "a format for texts holds for results too" {
+    assert result_as("B1&\"!\"", 6) == "t:apple!" && result_as("A2", 6) == "2" && result_as("B1&\"!\"", 7) == "" && result_as("B1", 0) == "apple"
+}
+
+test "the 0 of a formula for an empty cell" {
+    // for LibreOffice such a cell is still empty
+    assert results_of(["A9", "A11+1", "SUM(A11,2)"], 0) == ["0", "1", "2"]
+    for f in ["A11=\"\"", "A11=0", "A11&\"x\"", "LEN(A11)", "COUNTIF(A11:A11,0)", "MATCH(0,A11:A11,0)", "IF(TRUE,A11)=0", "IFERROR(A9,1)", "VLOOKUP(A11,A1:B5,2,0)"] { assert results_of(["A9", f.clone()], 0) == ["?", "?"] }
+}
+
+test "the formats of empty cells and of texts" {
+    // in dollars, and with two decimals
+    assert unsaved_beside("<c r='A1' s='2'/>", "A1+5") == .Some(0) && unsaved_beside("<c r='A1' s='4'/>", "SUM(A1:A2)") == .Some(0) && unsaved_beside("<c r='A1' s='2'/>", "COUNTA(A1:A2)") == .Some(0)
+    for (cell, formula) in [("<c r='A1' s='2'/>", "A1"), ("<c r='A1' s='4'/>", "A1"), ("<c r='A1' s='2'/>", "SUM(A1:A2)"), ("<c r='A1' s='2' t='str'><v>x</v></c>", "SUM(A1:A2)")] { assert unsaved_beside(cell, formula) == .Some(1) }
+    // of whole rows and columns
+    let cells = "<sheetData><row r='1'><c r='A1'><f>1+1</f></c></row></sheetData>"
+    assert unsaved_in(made_workbook("<cols><col min='2' max='2' style='0'/></cols>$cells", [("xl/styles.xml", HELD_STYLES)])) == .Some(0)
+    assert unsaved_in(made_workbook("<cols><col min='2' max='2' style='2'/></cols>$cells", [("xl/styles.xml", HELD_STYLES)])) == .Some(1)
+    assert unsaved_in(made_workbook(cells.replace("<row", "<row s='2'"), [("xl/styles.xml", HELD_STYLES)])) == .Some(1)
+    // of all cells
+    assert unsaved_in(made_workbook(cells, [("xl/styles.xml", HELD_STYLES.replace("<cellXfs>", "<cellXfs><xf numFmtId='9'/>"))])) == .Some(1)
+}
+
+priv fn unsaved_beside(cell: str, formula: str) -> Option<u64> {
+    unsaved_in(made_workbook("<sheetData><row r='1'>$cell<c r='B1'><f>$formula</f></c></row></sheetData>", [("xl/styles.xml", HELD_STYLES)]))
+}
+
+test "where the 15 digits that Excel keeps matter" {
+    check_lines(["\"123456789.012345\"+0 -> 123456789.012345", "ROUND(1.255*100,1) -> 125.5", "ROUND(1.5*0.19,2) -> 0.29"])
+    // 0.99999537037037045, whose shortest text ends in 705, and 0.0669000860837423
+    check_lines(["86399.6/86400 -> 0.99999537037037", "43259.96/86400 -> 0.500693981481481", "4/3 -> 1.33333333333333", "2/3 -> 0.666666666666667"])
+    // squared again and again, as Excel does: 34741877.3576745 in a real workbook, and 34741877.3568563 in other ways
+    check_lines(["1.1^10 -> 2.5937424601", "2^-3 -> 0.125", "(-2)^3 -> -8", "9^0.5 -> 3", "((1-0.0000012)^80001-0.9)*10^12 -> 8462873579.71831"])
+    // 501.49999999999994, and results too small for a number
+    check_refused(["ROUND(5.015*100,0)", "0.12345678901234567", "\"1234567890123456\"+0", "2^-5000", "10^-200*10^-200", "NOT(\"1\")"])
+}
+
+test "a formula shows a stored number as its own cell does" {
+    // just under 0.7030407620656315, and just over 0.7141294836112025
+    for (n, shown) in [("0.7030407620656315", "0.703040762065631"), ("0.70304076206563149", "0.703040762065631"), ("0.7141294836112025", "0.714129483611203")] {
+        let d = made_workbook("<sheetData><row r='1'><c r='A1'><v>$n</v></c><c r='B1'><f>A1</f></c></row></sheetData>", [])
+        let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions { markdown: false })
+        assert r is .Ok(doc) && doc.unsaved == 0 && doc.pages[0].content.contains("$shown") && doc.pages[0].content.split(shown).len() == 3
+    }
+}
+
+test "dates that count from 1904" {
+    let book = ("xl/workbook.xml", "$BOOK_START<sheet name='One' r:id='s1'/></sheets></workbook>".replace("<sheets>", "<workbookPr date1904='1'/><sheets>"))
+    let d = made_workbook("<sheetData><row r='1'><c r='A1'><v>43538</v></c><c r='B1' s='3'><f>A1+1</f></c></row></sheetData>", [book, ("xl/styles.xml", HELD_STYLES)])
+    let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions { markdown: false })
+    let text = if r is .Ok(doc) { doc.pages[0].content.clone() } else { "" }
+    assert text.contains("2023-03-16")
+}
+
+priv fn sheet_shown(cells: str) -> str {
+    let r: Result<OfficeDocument, OfficeError> = try read_office(made_workbook("<sheetData>$cells</sheetData>", []), OfficeOptions { markdown: false })
+    if r is .Ok(doc) { doc.pages[0].content.clone() } else { "" }
+}
+
+test "values looked up in a table are those found one by one" {
+    // the first of equal ones, texts whatever the size of their letters, numbers and texts apart
+    let cells = std.bytes.Bytes.new()
+    let keys = ["b", "7", "a", "B", "7", "'7", "12", "a", "c"]
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let text = !std.text.is_ascii_digit(std.bytes.of_str(k)[0])
+        cells.push_str("<row r='${i + 1}'><c r='A${i + 1}'${if text { " t='str'" } else { "" }}><v>${k.replace("'", "")}</v></c><c r='B${i + 1}'><f>MATCH(A${i + 1},A$$1:A$$9,0)</f></c></row>")
+    }
+    let all = std.text.from_utf8_lossy(cells)
+    // the text 7 may be a number for others
+    assert sheet_shown(all).contains("=MATCH")
+    let found: Vec<str> = []
+    for l in sheet_shown(all.replace("MATCH(A6", "MATCH(\"none\"")).trim_end().split("\n")[2..] { found.push(l.split("\t")[1].clone()) }
+    assert found == ["1", "2", "3", "1", "2", "#N/A", "7", "3", "9"]
+    // one that isn't simple is gone through as before: nearly equal numbers
+    assert sheet_shown("<row r='1'><c r='A1'><v>0.3</v></c><c r='B1'><f>MATCH(1,A$$1:A$$2,0)</f></c><c r='C1'><f>MATCH(0.30000000000000004,A$$1:A$$2,0)</f></c></row><row r='2'><c r='A2'><v>1</v></c></row>").contains("=MATCH")
+}
+
+test "characters that XML can't hold" {
+    assert unsaved_with("<row r='1'><c r='A1' t='str'><v>a_x000D_b</v></c><c r='B1'><f>LEN(A1)</f></c></row>") == .Some(1)
+    assert unsaved_with("<row r='1'><c r='A1' t='str'><v>a_x00</v></c><c r='B1'><f>LEN(A1)</f></c></row>") == .Some(0)
+}
+
+test "what LibreOffice has to work out" {
+    check_refused([
+        "TODAY()", "NOW()", "SQRT(4)", "Tax*2", "[1]Sheet1!A1", "Missing!A1", "A1:A3", "A1:A3*2", "{1,2}", "SUM(1:2)", "A1 A2", "1+", "(1", "SUM(A1:A2", "", "SUM()", "A1048577", "XFE1", "A0", "\"open", "1 2", "One!One!A1", "A3:A1", "1:2", "Table1[a]"
+        "ROUND(1)", "A1#", "1..2", "@A1", "A1:B", "$$A$$$$1"
+    ])
+    // one of them is enough, also on a hidden sheet
+    assert results_of(["1+1", "TODAY()"], 0) == ["?", "?"]
+    let hidden = ("xl/worksheets/sheet2.xml", "<worksheet><sheetData><row><c><f>NOW()</f></c></row></sheetData></worksheet>")
+    let book = ("xl/workbook.xml", "$BOOK_START<sheet name='One' r:id='s1'/><sheet name='Two' state='hidden' r:id='s2'/></sheets></workbook>")
+    assert unsaved_in(made_workbook("<sheetData><row><c><f>1+1</f></c></row></sheetData>", [book, hidden])) == .Some(1)
+}
+
+priv fn unsaved_in(d: [u8]) -> Option<u64> {
+    let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions {})
+    if r is .Ok(doc) { .Some(doc.unsaved) } else { .None }
+}
+priv fn unsaved_with(cells: str) -> Option<u64> { unsaved_in(made_workbook("<sheetData>$cells</sheetData>", [])) }
+
+test "formulas of other kinds, and cells that aren't clear" {
+    let sum = "<c r='B1'><f>A1+1</f></c>"
+    assert unsaved_with("<row r='1'><c r='A1'><v>1</v></c>$sum</row>") == .Some(0)
+    for cell in ["<c r='A1'><f t='shared' si='0' ref='A1:A2'>1+1</f></c>", "<c r='A1'><f t='array' ref='A1'>1+1</f></c>", "<c r='A1'><f/></c>", "<c r='A1' t='d'><v>2024-01-01</v></c>", "<c r='A1' t='str'><v></v></c>", "<c r='A1'><v>1e999</v></c>"] {
+        assert unsaved_with("<row r='1'>$cell$sum</row>") != .Some(0)
+    }
+    // cells out of order, and two at one place
+    assert unsaved_with("<row r='2'><c r='A2'><v>1</v></c></row><row r='1'>$sum</row>") == .Some(1)
+    assert unsaved_with("<row r='1'>$sum<c r='A1'><v>1</v></c></row>") == .Some(1) && unsaved_with("<row r='1'><c r='A1'><v>1</v></c><c r='A1'><v>2</v></c>$sum</row>") == .Some(1)
+    let rounds = "$BOOK_START<sheet name='One' r:id='s1'/></sheets><calcPr fullPrecision='0'/></workbook>"
+    assert unsaved_in(made_workbook("<sheetData><row>$sum</row></sheetData>", [("xl/workbook.xml", rounds)])) == .Some(1)
+}
+
+test "formulas wait for each other in any order, but not in a circle" {
+    assert results_of(["A12*2", "A13+1", "A2"], 0) == ["6", "3", "2"]
+    assert results_of(["A12+1", "A13+1", "A11+1"], 0) == ["?", "?", "?"] && result_of("A11") == "?" && result_of("SUM(A1:A11)") == "?" && result_of("IF(TRUE,1,A11)") == "?"
+}
+
+/// Rows from 1 to `n`, each with a formula in A that `made` gives for its row.
+priv fn formula_column(n: u64, made: u64 -> str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 1..n + 1 { out.push_str("<row r='$i'><c r='A$i'><f>${made(i)}</f></c><c r='B$i'><v>1</v></c></row>") }
+    std.text.from_utf8_lossy(out)
+}
+
+test "long chains and running sums take time by their length only" {
+    // up and down: the second one waits for all others before it gives anything
+    assert unsaved_with(formula_column(20_000) { i => if i == 1 { "B1" } else { "A${i - 1}+B$i" } }) == .Some(0)
+    assert unsaved_with(formula_column(20_000) { i => if i == 20_000 { "B1" } else { "A${i + 1}+B$i" } }) == .Some(0)
+    assert unsaved_with(formula_column(10_000) { i => "SUM(B$$1:B$i)/SUM(B$$1:B$$10000)" }) == .Some(0)
+    // each waits for all above it, from the last one on
+    assert unsaved_with(formula_column(300) { i => if i == 300 { "1" } else { "COUNT(A${i + 1}:A300)" } }) == .Some(0)
+}
+
+test "all formulas together may look at so many cells, and make so much text" {
+    let w = FormulaWork { book: HeldBook {} }
+    w.spend(100_000_000)?
+    assert (try w.spend(1)).is_err()
+    for _ in 0..2048u64 { w.spend_text(32767)? }
+    assert (try w.spend_text(32767)).is_err() && (try FormulaWork.spend_text(mut FormulaWork { book: HeldBook {} }, 32768)).is_err()
+}
+
+test "formulas and texts made to do harm" {
+    let deep = std.text.join(Vec.filled(3000, "("), "")
+    let long = "1${std.text.join(Vec.filled(3000, "+1"), "")}"
+    let signs = "${std.text.join(Vec.filled(8000, "-"), "")}1"
+    check_refused([deep, "${deep}1${deep.replace("(", ")")}", long, signs, "1${std.text.join(Vec.filled(9000, "%"), "")}", "\"${std.text.join(Vec.filled(9000, "x"), "")}\""])
+    assert result_of("1${std.text.join(Vec.filled(150, "+1"), "")}") == "151"
+    // a text that doubles in each row
+    assert unsaved_with(formula_column(60) { i => if i == 1 { "\"x\"" } else { "A${i - 1}&A${i - 1}" } }) == .Some(60)
+}

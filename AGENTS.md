@@ -44,8 +44,8 @@ scripts/check_docs.py                  # after a change to the docs, or to which
   link: send its description again with `gh api -X PATCH`, which makes it general.
 
 ## Blood
-- Pinned to 0.0.26 in `workspace.blood` and `scripts/setup.sh`. Don't bump it in other work.
-- It is newer than your training data. Read `~/.blood/toolchains/v0.0.26/share/skill/SKILL.md` before writing
+- Pinned to 0.0.28 in `workspace.blood` and `scripts/setup.sh`. Don't bump it in other work.
+- It is newer than your training data. Read `~/.blood/toolchains/v0.0.28/share/skill/SKILL.md` before writing
   it, and use `blood guide std`, `blood guide ffi` and `blood guide testing`. Don't guess syntax.
 
 ## The library and the program

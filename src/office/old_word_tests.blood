@@ -1,0 +1,403 @@
+/// Small .doc files made up here.
+namespace bloodparse;
+
+/// What a made-up file has. Text is one row of characters: the document, then its notes and so on, as `lens` says.
+priv struct MadeDoc {
+    /// Text, and the changes to its look.
+    text: Vec<(str, Vec<u8>)> = []
+    /// For each paragraph, cell and row, in order: its style and the changes to it.
+    paragraphs: Vec<(u64, Vec<u8>)> = []
+    lens: Vec<u64> = []
+    /// Parts of the table stream, by their number in the head of the file.
+    parts: Vec<(u64, Vec<u8>)> = []
+    data: Vec<u8> = []
+    flags: u16 = 0x200
+    version: u16 = 193
+    /// The character where a second piece starts, whose change this is.
+    cut: Option<(u64, u16)> = .None
+}
+
+priv fn no_change() -> Vec<u8> { [] }
+
+priv fn fill_up(mut d: Vec<u8>, len: u64) { while d.len() < len { d.push(0) } }
+
+priv fn put_at16(mut d: Vec<u8>, at: u64, v: u64) {
+    d[at] = (v & 255).to_u8()
+    d[at + 1] = ((v >> 8) & 255).to_u8()
+}
+
+priv fn put_at32(mut d: Vec<u8>, at: u64, v: u64) {
+    put_at16(mut d, at, v & 0xFFFF)
+    put_at16(mut d, at + 2, v >> 16)
+}
+
+priv fn made16(all: Vec<u64>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(2 * all.len(), 0)
+    for i in 0..all.len() { put_at16(mut out, 2 * i, all[i]) }
+    out
+}
+
+priv fn made32(all: Vec<u64>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(4 * all.len(), 0)
+    for i in 0..all.len() { put_at32(mut out, 4 * i, all[i]) }
+    out
+}
+
+/// UTF-16 with its length before it, and a zero after it if `ended`.
+priv fn made_counted(t: str, ended: bool) -> Vec<u8> {
+    let units: Vec<u64> = [0]
+    for u in std.utf16.utf8_to_utf16(t) { units.push(u.to_u64()) }
+    units[0] = units.len() - 1
+    if ended { units.push(0) }
+    made16(units)
+}
+
+priv fn one_after_another(all: Vec<Vec<u8>>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for a in all { out.append_copy(a) }
+    out
+}
+
+/// A page of the file that says where each stretch of text ends, and what is changed about it.
+priv fn made_page(ends: Vec<u64>, changes: Vec<Vec<u8>>, paragraphs: bool) -> Vec<u8> {
+    let page: Vec<u8> = Vec.filled(512, 0)
+    let n = changes.len()
+    let size: u64 = if paragraphs { 13 } else { 1 }
+    for i in 0..ends.len() { put_at32(mut page, 4 * i, ends[i]) }
+    let to: u64 = 510
+    for i in 0..n {
+        if changes[i].is_empty() { continue }
+        let c = changes[i].clone()
+        if paragraphs && c.len() % 2 == 0 { c.push(0) }
+        to = (to - c.len() - 1) & 0xFFFE
+        page[4 * (n + 1) + size * i] = (to / 2).to_u8()
+        page[to] = (if paragraphs { (c.len() + 1) / 2 } else { c.len() }).to_u8()
+        for k in 0..c.len() { page[to + 1 + k] = c[k] }
+    }
+    page[511] = n.to_u8()
+    page
+}
+
+priv fn doc_file(m: MadeDoc) -> Vec<u8> {
+    let d: Vec<u8> = Vec.filled(0x400, 0)
+    let text_ends: Vec<u64> = [0x400]
+    let looks: Vec<Vec<u8>> = []
+    let paragraph_ends: Vec<u64> = [0x400]
+    for (t, look) in m.text {
+        for u in std.utf16.utf8_to_utf16(t) {
+            d.push((u & 255).to_u8())
+            d.push((u >> 8).to_u8())
+            if u == 13 || u == 7 || u == 12 { paragraph_ends.push(d.len()) }
+        }
+        text_ends.push(d.len())
+        looks.push(look.clone())
+    }
+    let end = d.len()
+    if paragraph_ends[paragraph_ends.len() - 1] != end { paragraph_ends.push(end) }
+    let changes: Vec<Vec<u8>> = []
+    for i in 0..paragraph_ends.len() - 1 {
+        let (style, own) = if i < m.paragraphs.len() { m.paragraphs[i].clone() } else { (0u64, no_change()) }
+        changes.push(one_after_another([made16([style]), own]))
+    }
+    fill_up(mut d, (end + 511) / 512 * 512)
+    let page = d.len() / 512
+    d.append_copy(made_page(text_ends, looks, false))
+    d.append_copy(made_page(paragraph_ends, changes, true))
+    fill_up(mut d, std.num.max(d.len(), 4096))
+    let count = (end - 0x400) / 2
+    let pieces = if m.cut is .Some(c) { one_after_another([made32([0, c.0, count]), made16([0]), made32([0x400]), made16([0, 0]), made32([0x400 + 2 * c.0]), made16([c.1.to_u64()])]) }
+        else { one_after_another([made32([0, count]), made16([0]), made32([0x400]), made16([0])]) }
+    let parts = m.parts.clone()
+    parts.push((12, made32([0x400, end, page])))
+    parts.push((13, made32([0x400, end, page + 1])))
+    // one change that a piece may have: raised text
+    parts.push((33, one_after_another([b"\x01\x03\x00\x48\x2A\x01\x02".to_vec(), made32([pieces.len()]), pieces])))
+    let table: Vec<u8> = [0, 0, 0, 0]
+    put_at16(mut d, 0x98, 93)
+    for (k, part) in parts {
+        put_at32(mut d, 0x9A + 8 * k, table.len())
+        // the levels of lists follow the head of the lists, which doesn't count them
+        put_at32(mut d, 0x9E + 8 * k, if k == 73 { 2 + 28 * le16(part, 0) } else { part.len() })
+        table.append_copy(part)
+    }
+    fill_up(mut table, std.num.max(table.len(), 4096))
+    put_at16(mut d, 0, 0xA5EC)
+    put_at16(mut d, 2, m.version.to_u64())
+    put_at16(mut d, 10, m.flags.to_u64())
+    put_at32(mut d, 0x4C, count)
+    for i in 0..m.lens.len() { put_at32(mut d, 0x4C + 4 * i, m.lens[i]) }
+    let data = m.data.clone()
+    fill_up(mut data, std.num.max(data.len(), 4096))
+    made_streams([("WordDocument", d), ("1Table", table), ("Data", data)])
+}
+
+/// A compound file with up to three streams that aren't small.
+priv fn made_streams(all: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let next: Vec<u64> = [0xFFFF_FFFD, 0xFFFF_FFFE]
+    let entries: Vec<u8> = []
+    let body: Vec<u8> = []
+    for i in 0..all.len() + 1 {
+        let (name, stream) = if i == 0 { ("Root Entry", no_change()) } else { all[i - 1].clone() }
+        let e: Vec<u8> = Vec.filled(128, 0)
+        for k in 0..name.len() { e[2 * k] = name.byte(k) }
+        put_at16(mut e, 64, 2 * name.len() + 2)
+        e[66] = if i == 0 { 5 } else { 2 }
+        put_at32(mut e, 68, 0xFFFF_FFFF)
+        put_at32(mut e, 72, if i > 0 && i < all.len() { i + 1 } else { 0xFFFF_FFFF })
+        put_at32(mut e, 76, if i == 0 { 1 } else { 0xFFFF_FFFF })
+        put_at32(mut e, 116, if i == 0 { 0xFFFF_FFFE } else { next.len() })
+        put_at32(mut e, 120, stream.len())
+        entries.append_copy(e)
+        let sectors = (stream.len() + 511) / 512
+        for k in 0..sectors { next.push(if k + 1 == sectors { 0xFFFF_FFFE } else { next.len() + 1 }) }
+        body.append_copy(stream)
+        fill_up(mut body, (body.len() + 511) / 512 * 512)
+    }
+    while next.len() < 128 { next.push(0xFFFF_FFFF) }
+    fill_up(mut entries, 512)
+    let head: Vec<u8> = Vec.filled(512, 0)
+    let magic = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+    for i in 0..8u64 { head[i] = magic[i] }
+    put_at16(mut head, 30, 9)
+    put_at16(mut head, 32, 6)
+    put_at32(mut head, 44, 1)
+    put_at32(mut head, 48, 1)
+    put_at32(mut head, 56, 4096)
+    put_at32(mut head, 60, 0xFFFF_FFFE)
+    put_at32(mut head, 68, 0xFFFF_FFFE)
+    for i in 1..109u64 { put_at32(mut head, 76 + 4 * i, 0xFFFF_FFFF) }
+    one_after_another([head, made32(next), entries, body])
+}
+
+priv fn doc_as(m: MadeDoc, options: OfficeOptions) -> str {
+    match (try read_office(doc_file(m), options)) {
+        .Ok(r) => r.pages[0].content.clone()
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+priv fn doc_markdown(m: MadeDoc) -> str { doc_as(m, OfficeOptions {}) }
+
+/// A style: its number in Word, its kind, the one it is based on, its name, and what it changes.
+priv fn made_style(number: u64, kind: u64, base: u64, name: str, paragraph: [u8], look: [u8]) -> Vec<u8> {
+    let own = one_after_another([made16([number, kind + (base << 4), if kind == 1 { 2 } else { 1 }, 0, 0]), made_counted(name, true)])
+    for (part, index) in [(paragraph.to_vec(), true), (look.to_vec(), false)] {
+        if index && kind != 1 { continue }
+        let g = if index { one_after_another([made16([0]), part.clone()]) } else { part.clone() }
+        own.append_copy(made16([g.len()]))
+        own.append_copy(g)
+        if g.len() % 2 == 1 { own.push(0) }
+    }
+    one_after_another([made16([own.len()]), own])
+}
+
+/// Styles 0 to 3: the usual one, the first heading by its German name, a bold one, and one of characters that is bold.
+priv fn doc_styles() -> (u64, Vec<u8>) {
+    let all: Vec<Vec<u8>> = [made_style(0, 1, 0xFFF, "Standard", b"", b""), made_style(1, 1, 0, "Überschrift 1", b"\x40\x26\x00", b"\x35\x08\x01"), made_style(0xFFE, 1, 0, "Loud", b"", b"\x35\x08\x01"), made_style(87, 2, 0xFFF, "Fett", b"", b"\x35\x08\x01")]
+    (1, one_after_another([made16([4, 4, 10]), one_after_another(all)]))
+}
+
+test "text of a .doc file with its looks" {
+    let text: Vec<(str, Vec<u8>)> = [
+        ("Title\r", no_change()), ("a ", no_change()), ("bold", b"\x35\x08\x01".to_vec()), (" ", no_change()), ("it", b"\x36\x08\x01".to_vec()), (" ", no_change())
+        ("struck", b"\x37\x08\x01".to_vec()), (" x", no_change()), ("2", b"\x48\x2A\x01".to_vec()), ("gone", b"\x00\x08\x01".to_vec()), ("hidden", b"\x3C\x08\x01".to_vec()), (" 😀 é\tb\u{B}c\r", no_change())
+        ("strong", b"\x30\x4A\x03\x00".to_vec()), ("\r", no_change()), ("loud ", no_change()), ("not", b"\x35\x08\x81".to_vec()), ("\r", no_change())
+    ]
+    let m = MadeDoc { text, paragraphs: [(1, []), (0, []), (0, []), (2, [])], parts: [doc_styles()] }
+    assert doc_markdown(m) == "# Title\n\na **bold** *it* ~~struck~~ x<sup>2</sup> 😀 é\tb  \nc\n\n**strong**\n\n**loud** not\n"
+    // hidden text only if it is asked for
+    assert doc_as(m, OfficeOptions { hidden: true }).contains("hidden 😀")
+}
+
+test "a .doc file in pieces" {
+    let text: Vec<(str, Vec<u8>)> = [("one two\rthree\r", no_change())]
+    // bold, as it is said in short, and raised by the list of changes
+    assert doc_markdown(MadeDoc { text: text.clone(), cut: .Some((4, 0x01AA)) }) == "one **two**\n\n**three**\n"
+    assert doc_markdown(MadeDoc { text: text.clone(), cut: .Some((8, 1)) }) == "one two\n\n<sup>three</sup>\n"
+    assert doc_markdown(MadeDoc { text, cut: .Some((8, 7)) }) == "one two\n\nthree\n"
+}
+
+/// What a row says about itself: that it ends here, and where its cells end.
+priv fn made_row(inner: bool, edges: Vec<u64>, flags: Vec<u64>) -> Vec<u8> {
+    let cells: Vec<u8> = []
+    for f in flags { cells.append_copy(one_after_another([made16([f]), Vec.filled(18, 0)])) }
+    let shape = one_after_another([[(edges.len() - 1).to_u8()], made16(edges), cells])
+    one_after_another([if inner { b"\x16\x24\x01\x49\x66\x02\x00\x00\x00\x4B\x24\x01\x4C\x24\x01".to_vec() } else { b"\x16\x24\x01\x17\x24\x01".to_vec() }, b"\x08\xD6".to_vec(), made16([shape.len() + 1]), shape])
+}
+
+test "tables of a .doc file" {
+    let cell = b"\x16\x24\x01".to_vec()
+    let inner = b"\x16\x24\x01\x49\x66\x02\x00\x00\x00\x4B\x24\x01".to_vec()
+    let two = made_row(false, [0xFF94, 1000, 2000], [])
+    let m = MadeDoc {
+        text: [("a\u{7}b\u{7}\u{7}c\rd\u{7}e\u{7}\u{7}after\r", no_change())]
+        paragraphs: [(0, cell.clone()), (0, cell.clone()), (0, two.clone()), (0, cell.clone()), (0, cell.clone()), (0, cell.clone()), (0, two.clone())]
+    }
+    assert doc_markdown(m) == "| a | b |\n|---|---|\n| c<br>d | e |\n\nafter\n"
+    // a cell over two columns, and one over two rows
+    let wide = MadeDoc {
+        text: [("a\u{7}b\u{7}c\u{7}\u{7}d\u{7}e\u{7}\u{7}\u{7}f\u{7}\u{7}", no_change())]
+        paragraphs: [
+            (0, cell.clone()), (0, cell.clone()), (0, cell.clone()), (0, made_row(false, [0, 1000, 2000, 3000], [])), (0, cell.clone()), (0, cell.clone()), (0, made_row(false, [0, 1000, 3000], [0x60, 0]))
+            (0, cell.clone()), (0, cell.clone()), (0, made_row(false, [0, 1000, 3000], [0x20, 0]))
+        ]
+    }
+    let same = r"{\trowd\cellx1000\cellx2000\cellx3000\pard\intbl a\cell b\cell c\cell\row\trowd\clvmgf\cellx1000\cellx3000\pard\intbl d\cell e\cell\row\trowd\clvmrg\cellx1000\cellx3000\pard\intbl\cell f\cell\row}"
+    assert doc_markdown(wide) == rtf_text(same) && doc_markdown(wide).contains("| d | e |  |")
+    let within = MadeDoc {
+        text: [("i\rj\r\rb\u{7}c\u{7}\u{7}", no_change())]
+        paragraphs: [(0, inner.clone()), (0, inner), (0, made_row(true, [0, 300, 600], [])), (0, cell.clone()), (0, cell), (0, two)]
+    }
+    assert doc_markdown(within) == "| i \\| j<br>b | c |\n|---|---|\n"
+}
+
+/// A level of a list: where it starts, the kind of its numbers, and their pattern, with the levels as characters.
+priv fn made_level(start: u64, kind: u8, pattern: Vec<u64>) -> Vec<u8> {
+    let head: Vec<u8> = Vec.filled(28, 0)
+    put_at32(mut head, 0, start)
+    head[4] = kind
+    let text = made16([pattern.len()])
+    text.append_copy(made16(pattern))
+    one_after_another([head, text])
+}
+
+test "lists of a .doc file" {
+    // a list with levels, and one of bullets
+    let heads: Vec<u8> = Vec.filled(58, 0)
+    put_at16(mut heads, 0, 2)
+    put_at32(mut heads, 2, 77)
+    put_at32(mut heads, 30, 88)
+    heads[56] = 1
+    let levels = one_after_another([made_level(3, 0, [0, 0x2E]), made_level(1, 4, [1, 0x29]), one_after_another(Vec.filled(7, made_level(1, 0, [])))])
+    // the first is used twice, the second time from 9 on
+    let used = one_after_another([made32([3, 77, 0, 0, 0, 88, 0, 0, 0, 77, 0, 0, 1]), made32([0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 9, 0x10])])
+    let m = MadeDoc {
+        text: [("a\rb\rc\rd\re\rf\r", no_change())]
+        paragraphs: [(0, in_list(1, 0)), (0, in_list(1, 1)), (0, in_list(1, 0)), (0, in_list(2, 0)), (0, in_list(3, 0)), (0, [])]
+        parts: [(73, one_after_another([heads, levels, made_level(1, 23, [0xF0B7])])), (74, used)]
+    }
+    assert doc_markdown(m) == "3. a\n   - a) b\n4. c\n- d\n9. e\n\nf\n"
+}
+
+priv fn in_list(list: u8, level: u8) -> Vec<u8> { [0x0A, 0x26, level, 0x0B, 0x46, list, 0] }
+
+test "notes, comments, headers and fields of a .doc file" {
+    let sign = b"\x55\x08\x01".to_vec()
+    let plain: Vec<u8> = []
+    let field = "\u{13}"
+    let text: Vec<(str, Vec<u8>)> = [
+        ("a", plain.clone()), ("\u{2}", sign.clone()), (" words", plain.clone()), ("\u{5}", sign.clone()), (" ", plain.clone()), (field, sign.clone()), (" LIENHYPERTEXTE http://a.com ", plain.clone()), ("\u{14}", sign.clone()), ("link", plain.clone()), ("\u{15}", sign.clone()), ("\r", plain.clone())
+        ("\u{2}", sign.clone()), (" note\r", plain.clone()), ("Head\r\r", plain.clone()), ("\u{5}", sign), ("Why?\r", plain)
+    ]
+    // the document, a note, headers and a comment
+    let words = 2 + 6 + 1 + 1 + 1 + 29 + 1 + 4 + 1 + 1
+    let stories: Vec<u64> = Vec.filled(8, 0)
+    for _ in 0..5u64 { stories.push(6) }
+    let about: Vec<u8> = Vec.filled(30, 0)
+    put_at32(mut about, 26, 5)
+    let m = MadeDoc {
+        text, lens: [words, 7, 6, 0, 6]
+        parts: [
+            (2, one_after_another([made32([1, words]), made16([1])])), (3, made32([0, 7, 7])), (4, one_after_another([made32([8, words]), about])), (5, made32([0, 6, 6])), (6, one_after_another([made32([0, words]), made16([0]), made32([0xFFFF_FFFF]), made16([0, 0, 0])]))
+            (11, made32(stories)), (16, one_after_another([made32([10, 40, 45, words]), made16([0x5813, 0x14, 0x15])])), (36, made_counted("Ann", false))
+            (37, one_after_another([made16([0xFFFF, 1, 10, 0, 0]), made32([5, 0])])), (42, one_after_another([made32([2, words]), made16([0, 0])])), (43, made32([8, words]))
+        ]
+    }
+    assert doc_markdown(m) == "Head\n\na[^1] words [link](http://a.com)\n\n[^1]: note\n\n- Comment on \"words\" by Ann: Why?\n"
+}
+
+/// A part of a drawing.
+priv fn made_shape_part(head: u64, kind: u64, body: Vec<u8>) -> Vec<u8> { one_after_another([made16([head, kind]), made32([body.len()]), body.clone()]) }
+
+test "pictures, text boxes and forms of a .doc file" {
+    let sign = b"\x55\x08\x01".to_vec()
+    let plain: Vec<u8> = []
+    // a picture with a description at 0, and a ticked box at 200
+    let about = one_after_another([made16([0xC381]), made32([10]), made16([0x41, 0x20, 0x63, 0x74, 0])])
+    let shape = made_shape_part(15, 0xF004, one_after_another([made_shape_part(0x4B2, 0xF00A, made32([1, 0])), made_shape_part(0x13, 0xF00B, about)]))
+    let data: Vec<u8> = Vec.filled(68, 0)
+    put_at32(mut data, 0, 68 + shape.len())
+    put_at16(mut data, 4, 68)
+    put_at16(mut data, 6, 0x64)
+    data.append_copy(shape)
+    fill_up(mut data, 200)
+    data.append_copy(one_after_another([made32([90]), made16([68]), Vec.filled(62, 0), made32([0xFFFF_FFFF]), made16([0x65, 0, 0]), made_counted("Box", true), made16([1])]))
+    let text: Vec<(str, Vec<u8>)> = [
+        ("a", plain.clone()), ("\u{1}", b"\x03\x6A\x00\x00\x00\x00\x55\x08\x01".to_vec()), ("b\r", plain.clone()), ("\u{8}", sign.clone()), ("c\r", plain.clone()), ("\u{13}", sign.clone()), (" FORMCHECKBOX ", plain.clone())
+        ("\u{1}", b"\x03\x6A\xC8\x00\x00\x00\x06\x08\x01\x55\x08\x01".to_vec()), ("\u{14}\u{15}", sign), (" yes\r", plain.clone()), ("boxed\r\r", plain)
+    ]
+    let anchor: Vec<u8> = Vec.filled(26, 0)
+    put_at32(mut anchor, 0, 1026)
+    let box: Vec<u8> = Vec.filled(22, 0)
+    put_at32(mut box, 14, 1026)
+    let page = made_shape_part(15, 0xF002, made_shape_part(15, 0xF003, one_after_another([made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1024, 5]))), made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1026, 0])))])))
+    let m = MadeDoc {
+        text, data, lens: [30, 0, 0, 0, 0, 0, 7]
+        parts: [(40, one_after_another([made32([4, 30]), anchor])), (50, one_after_another([made_shape_part(15, 0xF000, []), [0], page])), (56, one_after_another([made32([0, 7]), box]))]
+    }
+    assert doc_markdown(m) == "ab\n\n*Picture: A ct*\n\nc\n\nboxed\n\n☒ yes\n"
+}
+
+test "a .doc file that isn't read here" {
+    let m = MadeDoc { text: [("a\r", no_change())] }
+    assert doc_markdown(m) == "a\n"
+    m.flags = 0x300
+    assert doc_markdown(m) == "error: the file is protected by a password"
+    m.flags = 0x200
+    m.version = 104
+    assert doc_markdown(m) == "error: the document is of Word 95 or before"
+    m.version = 193
+    m.parts = [(3, made32([0, 7, 7]))]
+    let d = doc_file(m)
+    // a part that goes over the end of its stream
+    put_at32(mut d, 512 * 3 + 0x9E + 8 * 3, 99_999)
+    let r: Result<OfficeDocument, OfficeError> = try read_office(d, OfficeOptions {})
+    assert r is .Err(_)
+}
+
+test "a row of a .doc file whose shape is elsewhere" {
+    let cell = b"\x16\x24\x01".to_vec()
+    let shape = made_row(false, [0, 1000, 2000, 3000], [])
+    let away = one_after_another([b"\x16\x24\x01\x17\x24\x01\x6B\x64".to_vec(), made32([0])])
+    let wide = made_row(false, [0, 2000, 3000], [])
+    let m = MadeDoc {
+        text: [("a\u{7}b\u{7}c\u{7}\u{7}both\u{7}d\u{7}\u{7}", no_change())]
+        paragraphs: [(0, cell.clone()), (0, cell.clone()), (0, cell.clone()), (0, shape), (0, cell.clone()), (0, cell), (0, away)]
+        data: one_after_another([made16([wide.len()]), wide])
+    }
+    assert doc_markdown(m) == "| a | b | c |\n|---|---|---|\n| both |  | d |\n"
+}
+
+test "text boxes of a .doc file within each other" {
+    // each box has the mark of the next one in its text
+    let count: u64 = 300
+    let marks: Vec<u64> = [0]
+    let anchors: Vec<u8> = []
+    let shapes: Vec<Vec<u8>> = []
+    let ends: Vec<u64> = [0]
+    let boxes: Vec<u8> = []
+    let words = ""
+    for k in 0..count {
+        if k > 0 { marks.push(2 + 2 * (k - 1)) }
+        let anchor: Vec<u8> = Vec.filled(26, 0)
+        put_at32(mut anchor, 0, 1026 + k)
+        anchors.append_copy(anchor)
+        shapes.push(made_shape_part(15, 0xF004, made_shape_part(2, 0xF00A, made32([1026 + k, 0]))))
+        ends.push(2 * (k + 1))
+        let box: Vec<u8> = Vec.filled(22, 0)
+        put_at32(mut box, 14, 1026 + k)
+        boxes.append_copy(box)
+        words.push("\u{8}x")
+    }
+    marks.push(2 + 2 * count)
+    let page = made_shape_part(15, 0xF002, one_after_another(shapes))
+    let m = MadeDoc {
+        text: [("\u{8}\r$words", b"\x55\x08\x01".to_vec())]
+        lens: [2, 0, 0, 0, 0, 0, 2 * count]
+        parts: [(40, one_after_another([made32(marks), anchors])), (50, one_after_another([made_shape_part(15, 0xF000, []), [0], page])), (56, one_after_another([made32(ends), boxes]))]
+    }
+    let boxed = doc_markdown(m)
+    assert boxed.starts_with("x")
+    // thousands of them would need too much of the stack
+    assert boxed.split("x").len() < 100
+}

@@ -1,7 +1,8 @@
 /// Keeps the text of a document when PDFium crashes on a page that it draws for OCR, or takes too long: the program starts
 /// itself again in its place, with the same arguments, and doesn't draw that page. A crash can leave PDFium's
 /// memory in any state, so nothing goes on in it, and a page that takes long can't be stopped in another way. Until
-/// then this costs a few system calls for each page. It is in C, `draw_guard.c`, as it works within a signal.
+/// then this costs a few system calls for each page. A batch that crashes while it reads files ahead (batch_ahead.blood) starts again in
+/// the same way, at the first file that isn't written. It is in C, `draw_guard.c`, as it works within a signal.
 namespace bloodparse;
 
 shareable extern service DrawGuard {
@@ -11,6 +12,13 @@ shareable extern service DrawGuard {
     fn limit() -> u64 = "bloodparse_drawing_limit";
     /// Keeps what was read from stdin for a new start. `data` has to stay where it is until `forget_input`.
     fn add_input(data: [u8]) -> i32 = "bloodparse_guard_input";
+    /// Keeps `text`, which says where a batch is, for a new start.
+    fn at(text: [u8]) = "bloodparse_guard_place";
+    /// Has the program start again at that place when any thread crashes, until `ahead_ends`.
+    fn ahead_begins() = "bloodparse_ahead_begins";
+    fn ahead_ends() = "bloodparse_ahead_ends";
+    /// 0 where the program can't start again, and after it did in that way.
+    fn may_read_ahead() -> i32 = "bloodparse_may_read_ahead";
     fn forget_input() = "bloodparse_forget_input";
     fn resumed_length() -> i64 = "bloodparse_resumed_length";
     fn take_resumed(mut to: [u8]) -> i32 = "bloodparse_take_resumed";

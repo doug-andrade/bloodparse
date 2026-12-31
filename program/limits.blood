@@ -5,11 +5,14 @@
 /// a second and ends the program. In a batch and in `serve` the program then starts itself again in its place, as in
 /// draw_guard.blood, and goes on with the next file or request. It is in C, `limits.c`, for the reason that
 /// caller_watch.blood gives.
+///
+/// While a batch reads files ahead (batch_ahead.blood), the time is that of the file whose turn it is. If the memory is over the
+/// limit, it can't be told whose it is. The program then starts again and reads one file after another, as after a crash.
 namespace bloodparse;
 
 shareable extern service Limits {
     fn set(seconds: u64, megabytes: u64, grows: i32, shares: i32) = "bloodparse_set_limits";
-    /// Keeps `before` and `next` until `ends`.
+    /// The caller keeps `before` and `next` in place until `ends`, but for `NEXT_FILE`, which copies them.
     fn begins(way: i32, before: [u8], next: [u8]) = "bloodparse_limits_begin";
     fn ends() = "bloodparse_limits_end";
     fn add_pages(count: u64) = "bloodparse_limits_add_pages";

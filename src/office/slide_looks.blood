@@ -15,6 +15,8 @@ struct SlideLevel {
     /// Such as "arabicPeriod".
     format: str = ""
     start: u64 = 1
+    /// The number is `start`, whatever came before. Only our own readers of other files write that.
+    fixed: bool = false
 }
 
 /// The levels of a list, from the outermost on. Those after the last have no look of their own.
@@ -86,7 +88,8 @@ fn SlideLevel.take(mut l: SlideLevel, s: [u8], x: XmlScan) {
         l.mark = .Number
         l.format = x.text_of(s, "type")
         if l.format.len() > MOST_FORMAT_NAME { l.format = "" }
-        l.start = std.num.clamp(x.number_of(s, "startAt") ?? 1, 1, 1_000_000)
+        l.fixed = x.is_on(s, "fixed")
+        l.start = std.num.clamp(x.number_of(s, "startAt") ?? 1, if l.fixed { 0 } else { 1 }, 1_000_000)
     }
 }
 

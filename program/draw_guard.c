@@ -1,4 +1,5 @@
-/* Starts this program again, without drawing a page that crashed it or took too long. See draw_guard.blood. */
+/* Starts this program again, without drawing a page that crashed it or took too long, or without reading files ahead if it
+   crashed while it did. See draw_guard.blood. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -25,6 +26,8 @@
 #define LIST "BLOODPARSE_UNDRAWN="
 /* "5/1234": what was read from stdin is behind file descriptor 5, 1234 bytes. */
 #define REST "BLOODPARSE_RESUME="
+/* A batch crashed while it read files ahead, and reads one after another from there on. */
+#define ALONE "BLOODPARSE_ONE_BY_ONE=1"
 #define MOST_PAGES 16
 #define MOST_PARTS 16
 #define PAGE_SECONDS 60
@@ -49,10 +52,15 @@ static struct { const void *at; size_t length; } parts[MOST_PARTS];
 static int part_count, resumed = -1;
 static uint64_t resumed_length;
 static volatile sig_atomic_t is_drawing;
-static int is_restarting, is_starting_over;
+static int is_restarting, is_starting_over, is_ahead;
 static uint64_t page, drawn_from, begun;
 static pthread_t drawer;
-static struct sigaction before[CRASHES];
+static struct sigaction before[CRASHES], before_ahead[CRASHES];
+/* Where a batch is, in place of `parts`: the one of the two texts that counts, -1 without a batch and -2 if it can't be told. */
+static char places[2][4200];
+static size_t place_lengths[2];
+static int placed = -1, is_alone, is_past; /* `is_past` if `parts` says where to go on after all */
+static size_t variable_count;
 static sigset_t first_mask;
 
 /* The C library passes these to every constructor, on Linux with glibc and on macOS. */
@@ -111,6 +119,13 @@ static size_t put_page(char *to, uint64_t number, char why, uint64_t own, uint64
 /* Puts what was read from stdin where the new program finds it. It is only in memory, as it can hold a password. */
 static int keep_rest(void) {
     size_t length = 0;
+    int now = is_past ? -1 : __atomic_load_n(&placed, __ATOMIC_ACQUIRE);
+    if (now == -2) return 0;
+    if (now >= 0) {
+        parts[0].at = places[now];
+        parts[0].length = place_lengths[now];
+        part_count = 1;
+    }
     for (int i = 0; i < part_count; i++) length += parts[i].length;
     if (length == 0) return 1;
 #ifdef __APPLE__
@@ -163,9 +178,16 @@ static void replace_program(void) {
     execve(program, arguments, variables);
 }
 
+/* Starts the program again with `list` as it is. Returns only if it can't be done. */
+static void run_again(void) {
+    if (!is_same_program()) return;
+    if (!keep_rest()) return;
+    replace_program();
+}
+
 /* Returns only if it can't be done. `drawn` is how many seconds of work went into the page. */
 static void start_again(char why, uint64_t drawn) {
-    if (undrawn_count >= MOST_PAGES || !is_same_program()) return;
+    if (undrawn_count >= MOST_PAGES) return;
     uint64_t lost = seconds_of(CLOCK_MONOTONIC) - begun;
     size_t at = listed;
     at += put_page(list + at, page, why, drawn, lost);
@@ -174,8 +196,27 @@ static void start_again(char why, uint64_t drawn) {
     if (undrawn_count + 1 == MOST_PAGES || page_seconds + drawn >= 2 * limit || (undrawn_count >= 2 && all_seconds + lost >= 2 * limit)) {
         put_page(list + at, page, 'r', 0, 0);
     }
-    if (!keep_rest()) return;
-    replace_program();
+    run_again();
+}
+
+static void wait_a_little(void) {
+    struct timespec some = {0, 20000000};
+    nanosleep(&some, NULL);
+}
+
+/* A crash while files are read ahead, in any thread. The new program goes on at the first file that isn't written yet, and reads one
+   after another. So a file that crashes it again does so in its turn, when all before it are written. */
+static void on_crash_ahead(int number) {
+    int saved = errno;
+    while (__atomic_exchange_n(&is_restarting, 1, __ATOMIC_ACQ_REL)) wait_a_little();
+    /* the main thread ends the file that it is writing, and then waits in `bloodparse_guard_place` */
+    wait_a_little();
+    list[listed] = 0;
+    variables[variable_count] = ALONE;
+    run_again();
+    for (size_t i = 0; i < CRASHES; i++) sigaction(crashes[i], &before_ahead[i], NULL);
+    if (number == SIGABRT || number == SIGTRAP) raise(number);
+    errno = saved;
 }
 
 static void on_crash(int number) {
@@ -198,6 +239,7 @@ static void on_alarm(int number) {
         /* The time that this thread worked: the program may have been stopped, or the computer busy. */
         uint64_t drawn = seconds_of(CLOCK_THREAD_CPUTIME_ID) - drawn_from;
         if (drawn >= limit) {
+            /* unless another thread crashed and does it */
             if (may_restart()) {
                 start_again('t', drawn);
                 __atomic_store_n(&is_restarting, 0, __ATOMIC_RELEASE);
@@ -212,6 +254,39 @@ static void on_alarm(int number) {
 
 /* From here on what the program calls. */
 
+/* Tells where a batch is, for a new start. */
+void bloodparse_guard_place(const void *at, size_t length) {
+    int next = placed == 0;
+    begun = seconds_of(CLOCK_MONOTONIC);
+    /* no file has so long a name, as none could be opened by it */
+    if (length > sizeof places[0]) next = -2;
+    else {
+        memcpy(places[next], at, length);
+        place_lengths[next] = length;
+    }
+    __atomic_store_n(&placed, next, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&is_restarting, __ATOMIC_ACQUIRE)) wait_a_little();
+}
+
+/* Whether files may be read ahead: 0 if the program crashed when it did. */
+int bloodparse_may_read_ahead(void) { return variables && !is_alone; }
+
+/* Watches all threads from here to `bloodparse_ahead_ends`. Blood gives each a stack for signals. */
+void bloodparse_ahead_begins(void) {
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_ONSTACK;
+    action.sa_handler = on_crash_ahead;
+    for (size_t i = 0; i < CRASHES; i++) sigaction(crashes[i], &action, &before_ahead[i]);
+    __atomic_store_n(&is_ahead, 1, __ATOMIC_RELEASE);
+}
+
+void bloodparse_ahead_ends(void) {
+    __atomic_store_n(&is_ahead, 0, __ATOMIC_RELEASE);
+    for (size_t i = 0; i < CRASHES; i++) sigaction(crashes[i], &before_ahead[i], NULL);
+}
+
 /* For limits.c, before it says that a document is given up. From then on no page is given up any more. */
 int bloodparse_may_start_over(void) {
     if (__atomic_exchange_n(&is_restarting, 1, __ATOMIC_ACQ_REL) != 0) return 0;
@@ -219,17 +294,32 @@ int bloodparse_may_start_over(void) {
     return 1;
 }
 
-/* Starts the program again for what comes after a document, with `input` in place of what `bloodparse_guard_input` was
-   given, while the document is still at work in other threads. Returns only if it can't be done. */
-void bloodparse_start_over(const void *input, size_t length) {
-    if (!variables || !is_same_program()) return;
-    /* nothing that the document had open is of use. What is opened for `input` comes after this. */
+/* Nothing that a document had open is of use to the next program. */
+static void keep_no_files(void) {
     long most = sysconf(_SC_OPEN_MAX);
     for (int fd = STDERR_FILENO + 1; fd < (most > 0 && most < 4096 ? most : 4096); fd++) {
         int flags = fcntl(fd, F_GETFD);
         if (flags >= 0) fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
     }
+}
+
+/* For limits.c, while a batch reads files ahead: starts the program again at the first file that isn't written yet, and reads one after
+   another from there on. Returns if no files are read ahead, or if it can't be done. */
+void bloodparse_start_alone(void) {
+    if (!__atomic_load_n(&is_ahead, __ATOMIC_ACQUIRE)) return;
+    keep_no_files();
+    list[listed] = 0;
+    variables[variable_count] = ALONE;
+    run_again();
+}
+
+/* Starts the program again for what comes after a document, with `input` in place of what `bloodparse_guard_input` was
+   given, while the document is still at work in other threads. Returns only if it can't be done. */
+void bloodparse_start_over(const void *input, size_t length) {
+    if (!variables || !is_same_program()) return;
+    keep_no_files();
     list[sizeof LIST - 1] = 0;
+    is_past = 1;
     parts[0].at = input;
     parts[0].length = length;
     part_count = 1;
@@ -283,14 +373,17 @@ int bloodparse_guard_drawing(void) {
 #endif
     if (stat(program, &own_file) != 0) return 1;
     while (environ[count]) count++;
-    variables = malloc((count + 3) * sizeof *variables);
+    variables = malloc((count + 4) * sizeof *variables);
     if (!variables) return 1;
     for (size_t i = 0; i < count; i++) {
-        if (strncmp(environ[i], LIST, sizeof LIST - 1) != 0 && strncmp(environ[i], REST, sizeof REST - 1) != 0) variables[kept++] = environ[i];
+        if (strncmp(environ[i], LIST, sizeof LIST - 1) != 0 && strncmp(environ[i], REST, sizeof REST - 1) != 0 && strcmp(environ[i], ALONE) != 0) variables[kept++] = environ[i];
     }
     memcpy(rest, REST, sizeof REST);
     variables[kept++] = list;
     variables[kept++] = rest;
+    is_alone = getenv("BLOODPARSE_ONE_BY_ONE") != NULL;
+    variable_count = kept;
+    variables[kept++] = is_alone ? ALONE : NULL;
     variables[kept] = NULL;
     /* not for the programs that this one starts */
     const char *from = getenv("BLOODPARSE_RESUME");
@@ -301,6 +394,7 @@ int bloodparse_guard_drawing(void) {
     if (from) while (waitpid(-1, NULL, WNOHANG) > 0);
     unsetenv("BLOODPARSE_UNDRAWN");
     unsetenv("BLOODPARSE_RESUME");
+    unsetenv("BLOODPARSE_ONE_BY_ONE");
     return 0;
 }
 

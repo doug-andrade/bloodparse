@@ -26,9 +26,10 @@
 #include <sys/sysinfo.h>
 #endif
 
-/* In draw_guard.c. The second returns only if the program can't start again. */
+/* In draw_guard.c. The second returns only if the program can't start again, and the third also where no files are read ahead. */
 int bloodparse_may_start_over(void);
 void bloodparse_start_over(const void *input, size_t length);
+void bloodparse_start_alone(void);
 uint64_t bloodparse_seconds_lost(void);
 
 #define SECOND 1000000000ull
@@ -56,6 +57,7 @@ static int way;
 static uint64_t begun_at, lost;
 static const char *before, *next;
 static size_t before_length, next_length;
+static char texts[2][4400]; /* for a file of a batch: a name that doesn't fit can't be opened */
 static uint64_t added; /* seconds */
 
 static uint64_t phase_of(uint64_t s) { return s & 7; }
@@ -230,6 +232,9 @@ static void stop(int is_full, uint64_t most) {
     }
     /* If a page is being given up, the program starts again right now for the same document, and meets the limit then. */
     while (!bloodparse_may_start_over()) rest(LOOK_EVERY);
+    /* Files that a batch reads at once share the memory, so it can't be told which needs too much. One after another shows it. The time is
+       always that of the file whose turn it is, as it was the first of those that are left to be begun. */
+    if (way == NEXT_FILE && is_full) bloodparse_start_alone();
     if (way == NEXT_FILE) put_all(STDERR_FILENO, before, before_length);
     put_all(way == ANSWER ? STDOUT_FILENO : STDERR_FILENO, text, at);
     if (way != END) bloodparse_start_over(next, next_length);
@@ -341,9 +346,16 @@ void bloodparse_set_limits(uint64_t seconds, uint64_t megabytes, int grows, int 
     is_share = shares;
 }
 
-/* The work on a document begins. The caller keeps `say` and `then` in place until it ends. */
+/* The work on a document begins. For NEXT_FILE `say` and `then` are copied, else the caller keeps them in place until it ends. */
 void bloodparse_limits_begin(int what, const void *say, size_t say_length, const void *then, size_t then_length) {
     if (most_seconds == 0 && most_megabytes == 0) return;
+    if (what == NEXT_FILE) {
+        if (say_length > sizeof texts[0] || then_length > sizeof texts[1]) return;
+        memcpy(texts[0], say, say_length);
+        memcpy(texts[1], then, then_length);
+        say = texts[0];
+        then = texts[1];
+    }
     way = what;
     before = say;
     before_length = say_length;

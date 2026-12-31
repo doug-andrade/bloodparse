@@ -1,0 +1,558 @@
+/// Reads an Excel workbook of the kind that Excel 97 to 2003 wrote (.xls) without LibreOffice. It is a list of records ([MS-XLS]),
+/// which fill the same `SheetData` as the XML of newer files, so that both look the same. Older kinds are left to LibreOffice.
+namespace bloodparse;
+
+priv const RECORD_CONTINUE: u64 = 0x3C
+
+/// Goes from record to record.
+@derive(Copy)
+priv struct Records {
+    kind: u64 = 0
+    /// Where the data of this record starts and ends.
+    from: u64 = 0
+    to: u64 = 0
+}
+
+priv fn bad_records() -> OfficeError { .Unreadable("a record of the workbook is damaged") }
+
+/// False at the end.
+@inline
+priv fn Records.next(mut r: Records, d: [u8]) -> bool fails { OfficeError } {
+    if r.to + 4 > d.len() { return false }
+    r.kind = le16(d, r.to)
+    r.from = r.to + 4
+    r.to = r.from + le16(d, r.to + 2)
+    if r.to > d.len() { fail bad_records() }
+    true
+}
+
+/// Fails unless the record has so many bytes.
+@inline
+priv fn Records.need(r: Records, len: u64) fails { OfficeError } { if r.to - r.from < len { fail bad_records() } }
+
+/// Goes on to the next record if it continues this one.
+priv fn Records.continues(mut r: Records, d: [u8]) -> bool fails { OfficeError } {
+    if r.to + 4 > d.len() || le16(d, r.to) != RECORD_CONTINUE { return false }
+    r.next(d)?
+}
+
+/// Makes sure that the next `len` bytes are in one record.
+priv fn Records.at_hand(mut r: Records, d: [u8], len: u64) fails { OfficeError } {
+    while r.from == r.to { if !r.continues(d)? { fail bad_records() } }
+    r.need(len)?
+}
+
+priv fn Records.skip(mut r: Records, d: [u8], len: u64) fails { OfficeError } {
+    let left = len
+    while left > r.to - r.from {
+        left -= r.to - r.from
+        if !r.continues(d)? { fail bad_records() }
+    }
+    r.from += left
+}
+
+/// Adds `count` characters, of two bytes each if `wide`. Where a text goes on in another record, that says anew how wide it is.
+priv fn Records.push_text(mut r: Records, d: [u8], count: u64, wide: bool, mut out: std.bytes.Bytes) fails { OfficeError } {
+    let (left, two, high): (u64, bool, u32) = (count, wide, 0)
+    while left > 0 {
+        let n = std.num.min(left, if two { (r.to - r.from) / 2 } else { r.to - r.from })
+        for _ in 0..n {
+            let c = d[r.from].to_u32()
+            if two { c += d[r.from + 1].to_u32() << 8 }
+            r.from += if two { 2 } else { 1 }
+            if c >= 0xD800 && c < 0xDC00 {
+                high = c
+                continue
+            }
+            if c >= 0xDC00 && c < 0xE000 { c = if high > 0 { 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { 0xFFFD } }
+            high = 0
+            // of the control characters only the line end means anything in text
+            if c < 0x80 { if c >= ' ' || c == '\n' || c == '\t' { out.push_byte(c.to_u8()) } } else { push_character(mut out, c) }
+        }
+        left -= n
+        if left == 0 { break }
+        if !r.continues(d)? || r.from == r.to { fail bad_records() }
+        two = d[r.from] & 1 == 1
+        r.from += 1
+    }
+}
+
+/// Reads a text that starts with its length, in `width` bytes, and a byte that says how wide it is.
+priv fn Records.text(r: Records, d: [u8], width: u64) -> str fails { OfficeError } {
+    r.need(width + 1)?
+    let count = if width == 1 { d[r.from].to_u64() } else { le16(d, r.from) }
+    let out = std.bytes.Bytes.new()
+    let at = r
+    at.from += width + 1
+    at.push_text(d, count, d[r.from + width] & 1 == 1, mut out)?
+    std.text.from_utf8_lossy(out)
+}
+
+priv struct OldSheet { name: str, at: u64, hidden: bool }
+
+priv struct OldWorkbook {
+    sheets: Vec<OldSheet> = []
+    strings: SharedStrings = SharedStrings {}
+    formats: CellFormats = CellFormats {}
+    /// LibreOffice wrote it, which gives 0 as the result of formulas that it hasn't worked out.
+    by_calc: bool = false
+}
+
+priv fn open_old_workbook(d: [u8]) -> OldWorkbook fails { OfficeError } {
+    let out = OldWorkbook {}
+    let codes: std.BTreeMap<u64, str> = std.BTreeMap.new()
+    let styles: Vec<u64> = []
+    let r = Records {}
+    if !r.next(d)? || r.kind != 0x809 { fail .Unreadable("the workbook is of an older kind") }
+    r.need(4)?
+    if le16(d, r.from) != 0x600 { fail .Unreadable("the workbook is of an older kind") }
+    let ended = false
+    while r.next(d)? {
+        match r.kind {
+            0x0A => {
+                ended = true
+                break
+            }
+            0x2F => fail .Unreadable("the file is protected by a password")
+            // who wrote the file: a name, after its length and how wide it is
+            0x5C => out.by_calc = r.to - r.from >= 7 && d[r.from..r.from + 7] == b"\x04\x00\x00Calc"
+            0x22 => {
+                r.need(2)?
+                out.formats.from_1904 = le16(d, r.from) == 1
+            }
+            0x85 => {
+                r.need(8)?
+                // 6 is a module of Visual Basic
+                if d[r.from + 5] > 2 { continue }
+                if out.sheets.len() == MOST_PAGES { fail .TooLarge("the file has more than $MOST_PAGES sheets") }
+                let name = r
+                name.from += 6
+                out.sheets.push(OldSheet { name: name.text(d, 1)?, at: le32(d, r.from), hidden: d[r.from + 4] & 3 != 0 })
+            }
+            0x41E => {
+                r.need(2)?
+                let code = r
+                code.from += 2
+                codes.insert(le16(d, r.from), code.text(d, 2)?)
+            }
+            0xE0 => {
+                r.need(4)?
+                styles.push(le16(d, r.from + 2))
+            }
+            0xFC => read_old_strings(d, mut r, mut out.strings)?
+            _ => {}
+        }
+    }
+    if !ended { fail .Unreadable("the workbook ends early") }
+    let places: std.BTreeMap<u64, u32> = std.BTreeMap.new()
+    for id in styles {
+        let place = places.get_cloned(id) ?? {
+            let code = codes.get_cloned(id) ?? built_in_format(id)
+            out.formats.formats.push(NumberFormat.parse(if code.len() > 1000 { "General" } else { code }))
+            let at = (out.formats.formats.len() - 1).to_u32()
+            places.insert(id, at)
+            at
+        }
+        out.formats.of_style.push(place)
+    }
+    out
+}
+
+/// Reads the strings that cells share.
+priv fn read_old_strings(d: [u8], mut r: Records, mut out: SharedStrings) fails { OfficeError } {
+    r.need(8)?
+    let count = le32(d, r.from + 4)
+    r.from += 8
+    while out.starts.len() <= count {
+        while r.from == r.to { if !r.continues(d)? { return } }
+        r.need(3)?
+        let len = le16(d, r.from)
+        let flags = d[r.from + 2]
+        r.from += 3
+        // how parts of it look, and how it is pronounced
+        let after: u64 = 0
+        if flags & 8 != 0 {
+            r.at_hand(d, 2)?
+            after += 4 * le16(d, r.from)
+            r.from += 2
+        }
+        if flags & 4 != 0 {
+            r.at_hand(d, 4)?
+            after += le32(d, r.from)
+            r.from += 4
+        }
+        let from = out.text.len()
+        r.push_text(d, len, flags & 1 == 1, mut out.text)?
+        r.skip(d, after)?
+        let (a, b) = span_in_spaces(out.text, from)
+        if a > from { out.text.copy_within(from, a, b - a) }
+        out.text.truncate(from + (b - a))
+        out.starts.push(out.text.len().to_u32())
+    }
+}
+
+/// What lies over the cells of a sheet, and its comments.
+priv struct OldExtras {
+    relations: Vec<Relation> = []
+    tables: Vec<CellRange> = []
+    comments: Vec<SheetComment> = []
+    drawing: std.bytes.Bytes = std.bytes.Bytes.new()
+    chart_sheet: bool = false
+    /// How long the texts of the comments are, as many cells may name the same.
+    comments_size: u64 = 0
+    /// Where its records end.
+    end: u64 = 0
+}
+
+priv fn read_old_cells(d: [u8], at: u64, book: OldWorkbook, options: OfficeOptions, mut sheet: SheetData, mut extras: OldExtras) fails { OfficeError } {
+    let r = Records { to: at }
+    if !r.next(d)? || r.kind != 0x809 { fail bad_records() }
+    r.need(4)?
+    extras.chart_sheet = le16(d, r.from + 2) == 0x20
+    // charts are within a sheet as sheets of their own
+    let depth: u64 = 1
+    let (title, near) = ("", "")
+    // the formula whose text comes in a later record
+    let waiting: Option<(u32, u32, u64)> = .None
+    // the kind of the last shape, and its number
+    let shape: (u64, u64) = (0, 0)
+    let notes: std.BTreeMap<u64, str> = std.BTreeMap.new()
+    while r.next(d)? {
+        if r.kind == 0x809 {
+            depth += 1
+            title = ""
+            near = ""
+            continue
+        }
+        if r.kind == 0x0A {
+            depth -= 1
+            if depth == 1 || depth == 0 && extras.chart_sheet {
+                if !options.markdown && extras.drawing.is_empty() { extras.drawing.push_byte('\n') }
+                push_picture(mut extras.drawing, "Chart", title, options)
+            }
+            if depth == 0 { break }
+            continue
+        }
+        // a shape, and its text
+        if r.kind == 0x5D {
+            shape = if r.to - r.from >= 8 && le16(d, r.from) == 0x15 { (le16(d, r.from + 4), le16(d, r.from + 6)) } else { (0, 0) }
+            if shape.0 == 8 { push_picture(mut extras.drawing, "Picture", "", options) }
+            continue
+        }
+        if r.kind == 0x1B6 {
+            r.need(18)?
+            let count = le16(d, r.from + 10)
+            let text = std.bytes.Bytes.new()
+            r.from = r.to
+            if count > 0 { r.push_text(d, count, false, mut text)? }
+            let t = std.text.from_utf8_lossy(text)
+            match shape.0 {
+                0x19 => notes.insert(shape.1, t.trim().clone())
+                // rectangles, ovals, arcs, text boxes, polygons and the shapes of Office 97, but no buttons
+                2 | 3 | 4 | 6 | 9 | 0x1E => for l in t.split("\n") {
+                    if l.trim().is_empty() { continue }
+                    if !options.markdown && extras.drawing.is_empty() { extras.drawing.push_byte('\n') }
+                    extras.drawing.push_str(if options.markdown { "${escape_paragraph(l.trim())}\n\n" } else { "${l.trim()}\n" })
+                }
+                _ => {}
+            }
+            continue
+        }
+        if depth > 1 || extras.chart_sheet {
+            match r.kind {
+                0x1025 => near = ""
+                0x100D => {
+                    let t = r
+                    r.need(2)?
+                    t.from += 2
+                    near = t.text(d, 1)?
+                }
+                // what the text belongs to
+                0x1027 => if r.to - r.from >= 2 && le16(d, r.from) == 1 { title = near.clone() }
+                _ => {}
+            }
+            continue
+        }
+        match r.kind {
+            // a cell with a number, a string, both in a row, a truth value or an error, and a formula
+            0x203 | 0xFD | 0x204 | 0x27E | 0xBD | 0x205 | 0x06 | 0x406 => {
+                r.need(6)?
+                check_written(sheet.text.len())?
+                let row = le16(d, r.from).to_u32() + 1
+                let column = le16(d, r.from + 2).to_u32() + 1
+                let style = le16(d, r.from + 4)
+                waiting = .None
+                match r.kind {
+                    0x203 => {
+                        r.need(14)?
+                        sheet.push_old_number(row, column, book.formats.of(style), f64_at(d, r.from + 6), book.formats.from_1904)
+                    }
+                    0x27E => {
+                        r.need(10)?
+                        sheet.push_old_number(row, column, book.formats.of(style), short_number(le32(d, r.from + 6)), book.formats.from_1904)
+                    }
+                    0xBD => {
+                        for i in 0..(r.to - r.from - 6) / 6 {
+                            let c = r.from + 4 + 6 * i
+                            sheet.push_old_number(row, column + i.to_u32(), book.formats.of(le16(d, c)), short_number(le32(d, c + 2)), book.formats.from_1904)
+                        }
+                    }
+                    0xFD => {
+                        r.need(10)?
+                        let n = le32(d, r.from + 6)
+                        if n + 1 >= book.strings.starts.len() { fail bad_records() }
+                        let (a, b) = (book.strings.starts[n], book.strings.starts[n + 1])
+                        let format = book.formats.of(style)
+                        if a < b && format.keeps_text() {
+                            sheet.cells.push(SheetCell { row, from: a, len: b - a, column: column.to_u16(), shared: true, number: false })
+                        } else if a < b { sheet.push_old_text(row, column, format, book.strings.text.view_of()[a.to_u64()..b.to_u64()]) }
+                    }
+                    0x204 => {
+                        let t = r
+                        t.from += 6
+                        sheet.push_old_text(row, column, book.formats.of(style), std.bytes.of_str(t.text(d, 2)?))
+                    }
+                    0x205 => {
+                        r.need(8)?
+                        sheet.push_truth_or_error(row, column, book.formats.of(style), d[r.from + 6], d[r.from + 7] == 1)
+                    }
+                    _ => {
+                        r.need(22)?
+                        let v = r.from + 6
+                        if le16(d, v + 6) != 0xFFFF {
+                            let n = f64_at(d, v)
+                            // programs that don't work out formulas write 0, and ask for it to be done when the file is opened
+                            if n == 0.0 && (d[r.from + 14] & 2 != 0 || book.by_calc) {
+                                // where LibreOffice isn't there to do it, nobody should take the 0 for a result
+                                sheet.unsaved += 1
+                                sheet.push_old_text(row, column, NumberFormat {}, b"=?")
+                            } else { sheet.push_old_number(row, column, book.formats.of(style), n, book.formats.from_1904) }
+                        } else if d[v] == 0 { waiting = .Some((row, column, style)) }
+                        else if d[v] < 3 { sheet.push_truth_or_error(row, column, book.formats.of(style), d[v + 2], d[v] == 2) }
+                        if linked_address(d, r)? is .Some(url) { sheet.formula_links.push(SheetLink { row, column, url }) }
+                    }
+                }
+            }
+            0x207 => {
+                if waiting is .Some((row, column, style)) { sheet.push_old_text(row, column, book.formats.of(style), std.bytes.of_str(r.text(d, 2)?)) }
+                waiting = .None
+            }
+            0x208 => {
+                r.need(14)?
+                if d[r.from + 12] & 0x20 != 0 { sheet.hidden_rows.push(le16(d, r.from).to_u32() + 1) }
+            }
+            0x7D => {
+                r.need(10)?
+                let (a, b) = (le16(d, r.from), std.num.min(le16(d, r.from + 2), 255))
+                if d[r.from + 8] & 1 != 0 && a <= b { sheet.hidden_columns.push((a.to_u32() + 1, b.to_u32() + 1)) }
+            }
+            0xE5 => for i in 0..(r.to - r.from) / 8 { if old_range(d, r.from + 2 + 8 * i, r.to) is .Some(c) { sheet.merges.push(c) } }
+            // a table that Excel knows
+            0x872 | 0x878 => {
+                r.need(14)?
+                if le16(d, r.from + 12) == 5 && extras.tables.len() < 1000 && old_range(d, r.from + 4, r.to) is .Some(c) { extras.tables.push(c) }
+            }
+            0x1B8 => if old_range(d, r.from, r.to) is .Some(c) && old_link(d, r) is .Some(target) {
+                let id = "${extras.relations.len()}"
+                sheet.links.push((c, id.clone()))
+                extras.relations.push(Relation { id, kind: "hyperlink", target, external: true })
+            }
+            0x1C => {
+                r.need(8)?
+                if notes.get_cloned(le16(d, r.from + 6)) is .Some(text) {
+                    let author = r
+                    author.from += 8
+                    let by = short_name(if author.to - author.from > 2 { author.text(d, 2)? } else { "" })
+                    // Excel starts a comment with its author's name
+                    if !by.is_empty() && text.starts_with("$by:") { text = text[by.len() + 1..].trim().clone() }
+                    extras.comments_size += by.len() + text.len() + 32
+                    check_written(extras.comments_size)?
+                    extras.comments.push(SheetComment { row: le16(d, r.from).to_u32() + 1, column: le16(d, r.from + 2).to_u32() + 1, by, text })
+                }
+            }
+            _ => {}
+        }
+    }
+    extras.end = r.to
+    if depth != 0 { fail .Unreadable("the workbook ends early") }
+}
+
+@inline
+priv fn f64_at(d: [u8], i: u64) -> f64 { std.f64.from_bits(le32(d, i) + (le32(d, i + 4) << 32)) }
+
+/// A number in four bytes: whole, or the upper half of a fraction, and maybe a hundred times too large.
+@inline
+priv fn short_number(v: u64) -> f64 {
+    let n = if v & 2 != 0 { (v.to_u32().cast_signed() >> 2).to_f64() } else { std.f64.from_bits((v & 0xFFFF_FFFC) << 32) }
+    if v & 1 != 0 { n / 100.0 } else { n }
+}
+
+/// The format has no say in how truth values look.
+priv fn SheetData.push_truth_or_error(mut s: SheetData, row: u32, column: u32, format: NumberFormat, v: u8, is_error: bool) {
+    if !is_error {
+        let from = s.text.len()
+        s.text.push_str(if v == 0 { "FALSE" } else { "TRUE" })
+        s.push_old_cell(row, column, from, false)
+        return
+    }
+    let name = match v {
+        0 => "#NULL!"
+        7 => "#DIV/0!"
+        0x0F => "#VALUE!"
+        0x17 => "#REF!"
+        0x1D => "#NAME?"
+        0x24 => "#NUM!"
+        _ => "#N/A"
+    }
+    s.push_old_text(row, column, format, std.bytes.of_str(name))
+}
+
+priv fn SheetData.push_old_number(mut s: SheetData, row: u32, column: u32, format: NumberFormat, v: f64, from_1904: bool) {
+    let from = s.text.len()
+    let raw = ""
+    if v > -1.0e15 && v < 1.0e15 && v.trunc() == v { raw = "${v.to_i64()}" } else { std.text.push_f64_shortest(mut raw, v) }
+    format.push_number(mut s.text, std.bytes.of_str(raw), from_1904)
+    s.push_old_cell(row, column, from, true)
+}
+
+priv fn SheetData.push_old_text(mut s: SheetData, row: u32, column: u32, format: NumberFormat, text: [u8]) {
+    let from = s.text.len()
+    format.push_text(mut s.text, text)
+    s.push_old_cell(row, column, from, false)
+}
+
+priv fn SheetData.push_old_cell(mut s: SheetData, row: u32, column: u32, from: u64, number: bool) {
+    let (a, b) = span_in_spaces(s.text, from)
+    if a < b && column <= 256 { s.cells.push(SheetCell { row, from: a.to_u32(), len: (b - a).to_u32(), column: column.to_u16(), shared: false, number }) }
+}
+
+/// The cells between two rows and two columns, each in two bytes.
+priv fn old_range(d: [u8], at: u64, to: u64) -> Option<CellRange> {
+    if at + 8 > to { return .None }
+    let c = CellRange { top: le16(d, at).to_u32() + 1, bottom: le16(d, at + 2).to_u32() + 1, left: le16(d, at + 4).to_u32() + 1, right: le16(d, at + 6).to_u32() + 1 }
+    if c.top > c.bottom || c.left > c.right || c.right > 256 { return .None }
+    .Some(c)
+}
+
+/// UTF-16 up to a zero.
+priv fn text_to_zero(d: [u8], from: u64, to: u64) -> str {
+    let end = from
+    while end + 1 < to && (d[end] != 0 || d[end + 1] != 0) { end += 2 }
+    let r = Records { from, to: end }
+    let out = std.bytes.Bytes.new()
+    let _ = try r.push_text(d, (end - from) / 2, true, mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+/// The address that a link leads to, if it is outside this workbook ([MS-OSHARED] 2.3.7.1).
+priv fn old_link(d: [u8], r: Records) -> Option<str> {
+    let (i, to) = (r.from + 24, r.to)
+    if i + 8 > to { return .None }
+    let flags = le32(d, i + 4)
+    i += 8
+    // the words shown, and the window it opens in
+    for bit in [0x10u64, 0x80] {
+        if flags & bit == 0 { continue }
+        if i + 4 > to || le32(d, i) > (to - i - 4) / 2 { return .None }
+        i += 4 + 2 * le32(d, i)
+    }
+    if flags & 1 == 0 { return .None }
+    let out = ""
+    if flags & 0x100 != 0 {
+        if i + 4 > to { return .None }
+        out = text_to_zero(d, i + 4, std.num.min(to, i + 4 + 2 * std.num.min(le32(d, i), 65536)))
+    } else {
+        if i + 22 > to { return .None }
+        if d[i..i + 16] == b"\xE0\xC9\xEA\x79\xF9\xBA\xCE\x11\x8C\x82\x00\xAA\x00\x4B\xA9\x0B" { out = text_to_zero(d, i + 20, std.num.min(to, i + 20 + std.num.min(le32(d, i + 16), 65536))) }
+        else if d[i..i + 16] == b"\x03\x03\x00\x00\x00\x00\x00\x00\xC0\x00\x00\x00\x00\x00\x00\x46" {
+            // a file: its short name, then the whole one if that is another
+            let len = le32(d, i + 18)
+            let after = i + 22 + std.num.min(len, 65536) + 24
+            if after + 10 <= to && le32(d, after) > 6 { out = text_to_zero(d, after + 10, std.num.min(to, after + 10 + std.num.min(le32(d, after + 4), 65536))) }
+            else if len > 0 && len <= to - i - 22 {
+                let at = Records { from: i + 22, to }
+                let name = std.bytes.Bytes.new()
+                let _ = try at.push_text(d, len - 1, false, mut name)
+                out = std.text.from_utf8_lossy(name)
+            }
+        }
+    }
+    if out.is_empty() || out.len() > MOST_ADDRESS { .None } else { .Some(out) }
+}
+
+/// The address in the formula `HYPERLINK("address")` or `HYPERLINK("address", cell or text)`.
+priv fn linked_address(d: [u8], r: Records) -> Option<str> fails { OfficeError } {
+    let len = le16(d, r.from + 20)
+    let (i, to) = (r.from + 22, std.num.min(r.to, r.from + 22 + len))
+    // it ends with a call of function 359
+    if to < i + 8 || d[i] != 0x17 || d[to - 4] & 0x1F != 2 || d[to - 4] < 0x40 || le16(d, to - 2) != 359 { return .None }
+    let count = d[to - 3]
+    let text = Records { from: i + 1, to: to - 4 }
+    i = after_string(d, i)
+    // a second part, which is one text or one cell
+    if count == 2 && i < to - 4 { i = if d[i] == 0x17 { after_string(d, i) } else if d[i] & 0x1F == 4 && d[i] >= 0x40 { i + 5 } else { 0 } }
+    if i != to - 4 { return .None }
+    let url = text.text(d, 1)?
+    if url.is_empty() || url.len() > MOST_ADDRESS { .None } else { .Some(url) }
+}
+
+priv fn after_string(d: [u8], i: u64) -> u64 {
+    if i + 3 > d.len() { return d.len() }
+    i + 3 + d[i + 1].to_u64() * (if d[i + 2] & 1 == 1 { 2 } else { 1 })
+}
+
+/// Reads an old Office file, if it is a workbook.
+fn read_old_office(file: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let compound = open_compound(file)?
+    // Office puts a file with a password into such a file
+    if compound.entry("EncryptedPackage").is_some() { fail .Unreadable("the file is protected by a password") }
+    if compound.entry("WordDocument") is .Some(entry) { return read_old_word(file, compound, entry, options)? }
+    if compound.entry("PowerPoint Document") is .Some(entry) { return read_old_slides(file, compound, entry, options)? }
+    let .Some(entry) = compound.entry("Workbook") else { fail .Unreadable("the file has no document of Word, workbook of Excel or slides of PowerPoint 97 to 2003") }
+    let held = std.bytes.Bytes.new()
+    let d = compound.stream(file, entry, mut held)?
+    let book = open_old_workbook(d)?
+    let out = OfficeDocument {}
+    let (hidden_sheets, hidden_cells, written): (u64, u64, u64) = (0, 0, 0)
+    let read: u64 = 0
+    for entry in book.sheets {
+        if entry.hidden && !options.hidden {
+            hidden_sheets += 1
+            continue
+        }
+        out.total_pages += 1
+        if out.total_pages > options.max_pages { continue }
+        let (content, unseen, unsaved) = read_old_sheet(d, book, entry, options, mut read)?
+        hidden_cells += unseen
+        out.unsaved += unsaved
+        written += content.len()
+        check_written(written)?
+        out.pages.push(OfficePage { label: .Some(entry.name.clone()), content })
+    }
+    note_hidden(mut out.notes, hidden_sheets, hidden_cells)
+    out
+}
+
+/// The text of a sheet, how many cells with text are hidden in it, and how many formulas have no result.
+priv fn read_old_sheet(d: [u8], book: OldWorkbook, entry: OldSheet, options: OfficeOptions, mut read: u64) -> (str, u64, u64) fails { OfficeError } {
+    let sheet = SheetData {}
+    let extras = OldExtras {}
+    read_old_cells(d, entry.at, book, options, mut sheet, mut extras)?
+    read += extras.end - entry.at
+    if read > d.len() { fail .Unreadable("the sheets of the workbook lie over each other") }
+    let hidden = if options.hidden { HiddenPlaces {} } else { hidden_places(sheet) }
+    let cells = std.mem.take(mut sheet.cells)
+    sort_cells(mut cells)
+    let unseen = drop_unseen(mut cells, sheet.merges, hidden)
+    let out = std.bytes.Bytes.new()
+    out.push_str(if options.markdown { "## ${escape_paragraph(entry.name.replace("\n", " "))}\n\n" } else { "${entry.name}\n\n" })
+    if options.markdown {
+        let links = if options.links { sheet_links(sheet, extras.relations) } else { CellTexts {} }
+        for b in sheet_blocks(sheet, cells, extras.tables, hidden) { push_sheet_block(mut out, sheet, book.strings, cells, b, links)? }
+    } else { push_sheet_lines(mut out, sheet, book.strings, cells, hidden)? }
+    out.push_bytes(extras.drawing)
+    push_comment_list(mut extras.comments, hidden, options, mut out)?
+    check_written(out.len())?
+    let text = std.text.from_utf8_lossy(out)
+    ("${text.trim_end()}\n", unseen, sheet.unsaved)
+}

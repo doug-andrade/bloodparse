@@ -1,0 +1,916 @@
+/// Reads a PowerPoint file of PowerPoint 97 to 2003 (.ppt, [MS-PPT]) without LibreOffice. It writes the slides as the parts of
+/// a newer presentation, in memory, which `slides.blood` then reads.
+///
+/// The file is a row of records within records. Each slide, master and page of notes is one that a list of places finds by
+/// its number; a file that was saved often has a list for each time, and the last one counts.
+namespace bloodparse;
+
+/// How deep groups of shapes may lie within each other.
+priv const MOST_PPT_DEPTH: u64 = 60
+/// How many bytes of slides, masters and texts may be read in all. A slide can be named any number of times.
+priv const MOST_PPT_READ: u64 = 400_000_000
+/// How many masters may stand behind each other.
+priv const MOST_PPT_MASTERS: u64 = 5
+
+priv fn bad_ppt() -> OfficeError { .Unreadable("the PowerPoint file is damaged") }
+
+/// A record: its kind, the number in its head, and where what it holds is.
+@derive(Copy)
+priv struct PptRecord { kind: u64, number: u64, at: u64, to: u64 }
+
+/// The next record before `to`, where `i` is moved behind it.
+@inline
+priv fn next_record(d: [u8], mut i: u64, to: u64) -> Option<PptRecord> fails { OfficeError } {
+    if i + 8 > to { return .None }
+    let (head, kind, len) = (le16(d, i), le16(d, i + 2), le32(d, i + 4))
+    let at = i + 8
+    if len > to - at { fail bad_ppt() }
+    i = at + len
+    .Some(PptRecord { kind, number: head >> 4, at, to: at + len })
+}
+
+/// The first record of this kind and number in what a record holds.
+priv fn find_record(d: [u8], from: u64, to: u64, kind: u64, number: Option<u64>) -> Option<PptRecord> fails { OfficeError } {
+    let i = from
+    while next_record(d, mut i, to)? is .Some(r) { if r.kind == kind && (number.is_none() || number == .Some(r.number)) { return .Some(r) } }
+    .None
+}
+
+/// What one level of a text has in front of its paragraphs: a bullet, or nothing, if it says so.
+@derive(Copy)
+priv struct PptLevel { bullet: Option<bool> = .None }
+
+/// Letters or paragraphs in a row that look the same.
+@derive(Copy)
+priv struct PptRun { to: u64, level: u64 = 0, bullet: Option<bool> = .None, bold: bool = false, italic: bool = false, script: i64 = 0, font: Option<u64> = .None, sign_font: Option<u64> = .None, extra: u64 = 0 }
+
+/// The number of a paragraph in a list: the way it is written, and the first one.
+@derive(Copy)
+priv struct PptNumber { scheme: u64, start: u64 }
+
+/// A text of a slide, whose looks and links are read when it is written.
+priv struct PptText {
+    /// 0 is a title, 1 the text below it, 4 any other text, and 5 to 8 are other kinds of the first two.
+    kind: u64
+    /// Where its characters are, and whether each has two bytes.
+    at: u64 = 0
+    to: u64 = 0
+    wide: bool = false
+    /// Its paragraphs and letters, as `StyleTextPropAtom` has them.
+    style: Option<PptRecord> = .None
+    /// From which character to which there is which link.
+    links: Vec<(u64, u64, u64)> = []
+    /// Characters that stand for the number of the slide, the date and the like, and which.
+    signs: Vec<(u64, u64)> = []
+    numbers: Vec<Option<PptNumber>> = []
+}
+
+/// `footer` says whether it has a place for the text at the foot of slides.
+priv struct PptMaster { behind: u64 = 0, footer: bool = false, levels: std.BTreeMap<u64, Vec<PptLevel>> = std.BTreeMap.new() }
+
+@derive(Copy)
+priv struct PptSlide { reference: u64, id: u64, texts: u64, end: u64 }
+
+@derive(Copy)
+priv struct PptBox { left: i64, top: i64, right: i64, bottom: i64 }
+
+priv struct PptShape {
+    kind: u64 = 0
+    group: bool = false
+    gone: bool = false
+    place: Option<PptBox> = .None
+    about: str = ""
+    /// The text of letters that are drawn as a picture.
+    drawn: str = ""
+    picture: bool = false
+    object: bool = false
+    hidden: bool = false
+    table: bool = false
+    holder: Option<u64> = .None
+    link: u64 = 0
+    texts: Vec<PptText> = []
+    /// The text of the slide's outline that it shows.
+    outline: Option<u64> = .None
+}
+
+struct PptReader {
+    /// Where each part starts, by its number.
+    places: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    signs: Vec<str> = []
+    links: std.BTreeMap<u64, str> = std.BTreeMap.new()
+    masters: std.BTreeMap<u64, PptMaster> = std.BTreeMap.new()
+    master: u64 = 0
+    outlines: Vec<PptText> = []
+    /// The part that is written, and the relations it has.
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    relations: std.bytes.Bytes = std.bytes.Bytes.new()
+    related: std.BTreeSet<u64> = std.BTreeSet.new()
+    /// The numbers of the lists in outlines, by the slide and the kind of the text, in their order.
+    outline_numbers: std.BTreeMap<(u64, u64), Vec<Vec<Option<PptNumber>>>> = std.BTreeMap.new()
+    footer: str = ""
+    /// Who wrote comments.
+    people: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    number: u64 = 0
+    written: u64 = 0
+    read: u64 = 0
+}
+
+priv fn PptReader.count(mut r: PptReader, n: u64) fails { OfficeError } {
+    r.read += n
+    if r.read > MOST_PPT_READ { fail bad_ppt() }
+}
+
+fn PptReader.put(mut r: PptReader, t: str) fails { OfficeError } {
+    r.out.push_str(t)
+    r.written += t.len()
+    check_written(r.written)?
+}
+
+fn read_old_slides(file: [u8], compound: CompoundFile, entry: u64, options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    let held = std.bytes.Bytes.new()
+    let d = compound.stream(file, entry, mut held)?
+    let .Some(user) = compound.entry("Current User") else { fail bad_ppt() }
+    let kept = std.bytes.Bytes.new()
+    let u = compound.stream(file, user, mut kept)?
+    if u.len() < 20 { fail bad_ppt() }
+    if le32(u, 12) == 0xF3D1_C4DF { fail .Unreadable("the file is protected by a password") }
+    let r = PptReader {}
+    let document = r.read_places(d, le32(u, 16))?
+    let main = r.part(d, document)?
+    if main.kind != 0x3E8 { fail bad_ppt() }
+    let (slides, notes): (Vec<PptSlide>, Vec<PptSlide>) = ([], [])
+    let (footers, page_footers): (Option<PptRecord>, Option<PptRecord>) = (.None, .None)
+    let i = main.at
+    while next_record(d, mut i, main.to)? is .Some(p) {
+        if p.kind == 0xFF0 {
+            let k = p.at
+            while next_record(d, mut k, p.to)? is .Some(s) {
+                if s.kind != 0x3F3 || s.to - s.at < 16 { continue }
+                let one = PptSlide { reference: le32(d, s.at), id: le32(d, s.at + 12), texts: k, end: p.to }
+                if p.number == 0 { slides.push(one) } else if p.number == 2 { notes.push(one) } else { r.read_master(d, one)? }
+            }
+        } else if p.kind == 0x7D0 { r.read_outline_numbers(d, p)? }
+        else if p.kind == 0x3F2 { r.read_environment(d, p)? }
+        else if p.kind == 0x409 { r.read_links(d, p)? }
+        else if p.kind == 0xFD9 { if p.number == 3 { footers = .Some(p) } else if p.number == 4 { page_footers = .Some(p) } }
+    }
+    if slides.len() > MOST_PAGES { fail .TooLarge("the file has more than $MOST_PAGES slides") }
+    let pages: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    for n in notes { pages.insert(n.id, n.reference) }
+    let z = ZipPackage { parts: [], places: std.BTreeMap.new(), unpacked: std.BTreeMap.new() }
+    let (list, targets) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    list.push_str("<presentation>")
+    targets.push_str("<a>")
+    for k in 0..slides.len() {
+        list.push_str("<sldId r:id=\"$k\"/>")
+        targets.push_str("<Relationship Id=\"$k\" Type=\"slide\" Target=\"s$k\"/>")
+        // the reader counts those past the last one that it reads
+        if k >= options.max_pages && !tells_of_limit(options.max_pages) { break }
+        r.number = k + 1
+        r.read_slide(d, slides[k], footers, pages, mut z, k)?
+    }
+    list.push_str("</presentation>")
+    if !r.people.is_empty() {
+        let people = std.bytes.Bytes.new()
+        people.push_str("<a>")
+        for (name, id) in r.people.entries_cloned() { people.push_str("<cmAuthor id=\"$id\" name=\"$name\"/>") }
+        people.push_str("</a>")
+        z.made.insert("people", people.into_vec())
+        targets.push_str("<Relationship Id=\"p\" Type=\"commentAuthors\" Target=\"people\"/>")
+    }
+    targets.push_str("</a>")
+    z.made.insert("_rels/main.rels", targets.into_vec())
+    read_presentation(mut z, file, "main", list, options)?
+}
+
+/// Reads the lists of places, from the last one that was saved to the first, and gives the number of the document's part.
+priv fn PptReader.read_places(mut r: PptReader, d: [u8], last: u64) -> u64 fails { OfficeError } {
+    let (edit, document) = (last, 0u64)
+    let steps: u64 = 0
+    while true {
+        let i = edit
+        if !holds(d, i, 8) { fail bad_ppt() }
+        let .Some(e) = next_record(d, mut i, d.len())? else { fail bad_ppt() }
+        if e.kind != 0xFF5 || e.to - e.at < 28 { fail bad_ppt() }
+        // it names where the key is, if there is one
+        if e.to - e.at >= 32 && le32(d, e.at + 28) != 0 { fail .Unreadable("the file is protected by a password") }
+        if steps == 0 { document = le32(d, e.at + 16) }
+        let j = le32(d, e.at + 12)
+        if !holds(d, j, 8) { fail bad_ppt() }
+        let .Some(p) = next_record(d, mut j, d.len())? else { fail bad_ppt() }
+        if p.kind != 0x1772 { fail bad_ppt() }
+        let at = p.at
+        while at + 4 <= p.to {
+            let head = le32(d, at)
+            at += 4
+            for k in 0..head >> 20 {
+                if at + 4 > p.to { break }
+                let id = (head & 0xF_FFFF) + k
+                if !r.places.contains(id) { r.places.insert(id, le32(d, at)) }
+                at += 4
+            }
+        }
+        r.count(p.to - p.at)?
+        let before = le32(d, e.at + 8)
+        steps += 1
+        // each is behind the one from before
+        if before == 0 || steps > 10_000 { break }
+        if before >= edit { fail bad_ppt() }
+        edit = before
+    }
+    document
+}
+
+/// The part with this number.
+priv fn PptReader.part(mut r: PptReader, d: [u8], reference: u64) -> PptRecord fails { OfficeError } {
+    let .Some(at) = r.places.get_cloned(reference) else { fail bad_ppt() }
+    let i = at
+    if !holds(d, i, 8) { fail bad_ppt() }
+    let .Some(p) = next_record(d, mut i, d.len())? else { fail bad_ppt() }
+    r.count(p.to - p.at)?
+    p
+}
+
+/// Reads the names of the fonts, and the levels of text that isn't in a placeholder.
+priv fn PptReader.read_environment(mut r: PptReader, d: [u8], p: PptRecord) fails { OfficeError } {
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        if e.kind == 0x7D5 {
+            let k = e.at
+            while next_record(d, mut k, e.to)? is .Some(f) {
+                if f.kind != 0xFB7 || f.to - f.at < 64 || f.number > 5000 { continue }
+                let n: u64 = 0
+                while n < 32 && le16(d, f.at + 2 * n) != 0 { n += 1 }
+                let name = doc_text(d, f.at, n)
+                while r.signs.len() <= f.number { r.signs.push("") }
+                if is_sign_font(std.bytes.of_str(name)) { r.signs[f.number] = name }
+            }
+        } else if e.kind == 0xFA3 {
+            let other = r.masters.remove(0) ?? PptMaster {}
+            other.levels.insert(e.number, read_ppt_levels(d, e))
+            r.masters.insert(0, other)
+        }
+    }
+}
+
+priv fn PptReader.read_links(mut r: PptReader, d: [u8], p: PptRecord) fails { OfficeError } {
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        if e.kind != 0xFD7 { continue }
+        let (id, name, to, place) = (0u64, "", "", "")
+        let k = e.at
+        while next_record(d, mut k, e.to)? is .Some(f) {
+            if f.kind == 0xFD3 && f.to - f.at >= 4 { id = le32(d, f.at) }
+            else if f.kind == 0xFBA && f.to - f.at <= 2 * MOST_ADDRESS {
+                if f.number == 0 { name = doc_text(d, f.at, (f.to - f.at) / 2) } else if f.number == 1 { to = doc_text(d, f.at, (f.to - f.at) / 2) } else if f.number == 3 { place = doc_text(d, f.at, (f.to - f.at) / 2) }
+            }
+        }
+        // some have only a name, which is the address
+        if to.is_empty() && place.is_empty() && !name.contains(" ") {
+            if name.contains("://") { to = name } else if name.starts_with("www.") { to = "http://$name" } else if name.starts_with("mailto:") { to = name } else if name.contains("@") { to = "mailto:$name" }
+        }
+        // without an address, it leads to another slide
+        if !to.is_empty() { r.links.insert(id, if place.is_empty() || to.contains("#") { to } else { "$to#$place" }) }
+    }
+}
+
+priv fn PptReader.read_master(mut r: PptReader, d: [u8], s: PptSlide) fails { OfficeError } {
+    let p = r.part(d, s.reference)?
+    let out = PptMaster {}
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        if e.kind == 0xFA3 { out.levels.insert(e.number, read_ppt_levels(d, e)) }
+        // a master for titles has another one behind it
+        else if e.kind == 0x3EF && e.to - e.at >= 16 { out.behind = le32(d, e.at + 12) }
+        else if e.kind == 0x40C { out.footer = has_footer_place(d, e, 0)? }
+    }
+    r.masters.insert(s.id, out)
+}
+
+/// Whether one of the shapes in this record is the place for a footer.
+priv fn has_footer_place(d: [u8], p: PptRecord, depth: u64) -> bool fails { OfficeError } {
+    if depth > MOST_PPT_DEPTH { return false }
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        if e.kind == 0xBC3 && e.to - e.at >= 5 && d[e.at + 4] == 9 { return true }
+        // drawings, groups, shapes and what the program keeps about them
+        if (e.kind == 0xF002 || e.kind == 0xF003 || e.kind == 0xF004 || e.kind == 0xF011) && has_footer_place(d, e, depth + 1)? { return true }
+    }
+    false
+}
+
+/// Reads what a master says about the levels of a kind of text.
+priv fn read_ppt_levels(d: [u8], p: PptRecord) -> Vec<PptLevel> {
+    let out: Vec<PptLevel> = []
+    if p.to - p.at < 2 { return out }
+    let i = p.at + 2
+    for _ in 0..std.num.min(le16(d, p.at), 5) {
+        if p.number >= 5 { i += 2 }
+        let .Some(own) = read_ppt_paragraph(d, mut i, p.to) else { return out }
+        let bullet = own
+        // what a level doesn't say, the one above it does
+        if bullet.is_none() && !out.is_empty() { bullet = out[out.len() - 1].bullet }
+        out.push(PptLevel { bullet })
+        let run = PptRun { to: 0 }
+        if !read_ppt_letters(d, mut i, p.to, mut run) { return out }
+    }
+    out
+}
+
+/// Reads how paragraphs look, and gives whether they have a bullet, if they say so. `.None` if the record ends before.
+priv fn read_ppt_paragraph(d: [u8], mut i: u64, to: u64) -> Option<Option<bool>> {
+    if i + 4 > to { return .None }
+    let mask = le32(d, i)
+    i += 4
+    let bullet: Option<bool> = .None
+    if mask & 0xF != 0 {
+        if i + 2 > to { return .None }
+        if mask & 1 != 0 { bullet = .Some(le16(d, i) & 1 != 0) }
+        i += 2
+    }
+    for (bit, size) in [(0x80u64, 2u64), (0x10, 2), (0x40, 2), (0x20, 4), (0x800, 2), (0x1000, 2), (0x2000, 2), (0x4000, 2), (0x100, 2), (0x400, 2), (0x8000, 2)] { if mask & bit != 0 { i += size } }
+    if mask & 0x10_0000 != 0 {
+        if i + 2 > to { return .None }
+        i += 2 + 4 * le16(d, i)
+    }
+    if mask & 0x1_0000 != 0 { i += 2 }
+    if mask & 0xE_0000 != 0 { i += 2 }
+    if mask & 0x20_0000 != 0 { i += 2 }
+    if i > to { .None } else { .Some(bullet) }
+}
+
+/// Reads how letters look. False if the record ends before.
+priv fn read_ppt_letters(d: [u8], mut i: u64, to: u64, mut run: PptRun) -> bool {
+    if i + 4 > to { return false }
+    let mask = le32(d, i)
+    i += 4
+    if mask & 0xFFFF != 0 {
+        if i + 2 > to { return false }
+        let v = le16(d, i)
+        run.bold = mask & 1 != 0 && v & 1 != 0
+        run.italic = mask & 2 != 0 && v & 2 != 0
+        run.extra = (v >> 10) & 15
+        i += 2
+    }
+    if mask & 0x1_0000 != 0 {
+        if i + 2 > to { return false }
+        run.font = .Some(le16(d, i))
+        i += 2
+    }
+    for (bit, size) in [(0x20_0000u64, 2u64), (0x40_0000, 2)] { if mask & bit != 0 { i += size } }
+    if mask & 0x80_0000 != 0 {
+        if i + 2 > to { return false }
+        run.sign_font = .Some(le16(d, i))
+        i += 2
+    }
+    if mask & 0x2_0000 != 0 { i += 2 }
+    if mask & 0x4_0000 != 0 { i += 4 }
+    if mask & 0x8_0000 != 0 {
+        if i + 2 > to { return false }
+        run.script = doc_place(le16(d, i))
+        i += 2
+    }
+    i <= to
+}
+
+/// Reads the texts among some records, each of which starts with its kind.
+priv fn read_ppt_texts(d: [u8], from: u64, to: u64, mut outline: Option<u64>) -> Vec<PptText> fails { OfficeError } {
+    let out: Vec<PptText> = []
+    let i = from
+    let link: u64 = 0
+    while next_record(d, mut i, to)? is .Some(p) {
+        // the next slide
+        if p.kind == 0x3F3 { break }
+        let len = p.to - p.at
+        if p.kind == 0xF9F && len >= 4 {
+            out.push(PptText { kind: le32(d, p.at) })
+            continue
+        }
+        if p.kind == 0xF9E && len >= 4 { outline = .Some(le32(d, p.at)) }
+        if out.is_empty() { continue }
+        let k = out.len() - 1
+        match p.kind {
+            0xFA0 | 0xFA8 => {
+                out[k].at = p.at
+                out[k].wide = p.kind == 0xFA0
+                out[k].to = if out[k].wide { p.at + len / 2 * 2 } else { p.to }
+            }
+            0xFA1 => out[k].style = .Some(p)
+            0xFF2 => if p.number == 0 { link = ppt_link(d, p)? }
+            0xFDF => {
+                if p.number == 0 && len >= 8 && link != 0 { out[k].links.push((le32(d, p.at), le32(d, p.at + 4), link)) }
+            }
+            0xFD8 | 0xFF7 | 0xFF8 | 0xFF9 | 0xFFA | 0x1015 => if len >= 4 { out[k].signs.push((le32(d, p.at), p.kind)) }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The number of the link that a click leads to, or 0.
+priv fn ppt_link(d: [u8], p: PptRecord) -> u64 fails { OfficeError } {
+    let .Some(a) = find_record(d, p.at, p.to, 0xFF3, .None)? else { return 0 }
+    if a.to - a.at >= 9 && d[a.at + 8] == 4 { le32(d, a.at + 4) } else { 0 }
+}
+
+/// The numbers of lists, which PowerPoint 2000 and later keep apart from the rest, in what a shape or the document adds.
+priv fn read_ppt_numbers(d: [u8], p: PptRecord) -> Vec<Option<PptNumber>> {
+    let out: Vec<Option<PptNumber>> = []
+    let i = p.at
+    while i + 4 <= p.to && out.len() < 10_000 {
+        let mask = le32(d, i)
+        i += 4
+        let (has, scheme, start) = (false, 3u64, 1u64)
+        if mask & 0x80_0000 != 0 { i += 2 }
+        if mask & 0x200_0000 != 0 {
+            if i + 2 > p.to { return out }
+            has = le16(d, i) != 0
+            i += 2
+        }
+        if mask & 0x100_0000 != 0 {
+            if i + 4 > p.to { return out }
+            scheme = le16(d, i)
+            start = le16(d, i + 2)
+            i += 4
+        }
+        out.push(if has { Option.Some(PptNumber { scheme, start }) } else { .None })
+        // how its letters look
+        if i + 4 > p.to { return out }
+        let letters = le32(d, i)
+        i += 4
+        if letters & 0x10_0000 != 0 { i += 4 }
+        if i + 4 > p.to { return out }
+        let more = le32(d, i)
+        i += 4
+        for bit in [0u64, 1, 2, 6] { if more >> bit & 1 != 0 { i += 2 } }
+        if more >> 5 & 1 != 0 { i += 4 }
+        if more >> 9 & 1 != 0 {
+            if i + 4 > p.to { return out }
+            i += 4 + 4 * le32(d, i)
+        }
+    }
+    out
+}
+
+priv fn PptReader.read_outline_numbers(mut r: PptReader, d: [u8], p: PptRecord) fails { OfficeError } {
+    let .Some(tags) = find_record(d, p.at, p.to, 0x1388, .None)? else { return }
+    let .Some(a) = ppt_addition(d, tags, "___PPT9")? else { return }
+    let .Some(all) = find_record(d, a.at, a.to, 0xFAE, .None)? else { return }
+    let i = all.at
+    let of = (0u64, 0u64)
+    while next_record(d, mut i, all.to)? is .Some(e) {
+        if e.kind == 0xFAF && e.to - e.at >= 8 { of = (le32(d, e.at), le32(d, e.at + 4)) }
+        else if e.kind == 0xFAC {
+            let known = r.outline_numbers.remove(of) ?? []
+            known.push(read_ppt_numbers(d, e))
+            r.outline_numbers.insert(of, known)
+        }
+    }
+}
+
+/// What a newer PowerPoint adds to a shape, a slide or the document, under the name of its version, such as "___PPT9".
+priv fn ppt_addition(d: [u8], tags: PptRecord, version: str) -> Option<PptRecord> fails { OfficeError } {
+    let i = tags.at
+    while next_record(d, mut i, tags.to)? is .Some(t) {
+        if t.kind != 0x138A { continue }
+        let .Some(name) = find_record(d, t.at, t.to, 0xFBA, .None)? else { continue }
+        if doc_text(d, name.at, (name.to - name.at) / 2) != version { continue }
+        return find_record(d, t.at, t.to, 0x138B, .None)?
+    }
+    .None
+}
+
+/// Writes one slide as the part `s$k`, with its notes and comments.
+priv fn PptReader.read_slide(mut r: PptReader, d: [u8], s: PptSlide, footers: Option<PptRecord>, pages: std.BTreeMap<u64, u64>, mut z: ZipPackage, k: u64) fails { OfficeError } {
+    let p = r.part(d, s.reference)?
+    if p.kind != 0x3EE { fail bad_ppt() }
+    r.start_part()
+    let unused: Option<u64> = .None
+    r.outlines = read_ppt_texts(d, s.texts, s.end, mut unused)?
+    let seen: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    for o in 0..r.outlines.len() {
+        let kind = r.outlines[o].kind
+        let n = seen.get_cloned(kind) ?? 0
+        seen.insert(kind, n + 1)
+        if r.outline_numbers.get_view((s.id, kind)) is .Some(all) && n < all.len() {
+            r.outlines[o].numbers = all[n].clone()
+            r.count(r.outlines[o].numbers.len() * 24)?
+        }
+    }
+    let (page, hidden, foot, comments) = (0u64, false, footers, std.bytes.Bytes.new())
+    let drawing: Option<PptRecord> = .None
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        let len = e.to - e.at
+        if e.kind == 0x3EF && len >= 20 {
+            r.master = le32(d, e.at + 12)
+            page = le32(d, e.at + 16)
+        } else if e.kind == 0x3F9 && len >= 12 { hidden = le16(d, e.at + 10) & 4 != 0 }
+        else if e.kind == 0x40C { drawing = .Some(e) }
+        else if e.kind == 0xFD9 { foot = .Some(e) }
+        else if e.kind == 0x1388 { if ppt_addition(d, e, "___PPT10")? is .Some(a) { r.read_comments(d, a, mut comments)? } }
+    }
+    r.footer = if foot is .Some(f) && r.has_footer() { ppt_footer(d, f)? } else { "" }
+    r.put("<sld show=\"${if hidden { "0" } else { "1" }}\"><cSld><spTree>")?
+    if drawing is .Some(w) { r.read_drawing(d, w)? }
+    if !r.footer.is_empty() { r.put("<sp><nvSpPr><nvPr><ph type=\"ftr\"/></nvPr></nvSpPr><spPr><xfrm><off x=\"0\" y=\"1000000000\"/><ext cx=\"0\" cy=\"0\"/></xfrm></spPr><txBody><p><r><t>${as_xml(r.footer)}</t></r></p></txBody></sp>")? }
+    r.put("</spTree></cSld></sld>")?
+    let (slide, relations) = r.end_part()
+    z.made.insert("s$k", slide)
+    if page != 0 && pages.get_cloned(page) is .Some(n) {
+        relations.push_str("<Relationship Id=\"n\" Type=\"notesSlide\" Target=\"n$k\"/>")
+        r.start_part()
+        let q = r.part(d, n)?
+        r.put("<notes><cSld><spTree>")?
+        if find_record(d, q.at, q.to, 0x40C, .None)? is .Some(w) { r.read_drawing(d, w)? }
+        r.put("</spTree></cSld></notes>")?
+        let (notes, more) = r.end_part()
+        more.push_str("</a>")
+        z.made.insert("n$k", notes)
+        z.made.insert("_rels/n$k.rels", more.into_vec())
+    }
+    if !comments.is_empty() {
+        r.written += comments.len()
+        check_written(r.written)?
+        relations.push_str("<Relationship Id=\"c\" Type=\"comments\" Target=\"c$k\"/>")
+        z.made.insert("c$k", comments.into_vec())
+    }
+    relations.push_str("</a>")
+    z.made.insert("_rels/s$k.rels", relations.into_vec())
+}
+
+fn PptReader.start_part(mut r: PptReader) {
+    r.out = std.bytes.Bytes.new()
+    r.relations = std.bytes.Bytes.new()
+    r.relations.push_str("<a>")
+    r.related = std.BTreeSet.new()
+}
+
+fn PptReader.end_part(mut r: PptReader) -> (Vec<u8>, std.bytes.Bytes) {
+    let (out, relations) = (std.mem.replace(mut r.out, std.bytes.Bytes.new()), std.mem.replace(mut r.relations, std.bytes.Bytes.new()))
+    (out.into_vec(), relations)
+}
+
+/// The text at the foot of a slide, if it is shown.
+priv fn ppt_footer(d: [u8], p: PptRecord) -> str fails { OfficeError } {
+    let .Some(a) = find_record(d, p.at, p.to, 0xFDA, .None)? else { return "" }
+    if a.to - a.at < 4 || le16(d, a.at + 2) & 0x20 == 0 { return "" }
+    if find_record(d, p.at, p.to, 0xFBA, .Some(2))? is .Some(t) { doc_text(d, t.at, std.num.min(t.to - t.at, 2000) / 2) } else { "" }
+}
+
+priv fn PptReader.read_comments(mut r: PptReader, d: [u8], p: PptRecord, mut out: std.bytes.Bytes) fails { OfficeError } {
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(c) {
+        if c.kind != 0x2EE0 { continue }
+        let (by, words) = ("", "")
+        let k = c.at
+        while next_record(d, mut k, c.to)? is .Some(t) {
+            if t.kind != 0xFBA { continue }
+            if t.number == 0 { by = as_xml(doc_text(d, t.at, std.num.min(t.to - t.at, 400) / 2)) }
+            else if t.number == 1 { words = as_xml(ppt_lines(d, t)) }
+        }
+        let id = r.people.get_cloned(by) ?? r.people.len()
+        r.people.insert(by, id)
+        if out.is_empty() { out.push_str("<a>") }
+        out.push_str("<cm authorId=\"$id\"><text>$words</text></cm>")
+    }
+    if !out.is_empty() { out.push_str("</a>") }
+}
+
+/// Text with spaces where its lines end.
+priv fn ppt_lines(d: [u8], t: PptRecord) -> str {
+    let out = std.bytes.Bytes.new()
+    let from = t.at
+    let i = t.at
+    while i + 2 <= t.to {
+        let c = le16(d, i)
+        i += 2
+        if c != 13 && c != 11 && c != 10 { continue }
+        out.push_str(doc_text(d, from, (i - 2 - from) / 2))
+        out.push_byte(' ')
+        from = i
+    }
+    out.push_str(doc_text(d, from, (t.to - from) / 2))
+    out.into_str_lossy()
+}
+
+/// Reads the shapes of a slide or of its notes.
+priv fn PptReader.read_drawing(mut r: PptReader, d: [u8], p: PptRecord) fails { OfficeError } {
+    let .Some(all) = find_record(d, p.at, p.to, 0xF002, .None)? else { return }
+    let i = all.at
+    while next_record(d, mut i, all.to)? is .Some(g) { if g.kind == 0xF003 { r.read_group(d, g, 0)? } }
+}
+
+/// Reads what a group has, whose first shape is the group itself.
+priv fn PptReader.read_group(mut r: PptReader, d: [u8], g: PptRecord, depth: u64) fails { OfficeError } {
+    if depth > MOST_PPT_DEPTH { fail .Unreadable("the shapes of a slide lie too deep within each other") }
+    let first = true
+    let i = g.at
+    while next_record(d, mut i, g.to)? is .Some(p) {
+        if p.kind == 0xF003 {
+            r.read_group(d, p, depth + 1)?
+            continue
+        }
+        if p.kind != 0xF004 { continue }
+        let shape = r.read_shape(d, p)?
+        if first {
+            first = false
+            if depth == 0 { continue }
+            if shape.gone { return }
+            if shape.table && r.write_table(d, i, g.to, shape)? { return }
+            r.put("<grpSp><nvGrpSpPr><cNvPr${ppt_about(shape)}/></nvGrpSpPr><grpSpPr>${ppt_place(shape.place)}</grpSpPr>")?
+            continue
+        }
+        if !shape.gone { r.write_shape(d, shape)? }
+    }
+    if depth > 0 { r.put("</grpSp>")? }
+}
+
+priv fn ppt_about(s: PptShape) -> str { "${if s.hidden { " hidden=\"1\"" } else { "" }} descr=\"${as_xml(s.about)}\"" }
+
+priv fn ppt_place(place: Option<PptBox>) -> str {
+    let .Some(b) = place else { return "" }
+    // in the units of newer files, of which rows and columns have a least size
+    "<xfrm><off x=\"${b.left * 1588}\" y=\"${b.top * 1588}\"/><ext cx=\"${std.num.max(b.right - b.left, 0) * 1588}\" cy=\"${std.num.max(b.bottom - b.top, 0) * 1588}\"/></xfrm>"
+}
+
+/// A number with a sign.
+priv fn ppt_signed(v: u64) -> i64 { if v >= 0x8000_0000 { v.to_i64() - 0x1_0000_0000 } else { v.to_i64() } }
+
+priv fn PptReader.read_shape(mut r: PptReader, d: [u8], p: PptRecord) -> PptShape fails { OfficeError } {
+    let s = PptShape {}
+    let numbers: Vec<Option<PptNumber>> = []
+    let i = p.at
+    while next_record(d, mut i, p.to)? is .Some(e) {
+        let len = e.to - e.at
+        if e.kind == 0xF00A && len >= 8 {
+            s.kind = e.number
+            // deleted, or the background
+            s.gone = le32(d, e.at + 4) & 0x408 != 0
+        } else if e.kind == 0xF00B || e.kind == 0xF121 || e.kind == 0xF122 { read_ppt_options(d, e, mut s) }
+        else if e.kind == 0xF010 && len >= 8 && s.place.is_none() {
+            let n: [i64; 4] = if len >= 16 { [ppt_signed(le32(d, e.at)), ppt_signed(le32(d, e.at + 4)), ppt_signed(le32(d, e.at + 8)), ppt_signed(le32(d, e.at + 12))] }
+                else { [doc_place(le16(d, e.at)), doc_place(le16(d, e.at + 2)), doc_place(le16(d, e.at + 4)), doc_place(le16(d, e.at + 6))] }
+            s.place = .Some(PptBox { top: n[0], left: n[1], right: n[2], bottom: n[3] })
+        } else if e.kind == 0xF00F && len >= 16 {
+            s.place = .Some(PptBox { left: ppt_signed(le32(d, e.at)), top: ppt_signed(le32(d, e.at + 4)), right: ppt_signed(le32(d, e.at + 8)), bottom: ppt_signed(le32(d, e.at + 12)) })
+        } else if e.kind == 0xF011 {
+            let k = e.at
+            while next_record(d, mut k, e.to)? is .Some(c) {
+                if c.kind == 0xBC3 && c.to - c.at >= 5 { s.holder = .Some(d[c.at + 4].to_u64()) }
+                else if c.kind == 0xBC1 { s.object = true }
+                else if c.kind == 0xFF2 && c.number == 0 { s.link = ppt_link(d, c)? }
+                else if c.kind == 0x1388 {
+                    if ppt_addition(d, c, "___PPT9")? is .Some(a) && find_record(d, a.at, a.to, 0xFAC, .None)? is .Some(n) { numbers = read_ppt_numbers(d, n) }
+                }
+            }
+        } else if e.kind == 0xF00D { s.texts = read_ppt_texts(d, e.at, e.to, mut s.outline)? }
+    }
+    if s.texts.is_empty() && s.outline is .Some(k) && k < r.outlines.len() {
+        let t = r.outlines[k].clone()
+        r.count(t.numbers.len() * 24 + (t.links.len() + t.signs.len()) * 24)?
+        s.texts.push(t)
+    }
+    if s.texts.len() > 0 && !numbers.is_empty() { s.texts[0].numbers = numbers }
+    s
+}
+
+priv fn read_ppt_options(d: [u8], e: PptRecord, mut s: PptShape) {
+    let n = e.number
+    if 6 * n > e.to - e.at { return }
+    let at = e.at + 6 * n
+    for k in 0..n {
+        let (id, value) = (le16(d, e.at + 6 * k), le32(d, e.at + 6 * k + 2))
+        let which = id & 0x3FFF
+        if which == 0x104 && value != 0 { s.picture = true }
+        if which == 0x39F && value & 3 != 0 { s.table = true }
+        if which == 0x3BF && value & 0x2_0002 == 0x2_0002 { s.hidden = true }
+        if id & 0x8000 == 0 { continue }
+        if value > e.to - at { break }
+        if which == 0x381 { s.about = doc_text(d, at, value / 2) }
+        if which == 0xC0 { s.drawn = doc_text(d, at, value / 2) }
+        at += value
+    }
+}
+
+priv fn PptReader.write_shape(mut r: PptReader, d: [u8], s: PptShape) fails { OfficeError } {
+    let place = ppt_place(s.place)
+    // 75 is a picture; other shapes may be filled with one
+    if s.object || s.picture && s.kind == 75 {
+        let (from, to) = if s.object { ("<graphicFrame><nvPr", "<oleObj/></graphicFrame>") } else { ("<pic><nvPicPr", "</pic>") }
+        r.put("$from><cNvPr${ppt_about(s)}/>${if s.object { "</nvPr>" } else { "</nvPicPr>" }}$place$to")?
+        return
+    }
+    let holder = ""
+    if s.holder is .Some(h) {
+        holder = match h { 7 => "dt", 8 => "sldNum", 9 => "ftr", 10 => "hdr", 5 | 11 => return, 13 | 15 | 17 => "title", _ => "body" }
+        // it is written from what the slide says about it
+        if holder == "ftr" { return }
+    }
+    if s.texts.is_empty() && s.drawn.is_empty() { return }
+    r.put("<sp><nvSpPr><cNvPr${ppt_about(s)}/><nvPr>${if holder.is_empty() { "" } else { "<ph type=\"$holder\"/>" }}</nvPr></nvSpPr><spPr>$place</spPr><txBody>")?
+    if s.texts.is_empty() { r.put("<p><r><t>${as_xml(s.drawn)}</t></r></p>")? }
+    for t in s.texts { r.write_text(d, t, s.link)? }
+    r.put("</txBody></sp>")?
+}
+
+/// Writes a group whose shapes are the cells of a table. False if it has none.
+priv fn PptReader.write_table(mut r: PptReader, d: [u8], from: u64, to: u64, table: PptShape) -> bool fails { OfficeError } {
+    let cells: Vec<PptShape> = []
+    let i = from
+    while next_record(d, mut i, to)? is .Some(p) {
+        if p.kind != 0xF004 { continue }
+        let s = r.read_shape(d, p)?
+        // the others are its lines
+        if s.gone || s.kind == 20 || s.place.is_none() { continue }
+        cells.push(s)
+    }
+    if cells.len() < 2 { return false }
+    let (rows, columns): (std.BTreeMap<i64, u64>, std.BTreeMap<i64, u64>) = (std.BTreeMap.new(), std.BTreeMap.new())
+    for c in cells {
+        let b = c.place ?? PptBox { left: 0, top: 0, right: 0, bottom: 0 }
+        rows.insert(b.top, 0)
+        columns.insert(b.left, 0)
+    }
+    let grid: std.BTreeMap<(u64, u64), u64> = std.BTreeMap.new()
+    let n: u64 = 0
+    for (y, _) in rows.entries_cloned() {
+        rows.insert(y, n)
+        n += 1
+    }
+    let m: u64 = 0
+    for (x, _) in columns.entries_cloned() {
+        columns.insert(x, m)
+        m += 1
+    }
+    // no real table is as large, and one with gaps would take more than its cells
+    if n * m > 4 * cells.len() + 1000 { return false }
+    for k in 0..cells.len() {
+        let b = cells[k].place ?? PptBox { left: 0, top: 0, right: 0, bottom: 0 }
+        grid.insert((rows.get_cloned(b.top) ?? 0, columns.get_cloned(b.left) ?? 0), k)
+    }
+    r.put("<graphicFrame><nvPr><cNvPr${ppt_about(table)}/></nvPr>${ppt_place(table.place)}<tbl>")?
+    for y in 0..n {
+        r.put("<tr>")?
+        for x in 0..m {
+            r.put("<tc><txBody>")?
+            if grid.get_cloned((y, x)) is .Some(k) { for t in cells[k].texts { r.write_text(d, t, 0)? } }
+            r.put("</txBody></tc>")?
+        }
+        r.put("</tr>")?
+    }
+    r.put("</tbl></graphicFrame>")?
+    true
+}
+
+priv fn PptReader.has_footer(r: PptReader) -> bool { if r.masters.get_view(r.master) is .Some(m) { m.footer } else { false } }
+
+/// Whether paragraphs of this kind of text and level have a bullet, as the master of the slide says.
+priv fn PptReader.has_bullet(r: PptReader, kind: u64, level: u64) -> bool {
+    let id = r.master
+    for _ in 0..MOST_PPT_MASTERS {
+        let .Some(m) = r.masters.get_view(id) else { break }
+        // the kinds for halves of a slide and the like are based on the common ones
+        for k in [kind, match kind { 5 | 7 | 8 => 1, 6 => 0, _ => kind }] {
+            if m.levels.get_view(k) is .Some(all) && level < all.len() && all[level].bullet is .Some(b) { return b }
+        }
+        if m.behind == 0 { break }
+        id = m.behind
+    }
+    if r.masters.get_view(0) is .Some(m) && m.levels.get_view(kind) is .Some(all) && level < all.len() && all[level].bullet is .Some(b) { return b }
+    false
+}
+
+/// Reads how the paragraphs and letters of a text look: a run for each stretch.
+priv fn read_ppt_style(d: [u8], t: PptText, count: u64) -> (Vec<PptRun>, Vec<PptRun>) {
+    let (paragraphs, letters): (Vec<PptRun>, Vec<PptRun>) = ([], [])
+    let .Some(p) = t.style else { return (paragraphs, letters) }
+    let i = p.at
+    let at: u64 = 0
+    // the end of the text counts as one more character
+    while at <= count && i + 6 <= p.to {
+        at += le32(d, i)
+        let level = std.num.min(le16(d, i + 4), 4)
+        i += 6
+        let .Some(bullet) = read_ppt_paragraph(d, mut i, p.to) else { return (paragraphs, letters) }
+        paragraphs.push(PptRun { to: at, level, bullet })
+    }
+    at = 0
+    while at <= count && i + 4 <= p.to {
+        at += le32(d, i)
+        i += 4
+        let run = PptRun { to: at }
+        if !read_ppt_letters(d, mut i, p.to, mut run) { break }
+        letters.push(run)
+    }
+    (paragraphs, letters)
+}
+
+/// Writes the paragraphs of a text. `link` is that of the whole shape, or 0.
+priv fn PptReader.write_text(mut r: PptReader, d: [u8], t: PptText, link: u64) fails { OfficeError } {
+    let count = if t.wide { (t.to - t.at) / 2 } else { t.to - t.at }
+    if count == 0 { return }
+    r.count(count + (if t.style is .Some(y) { y.to - y.at } else { 0 }))?
+    // nothing but the number of the slide or the date
+    if count == t.signs.len() { return }
+    let (paragraphs, letters) = read_ppt_style(d, t, count)
+    let (p, l) = (0u64, 0u64)
+    // the numbers have a place in a list of which each run has the last four digits
+    let (turn, last) = (0u64, 0u64)
+    let i: u64 = 0
+    let signs: std.BTreeMap<u64, u64> = std.BTreeMap.new()
+    for (at, kind) in t.signs { signs.insert(at, kind) }
+    let ranges: std.BTreeMap<u64, (u64, u64)> = std.BTreeMap.new()
+    for (from, to, id) in t.links { ranges.insert(from, (to, id)) }
+    let linked: Option<(u64, u64)> = .None
+    while i <= count {
+        while p + 1 < paragraphs.len() && paragraphs[p].to <= i { p += 1 }
+        while l + 1 < letters.len() && letters[l].to <= i { l += 1 }
+        let level = if p < paragraphs.len() { paragraphs[p].level } else { 0 }
+        let own: Option<bool> = if p < paragraphs.len() { paragraphs[p].bullet } else { .None }
+        let bullet = own ?? r.has_bullet(t.kind, level)
+        let mark = if bullet { "<buChar/>" } else { "<buNone/>" }
+        if !t.numbers.is_empty() {
+            let extra = if l < letters.len() { letters[l].extra } else { 0 }
+            if extra < last { turn += 16 }
+            last = extra
+            let k = turn + extra
+            if bullet && k < t.numbers.len() && t.numbers[k] is .Some(n) { mark = "<buAutoNum type=\"${ppt_scheme(n.scheme)}\" startAt=\"${n.start}\"/>" }
+        }
+        r.put("<p><pPr lvl=\"$level\">$mark</pPr>")?
+        let text = std.bytes.Bytes.new()
+        let high: u32 = 0
+        let before = l
+        while i <= count {
+            let c = if i == count { 13u64 } else if t.wide { le16(d, t.at + 2 * i) } else { d[t.at + i].to_u64() }
+            while l + 1 < letters.len() && letters[l].to <= i { l += 1 }
+            if linked is .Some(o) && i >= o.0 { 
+                r.end_run(mut text, letters, before, .Some(o.1))?
+                linked = .None
+            }
+            if ranges.get_cloned(i) is .Some(o) {
+                r.end_run(mut text, letters, before, if linked is .Some(q) { Option.Some(q.1) } else if link != 0 { Option.Some(link) } else { .None })?
+                linked = .Some(o)
+            }
+            if l != before || c == 13 {
+                r.end_run(mut text, letters, before, if linked is .Some(q) { Option.Some(q.1) } else if link != 0 { Option.Some(link) } else { .None })?
+                before = l
+            }
+            // the text is only added to what was written when its look changes, and a few bytes can stand for the footer
+            check_written(r.written + text.len())?
+            i += 1
+            if c == 13 { break }
+            if signs.get_cloned(i - 1) is .Some(kind) {
+                if kind == 0xFD8 { text.push_str("${r.number}") } else if kind == 0xFFA { text.push_str(as_xml(r.footer)) }
+                continue
+            }
+            let u = c.to_u32()
+            if u == 11 { text.push_str("\n") }
+            else if u == 9 { text.push_str("\t") }
+            else if u >= 0xD800 && u < 0xDC00 { high = u }
+            else if u >= 0xDC00 && u < 0xE000 { if high != 0 { push_character(mut text, 0x10000 + ((high - 0xD800) << 10) + (u - 0xDC00)) } }
+            else { push_escaped(mut text, if u > 0x20 && u < 0x100 && r.is_sign_run(letters, l) { 0xF000 + u } else { u }) }
+        }
+        r.put("</p>")?
+        if i >= count { break }
+    }
+}
+
+/// Whether all letters of a run are signs, as in the font Symbol.
+@inline
+priv fn PptReader.is_sign_run(r: PptReader, letters: [PptRun], k: u64) -> bool { k < letters.len() && letters[k].font is .Some(f) && f < r.signs.len() && !r.signs[f].is_empty() }
+
+/// Writes the letters since the last change of their look.
+priv fn PptReader.end_run(mut r: PptReader, mut text: std.bytes.Bytes, letters: [PptRun], k: u64, link: Option<u64>) fails { OfficeError } {
+    if text.is_empty() { return }
+    let words = std.mem.replace(mut text, std.bytes.Bytes.new()).into_str_lossy()
+    let run = if k < letters.len() { letters[k] } else { PptRun { to: 0 } }
+    let more = ""
+    let font = if r.is_sign_run(letters, k) { run.font } else { run.sign_font }
+    if font is .Some(f) && f < r.signs.len() && !r.signs[f].is_empty() { more.push("<sym typeface=\"${as_xml(r.signs[f])}\"/>") }
+    if link is .Some(id) && r.links.get_cloned(id) is .Some(to) {
+        if !r.related.contains(id) {
+            r.related.insert(id)
+            r.relations.push_str("<Relationship Id=\"h$id\" Type=\"hyperlink\" Target=\"${as_xml(to)}\" TargetMode=\"External\"/>")
+            r.written += to.len()
+        }
+        more.push("<hlinkClick r:id=\"h$id\"/>")
+    }
+    let look = "<rPr b=\"${if run.bold { "1" } else { "0" }}\" i=\"${if run.italic { "1" } else { "0" }}\" baseline=\"${run.script}\">$more</rPr>"
+    // a line that ends within a paragraph
+    let first = true
+    for part in words.split("\n") {
+        if !first { r.put("<br/>")? }
+        first = false
+        if !part.is_empty() { r.put("<r>$look<t>$part</t></r>")? }
+    }
+}
+
+/// The name that newer files have for a way to write numbers.
+priv fn ppt_scheme(n: u64) -> str {
+    match n {
+        0 => "alphaLcPeriod", 1 => "alphaUcPeriod", 2 => "arabicParenR", 4 => "romanLcParenBoth", 5 => "romanLcParenR", 6 => "romanLcPeriod", 7 => "romanUcPeriod"
+        8 => "alphaLcParenBoth", 9 => "alphaLcParenR", 10 => "alphaUcParenBoth", 11 => "alphaUcParenR", 12 => "arabicParenBoth", 13 => "arabicPlain", 14 => "romanUcParenBoth", 15 => "romanUcParenR"
+        _ => "arabicPeriod"
+    }
+}

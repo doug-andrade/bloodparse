@@ -1,0 +1,347 @@
+/// Reads a file of values with commas, semicolons, tabs or bars between them (.csv, .tsv) as one table, without LibreOffice.
+/// Every value stays as the file has it: LibreOffice makes numbers and dates of them, so `00123` became `123` and long
+/// numbers lost digits, and then prints the table to pages, where columns ran together.
+namespace bloodparse;
+
+/// A value: where it is in the file, without its quotes.
+@derive(Copy)
+priv struct Field {
+    from: u32
+    to: u32
+    /// It has quotes in it that stand for one each, or text after its closing quote.
+    raw: bool = false
+}
+
+priv struct DelimitedScan {
+    separator: u8
+    at: u64 = 0
+    /// A quote had no end, so from here on they are text like any other.
+    plain_quotes: bool = false
+}
+
+/// Excel has no more, and LibreOffice neither.
+priv const MOST_FIELDS: u64 = 16384
+/// The separator is judged by the first records only.
+priv const RECORDS_JUDGED: u64 = 100
+/// In the order in which they are tried. Commas come last, as they are also in numbers and sentences.
+priv const SEPARATORS: [u8; 4] = ['\t', ';', '|', ',']
+
+/// Whether the file with this name has values with separators between them.
+fn is_delimited_name(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    lower.ends_with(".csv") || lower.ends_with(".tsv")
+}
+
+/// The next record. False after the last one.
+priv fn DelimitedScan.next(mut s: DelimitedScan, d: [u8], mut fields: Vec<Field>) -> bool fails { OfficeError } {
+    fields.clear()
+    if s.at >= d.len() { return false }
+    while true {
+        if fields.len() == MOST_FIELDS { fail .Unreadable("a line of the file has more than $MOST_FIELDS values") }
+        let from = s.at
+        // some programs write a space after each comma
+        let first = from
+        while first < d.len() && d[first] == ' ' { first += 1 }
+        let quoted = !s.plain_quotes && first < d.len() && d[first] == '"'
+        if quoted { from = first }
+        let i = from
+        let raw = false
+        if quoted {
+            i += 1
+            while i < d.len() {
+                if d[i] == '"' {
+                    if i + 1 < d.len() && d[i + 1] == '"' {
+                        raw = true
+                        i += 1
+                    } else { break }
+                }
+                i += 1
+            }
+            if i == d.len() {
+                s.plain_quotes = true
+                quoted = false
+                raw = false
+                i = from
+            }
+        }
+        let closed = i
+        if quoted { i += 1 }
+        while i < d.len() && d[i] != s.separator && d[i] != '\n' && d[i] != '\r' { i += 1 }
+        if quoted && i == closed + 1 && !raw { fields.push(Field { from: (from + 1).to_u32(), to: closed.to_u32() }) }
+        else { fields.push(Field { from: from.to_u32(), to: i.to_u32(), raw: quoted }) }
+        s.at = i + 1
+        if i >= d.len() { return true }
+        if d[i] == s.separator {
+            // an empty last value
+            if s.at == d.len() {
+                fields.push(Field { from: s.at.to_u32(), to: s.at.to_u32() })
+                return true
+            }
+            continue
+        }
+        if d[i] == '\r' && s.at < d.len() && d[s.at] == '\n' { s.at += 1 }
+        return true
+    }
+    false
+}
+
+/// The value without spaces around it, in `scratch` if it isn't in the file as such.
+@inline
+priv fn value_of(d: [u8], f: Field, mut scratch: std.bytes.Bytes) -> [u8] {
+    if !f.raw { return plain_value(d[f.from.to_u64()..f.to.to_u64()]) }
+    scratch.clear()
+    let i = f.from.to_u64() + 1
+    let end = f.to.to_u64()
+    let inside = true
+    while i < end {
+        if inside && d[i] == '"' {
+            if i + 1 < end && d[i + 1] == '"' { i += 1 } else {
+                inside = false
+                i += 1
+                continue
+            }
+        }
+        scratch.push_byte(d[i])
+        i += 1
+    }
+    plain_value(scratch.view_of())
+}
+
+/// Scripts write `="00123"` so that Excel keeps the zeros, and it shows what is in the quotes.
+@inline
+priv fn plain_value(v: [u8]) -> [u8] {
+    let (a, b) = (0u64, v.len())
+    while a < b && is_edge(v[a]) { a += 1 }
+    while b > a && is_edge(v[b - 1]) { b -= 1 }
+    if b - a >= 3 && v[a] == '=' && v[a + 1] == '"' && v[b - 1] == '"' && !has_quote(v[a + 2..b - 1]) { return v[a + 2..b - 1] }
+    v[a..b]
+}
+
+@inline
+priv fn is_edge(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+priv fn has_quote(v: [u8]) -> bool {
+    for c in v { if c == '"' { return true } }
+    false
+}
+
+/// The separator with which most of the first records have the same number of values, more than one.
+priv fn separator_of(d: [u8]) -> u8 fails { OfficeError } {
+    let best: u8 = ','
+    let (most, width): (u64, u64) = (0, 0)
+    let fields: Vec<Field> = []
+    for separator in SEPARATORS {
+        let s = DelimitedScan { separator }
+        let counts: Vec<u64> = []
+        for _ in 0..RECORDS_JUDGED {
+            if !s.next(d, mut fields)? { break }
+            if fields.len() > 1 { counts.push(fields.len()) }
+        }
+        counts.sort()
+        let same: u64 = 0
+        for i in 0..counts.len() {
+            same = if i > 0 && counts[i] == counts[i - 1] { same + 1 } else { 1 }
+            // where two fit as many records, the one that makes more values of them; of `item1,a;b` it is the comma
+            let wins = same > most || same == most && (if separator == ',' { counts[i] >= width && best != '\t' && !commas_in_values(d) } else { counts[i] > width })
+            if wins {
+                best = separator
+                most = same
+                width = counts[i]
+            }
+        }
+    }
+    best
+}
+
+/// Whether the commas of the first lines may all belong to numbers and sentences, such as "1,5" and "Smith, John".
+priv fn commas_in_values(d: [u8]) -> bool {
+    let lines: u64 = 0
+    for i in 0..d.len() {
+        if d[i] == '\n' {
+            lines += 1
+            if lines == RECORDS_JUDGED { return true }
+        }
+        if d[i] != ',' || i + 1 < d.len() && d[i + 1] == ' ' { continue }
+        if !(i > 0 && std.text.is_ascii_digit(d[i - 1]) && i + 1 < d.len() && std.text.is_ascii_digit(d[i + 1])) { return false }
+    }
+    true
+}
+
+@inline
+priv fn is_blank_field(d: [u8], f: Field) -> bool {
+    if f.raw { return false }
+    for i in f.from.to_u64()..f.to.to_u64() { if !is_edge(d[i]) { return false } }
+    true
+}
+
+/// The records from one empty line or change of shape to the next.
+priv struct DelimitedTable {
+    from: u64
+    /// Which columns have a value.
+    used: Vec<bool> = []
+    /// How many records at the start have one value only, as a title above a table.
+    titles: u64 = 0
+    records: u64 = 0
+    values: u64 = 0
+}
+
+/// Finds the shape of the next table, so that writing it needs no memory for its values. `s` stops where the one after it
+/// starts. Only one at a time is known, as a file can have millions.
+priv fn next_table(d: [u8], mut s: DelimitedScan, mut fields: Vec<Field>) -> Option<DelimitedTable> fails { OfficeError } {
+    let out: Option<DelimitedTable> = .None
+    let gap = false
+    while true {
+        let at = s.at
+        if !s.next(d, mut fields)? { break }
+        let (values, last): (u64, u64) = (0, 0)
+        for i in 0..fields.len() {
+            if !is_blank_field(d, fields[i]) {
+                values += 1
+                last = i
+            }
+        }
+        if values == 0 {
+            gap = out.is_some()
+            continue
+        }
+        // an empty line in the middle of a table, or at the end of a file that was put together, doesn't start another
+        let t = out ?? DelimitedTable { from: at }
+        let width = t.used.len()
+        if gap && (fields.len() != width && last >= width || fields.len() == 1 && width > 1) {
+            s.at = at
+            return .Some(t)
+        }
+        gap = false
+        while t.used.len() < fields.len() { t.used.push(false) }
+        for i in 0..fields.len() { if !is_blank_field(d, fields[i]) { t.used[i] = true } }
+        if values == 1 && last == 0 && t.titles == t.records { t.titles += 1 }
+        t.records += 1
+        t.values += values
+        out = .Some(t)
+    }
+    out
+}
+
+/// Reads such a file. `tabs_first` if its name says that it has tabs.
+fn read_delimited(data: [u8], tabs_first: bool, options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    if data.len() >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] < 9 { fail .Unreadable("the file isn't a list of values, but a package") }
+    if data.len() > 0xFFFF_0000 { fail .TooLarge("the file has more than 4 GB") }
+    let document = OfficeDocument { total_pages: 1 }
+    let held: Vec<u8> = []
+    let known = is_utf8(data)
+    if !known { held = if !is_utf16(data) && is_mostly_utf8(data) { without_bad_bytes(data, mut document.notes) } else { to_utf8(data, mut document.notes)? } }
+    let d = if known { data } else { held.view_of() }
+    for c in d { if c == 0 { fail .Unreadable("the file isn't text") } }
+    let from: u64 = if d.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 }
+    // Excel's way to name the separator
+    let separator: Option<u8> = .None
+    if d.len() >= from + 5 && d[from..from + 4] == b"sep=" && (d.len() == from + 5 || d[from + 5] == '\n' || d[from + 5] == '\r') {
+        separator = .Some(d[from + 4])
+        from += 5
+    }
+    let sep = separator ?? (if tabs_first { '\t' } else { separator_of(d[from..])? })
+    let out = std.bytes.Bytes.new()
+    let scratch = std.bytes.Bytes.new()
+    let fields: Vec<Field> = []
+    let ahead = DelimitedScan { separator: sep, at: from }
+    while true {
+        // a quote without an end is looked for once only
+        let plain_quotes = ahead.plain_quotes
+        let .Some(t) = next_table(d, mut ahead, mut fields)? else { break }
+        let s = DelimitedScan { separator: sep, at: t.from, plain_quotes }
+        // the width of a table of titles only is one
+        let width: u64 = 0
+        for u in t.used { if u { width += 1 } }
+        let titles = if width > 1 { t.titles } else { 0 }
+        // nearly empty tables may have billions of places
+        let pads = t.records < 1000 || t.records * width / 50 <= t.values
+        let done: u64 = 0
+        while done < t.records && s.next(d, mut fields)? {
+            if (fields.all { f => is_blank_field(d, f) }) { continue }
+            if options.markdown && done < titles {
+                out.push_str("${escape_paragraph(std.text.from_utf8_lossy(value_of(d, fields[0], mut scratch)))}\n\n")
+            } else if options.markdown {
+                out.push_byte('|')
+                for i in 0..(if pads { t.used.len() } else { fields.len() }) {
+                    if !t.used[i] { continue }
+                    if i < fields.len() && !is_blank_field(d, fields[i]) {
+                        out.push_byte(' ')
+                        push_escaped_cell(mut out, value_of(d, fields[i], mut scratch))
+                        out.push_str(" |")
+                    } else { out.push_str("  |") }
+                }
+                out.push_byte('\n')
+                if done == titles {
+                    out.push_byte('|')
+                    for _ in 0..width { out.push_str("---|") }
+                    out.push_byte('\n')
+                }
+            } else {
+                let last: u64 = 0
+                for i in 0..fields.len() { if !is_blank_field(d, fields[i]) { last = i } }
+                for i in 0..=last {
+                    if !t.used[i] { continue }
+                    for b in value_of(d, fields[i], mut scratch) { if b != '\r' { out.push_byte(if b == '\n' || b == '\t' { ' ' } else { b }) } }
+                    if i < last { out.push_byte('\t') }
+                }
+                out.push_byte('\n')
+            }
+            done += 1
+            check_written(out.len())?
+        }
+        out.push_byte('\n')
+    }
+    // one line end is enough at the end
+    while out.len() > 1 && out.byte(out.len() - 1) == '\n' && out.byte(out.len() - 2) == '\n' { out.truncate(out.len() - 1) }
+    document.pages.push(OfficePage { content: out.into_str_lossy() })
+    document
+}
+
+priv fn is_utf8(d: [u8]) -> bool { (try std.text.from_utf8_slice(d)) is .Ok(_) }
+
+/// Whether the file starts with the mark of UTF-16.
+priv fn is_utf16(d: [u8]) -> bool { d.len() >= 2 && (d[0] == 0xFF && d[1] == 0xFE || d[0] == 0xFE && d[1] == 0xFF) }
+
+/// Whether at least half of what isn't ASCII are letters in UTF-8: a file that was cut within one, or put together. In other
+/// encodings hardly any are.
+priv fn is_mostly_utf8(d: [u8]) -> bool {
+    let (good, bad): (u64, u64) = (0, 0)
+    let i: u64 = 0
+    while i < d.len() {
+        let c = d[i]
+        i += 1
+        if c < 0x80 { continue }
+        let more: u64 = if c >= 0xC2 && c < 0xE0 { 1 } else if c >= 0xE0 && c < 0xF0 { 2 } else if c >= 0xF0 && c < 0xF5 { 3 } else { 0 }
+        let end = i + more
+        while i < end && i < d.len() && d[i] >= 0x80 && d[i] < 0xC0 { i += 1 }
+        if more > 0 && i == end { good += 1 } else { bad += 1 }
+    }
+    good > 0 && good >= bad
+}
+
+priv fn without_bad_bytes(d: [u8], mut notes: Vec<str>) -> Vec<u8> {
+    notes.push("some bytes of the file aren't UTF-8, and show as \u{FFFD}")
+    std.bytes.of_str(std.text.from_utf8_lossy(d))
+}
+
+/// UTF-16 says so at its start. What is neither is most likely from Excel, which saves in the code page of the system.
+priv fn to_utf8(d: [u8], mut notes: Vec<str>) -> Vec<u8> fails { OfficeError } {
+    if is_utf16(d) {
+        let low = if d[0] == 0xFF { 0u64 } else { 1u64 }
+        let units: Vec<u16> = Vec.with_capacity(d.len() / 2)
+        let i: u64 = 2
+        while i + 1 < d.len() {
+            units.push(d[i + low].to_u16() + (d[i + 1 - low].to_u16() << 8))
+            i += 2
+        }
+        let text = std.sys.utf16_to_utf8(units) catch { _ => fail .Unreadable("the file isn't in a known encoding") }
+        return std.bytes.of_str(text)
+    }
+    notes.push("the file isn't in UTF-8, so its letters were read as Windows-1252")
+    let c1 = to_chars(CP1252_C1)
+    let out = std.bytes.Bytes.with_capacity(d.len() + d.len() / 8)
+    for b in d {
+        if b < 0x80 { out.push_byte(b) } else { out.push_str(from_chars([if b < 0xA0 { c1[(b - 0x80).to_u64()] } else { b.to_u32() }])) }
+    }
+    out.into_vec()
+}

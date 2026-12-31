@@ -2,20 +2,20 @@
 Package {
     name: "sample"
     entry: "sample.main"
-    toolchain: "0.0.26"
+    toolchain: "0.0.28"
     deps: [
         Dep {
             name: "bloodparse"
-            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.1.2" }
+            source: .Git { url: "https://github.com/doug-andrade/bloodparse.git", tag: "v0.2.0" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
             allow_ffi: true
             allow_callbacks: ["bloodparse_write_file_block"]
         }
     ]
     grants: [
-        Grant { via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["bloodparse", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["bloodparse", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["bloodparse", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["bloodparse", "http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }

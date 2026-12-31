@@ -1,0 +1,298 @@
+/// Tells for a few pages of a file whether all that they use is as it was written, without going through the whole file.
+///
+/// `outline_pdf` reads a file from its start to its end to find damage anywhere, which takes most of the time where one page of
+/// a large file is asked for. Here only what the wanted pages lead to is looked at, by the file's own table of contents. That is
+/// enough where the table, the tree of pages and the end of the file are in order. Whatever isn't, or is only odd, is a no, and
+/// then the whole file is gone through as before.
+///
+/// Of a large file our reader holds only the objects at first (`hold_objects`). The streams that the pages use are read here.
+namespace bloodparse;
+
+/// With more pages than this, the whole file is gone through. That can be done while the pages are read.
+priv const MOST_FEW_PAGES: u64 = 99
+/// So many objects are looked at for them.
+priv const MOST_USED_OBJECTS: u64 = 100_000
+
+/// How many bytes our reader may hold of a file of which only a few pages are wanted, without their streams.
+const MOST_OBJECT_BYTES: u64 = 48 * 1024 * 1024
+
+/// And how many bytes of streams it may add for them. For pages with larger drawings it can take more memory than PDFium does, and looking
+/// into those first takes longer than what is saved.
+priv const MOST_ADDED_BYTES: u64 = 1024 * 1024
+
+/// Whether so few pages are asked for that it pays to look only at what they use.
+fn wants_few_pages(targets: Option<Set<u32>>, max_pages: u64) -> bool {
+    std.num.min(if targets is .Some(t) { t.len() } else { std.u64.MAX }, max_pages) <= MOST_FEW_PAGES
+}
+
+/// What `has_sound_pages` found out.
+enum PagesFound {
+    Sound
+    /// Something is damaged or odd.
+    Odd
+    /// All but these streams is sound. They are so large that they are better looked into beside the reading of the pages, and our reader
+    /// doesn't hold those of a large file.
+    Heavy(LargeStreams)
+}
+
+/// Streams of a file that weren't looked into yet.
+struct LargeStreams {
+    /// Where they are, and what they are.
+    streams: Vec<(FileCut, FoundObject)>
+}
+
+/// Whether they are sound. `input` is what they are in, and of a file one after the other is read.
+fn LargeStreams.are_sound(l: LargeStreams, input: PdfInput) -> bool needs { std.sys.Fs } {
+    let check = StreamCheck {}
+    let path = match input {
+        .Bytes(data) => {
+            for (at, o) in l.streams { if o.can_be_checked() && !check.is_sound(o, data[at.from..at.from + at.len]) { return false } }
+            return true
+        }
+        .File(path) => path
+    }
+    let found = try {
+        let file = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move file)
+        let part = std.bytes.Bytes.new()
+        for (at, o) in l.streams {
+            if !o.can_be_checked() { continue }
+            // it would have to be held to be checked
+            if at.len > MOST_SHARED_FILE_BYTES { return false }
+            part.clear()
+            let _ = std.sys.Fs.read_at(file, at.from, at.len, mut part)?
+            if part.len() != at.len || !check.is_sound(o, part.view_of()) { return false }
+        }
+    }
+    found is .Ok(_)
+}
+
+/// What was looked at for the wanted pages.
+priv struct PagesCheck {
+    seen: Set<u32> = Set.new()
+    streams: StreamCheck = StreamCheck {}
+    /// Streams that aren't held, by their place among those, with what has to be known to look into them.
+    left_out: Map<u64, FoundObject> = Map.new()
+    /// The streams of a file that is held as a whole, and how long they are together.
+    held: Vec<(FileCut, FoundObject)> = []
+    held_len: u64 = 0
+}
+
+/// Whether all that the wanted pages use is sound, `with_tags` also what says which of their texts are headings. `f` was opened from
+/// `input`, and holds all that they use after that.
+fn OwnFile.has_sound_pages(mut f: OwnFile, input: PdfInput, targets: Option<Set<u32>>, max_pages: u64, with_tags: bool) -> PagesFound needs { std.sys.Fs } {
+    let check = PagesCheck {}
+    {
+        let reader = f.doc.worker_over(file_bytes(input, f.doc))
+        let wanted: Vec<FilePage> = []
+        for i in 0..reader.pages.len() {
+            if wanted.len() >= max_pages { break }
+            if targets is .Some(t) && !t.contains(i.to_u32() + 1) { continue }
+            wanted.push(reader.pages[i])
+        }
+        if !((try reader.file.are_sound_pages(wanted, with_tags, mut check)) is .Ok(true)) { return .Odd }
+        if check.held_len > MOST_ADDED_BYTES { return .Heavy(LargeStreams { streams: move check.held }) }
+        for (at, o) in check.held {
+            if o.can_be_checked() && !check.streams.is_sound(o, reader.file.data[at.from..at.from + at.len]) { return .Odd }
+        }
+    }
+    if check.left_out.is_empty() { return .Sound }
+    let .File(path) = input else { return .Odd }
+    match try f.doc.add_streams(path, mut check) {
+        .Ok(found) => found
+        .Err(_) => .Odd
+    }
+}
+
+/// Reads the streams in `check.left_out` from the file at `path`, if they aren't too large, and whether they are sound.
+priv fn OwnDocument.add_streams(mut d: OwnDocument, path: str, mut check: PagesCheck) -> PagesFound needs { std.sys.Fs } fails { std.sys.IoError } {
+    let which: Vec<u64> = []
+    for i in check.left_out.keys() { which.push(i) }
+    which.sort()
+    let streams: Vec<(FileCut, FoundObject)> = []
+    let cut_lens: Vec<u64> = []
+    let more: u64 = 0
+    for i in which {
+        let at = d.opened.left_out()[i]
+        more += at.len
+        cut_lens.push(at.len)
+        // with its last bytes, which may be held
+        if (try check.left_out.get(i)) is .Ok(o) { streams.push((FileCut { len: o.stream_to - o.stream_from, ..at }, o)) }
+    }
+    if more > MOST_ADDED_BYTES { return .Heavy(LargeStreams { streams: move streams }) }
+    d.opened.put_back(mut d.data, which)
+    let file = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move file)
+    let part = std.bytes.Bytes.new()
+    let (before, k) = (0u64, 0u64)
+    for (p, o) in streams {
+        part.clear()
+        let _ = std.sys.Fs.read_at(file, p.from, p.len, mut part)?
+        // the file was changed in the meantime
+        if part.len() != p.len { return .Odd }
+        if o.can_be_checked() && !check.streams.is_sound(o, part.view_of()) { return .Odd }
+        d.data.copy_from_slice(p.held + before, part.view_of(), 0, p.len)
+        before += cut_lens[k]
+        k += 1
+    }
+    .Sound
+}
+
+/// Whether what the pages of `wanted` use is sound, but for the streams that aren't held.
+priv fn PdfFile.are_sound_pages(mut f: PdfFile, wanted: [FilePage], with_tags: bool, mut check: PagesCheck) -> bool fails { Refusal } {
+    if f.has_junk || !ends_with_table(f.data) { return false }
+    // the tables of contents that are streams are among what was read when the file was opened, and so are the tree of pages and
+    // the streams with objects that it is in
+    for i in 0..f.streams.len() {
+        let s = f.streams[i]
+        if f.store.is_name(f.store.entry(s.dict, b"Type"), b"XRef") && !f.is_whole_stream(s, mut check)? { return false }
+    }
+    let waiting: Vec<u32> = []
+    if f.trailer_entry(b"Root") is .Ref(n) && !f.is_whole_object(n, mut check)? { return false }
+    for page in wanted {
+        let node = page.number
+        for depth in 0..DEEPEST_PAGE_GROUP + 1 {
+            if !check.seen.insert(node) { break }
+            if !f.is_whole_object(node, mut check)? { return false }
+            let v = f.object(node)?
+            f.add_refs(f.raw(v, b"Resources"), mut waiting)
+            if depth == 0 {
+                f.add_refs(f.raw(v, b"Contents"), mut waiting)
+                if !f.has_whole_notes(v, mut check)? { return false }
+            }
+            let .Ref(parent) = f.raw(v, b"Parent") else { break }
+            node = parent
+        }
+    }
+    while (try waiting.pop()) is .Ok(n) {
+        if !check.seen.insert(n) { continue }
+        if check.seen.len() > MOST_USED_OBJECTS { return false }
+        if !f.is_whole_object(n, mut check)? { return false }
+        let v = f.object(n)?
+        // links to other pages lead out of this one
+        if f.has_name(v, b"Type", b"Page")? || f.has_name(v, b"Type", b"Pages")? || f.has_name(v, b"Type", b"Catalog")? { continue }
+        f.add_refs(v, mut waiting)
+    }
+    !with_tags || f.has_whole_tags(wanted, mut check)?
+}
+
+/// Whether all that is read to find the tags of the pages is there.
+priv fn PdfFile.has_whole_tags(mut f: PdfFile, wanted: [FilePage], mut check: PagesCheck) -> bool fails { Refusal } {
+    let first = f.notes.len()
+    let tags = f.tag_tree(f.page_count)?
+    for page in wanted { let _ = tags.page_nodes(mut f, page, Map.new())? }
+    for i in first..f.notes.len() {
+        let n = f.notes[i].number
+        if check.seen.insert(n) && !f.is_whole_object(n, mut check)? { return false }
+    }
+    true
+}
+
+/// Whether the links and other notes on the page `v` are there. What they lead to in turn isn't text of the page.
+priv fn PdfFile.has_whole_notes(mut f: PdfFile, v: PdfValue, mut check: PagesCheck) -> bool fails { Refusal } {
+    let raw = f.raw(v, b"Annots")
+    if raw is .Ref(n) && check.seen.insert(n) && !f.is_whole_object(n, mut check)? { return false }
+    let notes = f.resolve(raw)?
+    for i in 0..list_len(notes) {
+        if f.raw_item(notes, i) is .Ref(n) && check.seen.insert(n) && !f.is_whole_object(n, mut check)? { return false }
+    }
+    true
+}
+
+/// Adds the numbers of the objects that `v` refers to.
+priv fn PdfFile.add_refs(f: PdfFile, v: PdfValue, mut out: Vec<u32>) {
+    match v {
+        .Ref(n) => out.push(n)
+        .List(r) | .Dict(r) => {
+            // values lie in each other only as deep as the reader lets them
+            for i in r.from.to_u64()..r.from.to_u64() + r.count.to_u64() { f.add_refs(f.store.values[i], mut out) }
+        }
+        .Stream(_) => f.add_refs(.Dict(f.dict_of(v)), mut out)
+        _ => {}
+    }
+}
+
+/// Whether object `number` is where the table of contents says, and as it was written. One that the table doesn't have, or has as free, is
+/// odd: it may be there all the same, and then a file with more damage is rebuilt with it.
+priv fn PdfFile.is_whole_object(mut f: PdfFile, number: u32, mut check: PagesCheck) -> bool fails { Refusal } {
+    let .Some((at, is_packed)) = f.stated_place(number)? else { return false }
+    // the stream that holds it, which can't be in another one
+    if is_packed { return !f.object(number)?.is_null() && (!check.seen.insert(at.to_u32()) || f.is_whole_object(at.to_u32(), mut check)?) }
+    // this counts what it reads, so that a file can't have the same bytes gone through again and again
+    let v = f.object(number)?
+    let .Some(to) = whole_value_end(f.data, at, number) else { return false }
+    f.check_uncut(at, to)?
+    match v {
+        .Stream(s) => f.is_whole_stream(f.streams[s.to_u64()], mut check)?
+        _ => pdf_word_at(f.data, skip_space(f.data, to), "endobj")
+    }
+}
+
+/// Whether a stream ends where it says, and is as it was written. One that isn't held is looked into later.
+priv fn PdfFile.is_whole_stream(mut f: PdfFile, s: FileStream, mut check: PagesCheck) -> bool fails { Refusal } {
+    let len = f.resolve(f.store.entry(s.dict, b"Length"))?.as_int() ?? -1
+    if len < 0 || f.held_end(s.from, len.to_u64())? != s.to || !pdf_word_at(f.data, skip_space(f.data, s.to), "endstream") { return false }
+    // of a picture as little is known as when the whole file is gone through, and our reader never looks into it
+    if f.store.is_name(f.store.entry(s.dict, b"Subtype"), b"Image") { return true }
+    let filter = f.resolve(f.store.entry(s.dict, b"Filter"))?
+    if filter is .List(_) { filter = f.item(filter, 0)? }
+    let kind = if f.store.is_name(f.store.entry(s.dict, b"Type"), b"XRef") { ObjectKind.XrefStream } else { ObjectKind.Other }
+    let is_flate = f.store.is_name(filter, b"FlateDecode") || f.store.is_name(filter, b"Fl")
+    // what is encrypted can't be checked
+    let is_plain = filter.is_null() && !s.is_sealed
+    let o = FoundObject {
+        num: s.number, gen: 0, at: 0, from: 0, to: 0, stream_from: s.from, stream_to: s.from + len.to_u64(), kind, is_flate: is_flate && !s.is_sealed, is_plain, is_whole: true
+    }
+    match f.cut_at(s.from, s.to, len.to_u64()) {
+        .None if f.holds_all() => {
+            check.held.push((FileCut { from: s.from, len: len.to_u64(), held: s.from }, o))
+            check.held_len += len.to_u64()
+            true
+        }
+        .None => !o.can_be_checked() || check.streams.is_sound(o, f.data[s.from..s.to])
+        .Some(.Some(i)) => {
+            check.left_out.insert(i, o)
+            true
+        }
+        .Some(.None) => false
+    }
+}
+
+/// The same for a file that isn't held.
+fn PdfInput.ends_with_table(input: PdfInput) -> bool needs { std.sys.Fs } {
+    let path = match input {
+        .Bytes(data) => return ends_with_table(data)
+        .File(path) => path
+    }
+    let end = try {
+        let file = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move file)
+        let size = std.sys.Fs.size(file)?
+        let from = size.saturating_sub(LONGEST_END)
+        let part = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(file, from, size - from, mut part)?
+        move part
+    }
+    match end {
+        .Ok(part) => ends_with_table(part.view_of())
+        .Err(_) => false
+    }
+}
+
+/// With more space behind it, the end of a file is odd.
+priv const LONGEST_END: u64 = 1024
+
+/// Whether nothing but space follows the place of the last table of contents and the mark behind it. After a cut or a change that
+/// wasn't saved to its end, something does.
+priv fn ends_with_table(d: [u8]) -> bool {
+    let i = d.len()
+    while i > 0 && is_pdf_space(d[i - 1]) { i -= 1 }
+    if i < 5 || !std.bytes.eq(d[i - 5..i], b"%%EOF") { return false }
+    i -= 5
+    while i > 0 && is_pdf_space(d[i - 1]) { i -= 1 }
+    let end = i
+    while i > 0 && is_digit(d[i - 1]) { i -= 1 }
+    if i == end { return false }
+    while i > 0 && is_pdf_space(d[i - 1]) { i -= 1 }
+    i >= 9 && std.bytes.eq(d[i - 9..i], b"startxref")
+}

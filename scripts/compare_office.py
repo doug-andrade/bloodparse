@@ -155,7 +155,7 @@ def stopped(how, sent, ignored=False, mode="slow"):
         more = {"PATH": f"{d / 'bin'}:{env['PATH']}", "TMPDIR": str(d / "tmp"), "STAND_IN": "quick" if ignored else mode, "STAND_IN_PDF": str(PDF), "STAND_IN_LOG": str(d / "log")}
         stdin = open(d / "a.docx", "rb") if how != "stdin" else subprocess.PIPE
         # a shell has programs in the background ignore SIGINT
-        p = subprocess.Popen([str(ROOT / "bp"), "parse", "a.docx" if how != "stdin" else "-", "--no-ocr", "-q", "--password", "open sesame"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        p = subprocess.Popen([str(ROOT / "bp"), "parse", "a.docx" if how != "stdin" else "-", "--no-ocr", "-q", "--password", "open sesame", "--office-reader", "libreoffice"], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              env=env | more, cwd=d, start_new_session=True, preexec_fn=None if sent == signal.SIGKILL else lambda: signal.signal(sent, signal.SIG_IGN if ignored else signal.SIG_DFL))
         if how == "stdin":
             p.stdin.write(b"{\\rtf1 made up}")
@@ -230,6 +230,12 @@ def other_words(want, got):
         or got == "Error: conversion error: SVG data parsing failed" and want.startswith(got)
 
 
+def through_libreoffice(case):
+    """The case for bp. It reads RTF files, old Word files, old PowerPoint files, OpenDocument texts and presentations, CSV and TSV files itself unless it is asked to do as LiteParse does."""
+    mode, name, args = case
+    return (mode, name, args + " --office-reader libreoffice") if name.endswith((".rtf", ".doc", ".ppt", ".odt", ".ott", ".odp", ".otp", ".csv", ".tsv")) else case
+
+
 def main():
     args = sys.argv[1:]
     pool = concurrent.futures.ThreadPoolExecutor(os.cpu_count())
@@ -258,7 +264,7 @@ def main():
     saved = json.loads(gzip.decompress(SAVED.read_bytes()))
     assert len(saved["cases"]) == len(CASES)
     bad = words = 0
-    for case, want, got in zip(CASES, map(without_password, saved["cases"]), pool.map(lambda c: run(ROOT / "bp", *c), CASES)):
+    for case, want, got in zip(CASES, map(without_password, saved["cases"]), pool.map(lambda c: run(ROOT / "bp", *c), map(through_libreoffice, CASES))):
         if want != got:
             bad += 1
             print("DIFFERS:", *case)

@@ -50,12 +50,31 @@ def check_batch(folder, jobs):
         assert errors.count(f"{name}.pdf →") == 1 and "says line 19" in (to / f"{name}.txt").read_text(), errors
 
 
+def check_batch_ahead(folder):
+    """A batch of so many files reads some at once on Linux, where the memory is that of all of them."""
+    into, to = folder / "many", folder / "many_out"
+    into.mkdir()
+    for i in range(320):
+        (into / f"{i:03}.csv").write_text(f"file,{i}\n")
+    (into / "005x.pdf").write_bytes(ENDLESS)
+    (into / "100.csv").write_text("".join(f"{i},some text,{i * 7},more\n" for i in range(1500000)))
+    code, _, errors, _ = run(["batch-parse", "--num-workers", "4", "--timeout", "2", "--max-memory", "60", str(into), str(to)])
+    assert code == 1 and "319 succeeded, 2 failed" in errors and errors.count("found 321 files") == 1, errors
+    assert errors.count(f"error parsing {into}/005x.pdf: {LATE.replace('1 s', '2 s')}\n") == 1, errors
+    assert errors.count(f"error parsing {into}/100.csv: {FULL.replace('1 MB', '60 MB')}\n") == 1, errors
+    said = [line.split()[1] for line in errors.split("\n") if " \u2192 " in line]
+    assert said == [f"{into}/{i:03}.csv" for i in range(320) if i != 100], errors
+    for i in range(320):
+        assert (to / f"{i:03}.txt").exists() == (i != 100) and (i == 100 or str(i) in (to / f"{i:03}.txt").read_text()), i
+
+
 def check_children(folder):
     office = folder / "libreoffice"
     office.write_text("#!/bin/sh\nsleep 20\n")
     office.chmod(0o755)
     (folder / "a.rtf").write_text("{\\rtf1 text}")
     service = Service("--timeout=1", PATH=f"{folder}:{os.environ['PATH']}")
+    assert service.ask({"op": "configure", "config": {"office_reader": "libreoffice"}}) == {"result": True}
     counts = []
     for _ in range(4):
         assert service.ask({"op": "parse", "path": str(folder / "a.rtf")}) == {"error": LATE}
@@ -107,6 +126,8 @@ def main():
         for jobs in ("1", "2"):
             check_batch(folder, jobs)
             print(f"ok   a batch with --jobs {jobs}")
+        check_batch_ahead(folder)
+        print("ok   a batch of many files")
         service = Service("--timeout=1")
         assert service.ask({"op": "configure", "config": {"quiet": True, "output_format": "markdown"}}) == {"result": True}
         plain = service.ask({"op": "parse"}, PLAIN)["result"]
