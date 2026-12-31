@@ -101,6 +101,30 @@ Pages with fewer than 50 letters in the file. Of these programs, in these versio
    the two, or for clearly good text only five lines, so it can pick wrong. The five lines take
    about 0.2 points from order on olmOCR-bench: one page loses 60 points and one gains 25.
 
+## Warnings of pages that were read badly
+bloodparse names pages that the built-in OCR was unsure of or could hardly read ([docs/usage.md](usage.md#pages-that-ocr-read-badly)).
+Of the 706 pages whose words are scored, this many have such a warning, by that score:
+
+| Pages | Words under 70 | 70 to 80 | 80 to 90 | 90 and over |
+|---|--:|--:|--:|--:|
+| Text in the file, used | 12 of 21 | 1 of 9 | 0 of 27 | 0 of 303 |
+| Text in the file, set aside | 6 of 17 | 0 of 3 | 0 of 18 | 0 of 199 |
+| Scans, used | 18 of 20 | 3 of 10 | 1 of 13 | 0 of 24 |
+| Scans, set aside | 9 of 10 | 3 of 4 | 1 of 14 | 0 of 14 |
+
+`scripts/accuracy.py --work DIR --warnings` counts them. The limits were chosen on the pages used, and the pages set aside were
+scored twice. Pages with text in the file get a warning only where OCR read them all the same, such as a scan with a few letters of its
+own.
+
+- **With `--ocr-data fast`** the limits, which were chosen for the usual data, do about as well: of the pages set aside, 14 of 28 with
+  words under 70 have a warning, and 0 of 244 with 80 and over.
+- **Badly read pages without a warning** mostly have text in the file that is wrong or stored in the wrong order, such as Hindi and Thai,
+  or words in a picture that OCR left out.
+- **Nothing is said of tables or of the order.** No simple sign of a wrong table was found: of 47 pages with under half of a table right, a
+  missing table, several numbers in one cell or many empty cells showed at most 9, or came as often on good pages.
+- A map, a drawing without words or a QR code, as the only thing on a page, can get the warning too, and a scan so dark, grainy, pale
+  or blurred that no writing stands out gets none, even if nothing was read.
+
 ## How it is scored
 - **words**: the F1 score of the words on the page, wherever they are. Missing, wrong, joined and made-up words all cost.
 - **order**: of pairs of passages where one comes first, the share in the right order, each passage in one piece. So a passage

@@ -1,0 +1,576 @@
+/// Reads an OpenDocument spreadsheet (.ods, .ots), as LibreOffice and Google Sheets write it, straight from its file. It has the
+/// text that each cell shows, so nothing is worked out here. The cells go the same way as those of Excel.
+namespace bloodparse;
+
+/// What is known of the document so far. Its XML is read some rows at a time, as it is many times larger than the cells.
+priv struct OpenSheets {
+    /// The styles of sheets that don't show.
+    hidden_styles: std.BTreeSet<str> = std.BTreeSet.new()
+    /// The style that is being read.
+    style: str = ""
+    /// The spreadsheet itself was found.
+    found: bool = false
+    in_sheet: bool = false
+    /// Its rows aren't wanted: it is hidden, past the last page to read, or no sheet but what is kept of another file.
+    unread: bool = false
+    name: str = ""
+    sheet: SheetData = SheetData {}
+    columns: u64 = 0
+    /// For each group of rows or columns around this place, whether it is folded away.
+    folded: Vec<bool> = []
+    /// Hidden rows that matter only if there are cells after them, first and last.
+    hidden_runs: Vec<(u32, u32)> = []
+    relations: Vec<Relation> = []
+    comments: Vec<SheetComment> = []
+    /// How long their texts are, as a few bytes can stand for a thousand spaces.
+    comments_size: u64 = 0
+    /// Shapes, pictures and charts, as they are written below the cells.
+    drawing: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where the last row ended.
+    row_end: u64 = 0
+    /// How many cells and hidden rows were made by repeating one.
+    repeated: u64 = 0
+    out: OfficeDocument = OfficeDocument {}
+    hidden_sheets: u64 = 0
+    hidden_cells: u64 = 0
+    written: u64 = 0
+}
+
+/// A cell that stands for many costs a file nothing, so more than that aren't made.
+priv const MOST_REPEATED: u64 = 4_000_000
+priv const SPREADSHEET_TYPE: [u8] = b"application/vnd.oasis.opendocument.spreadsheet"
+
+/// Whether the package says that it is a spreadsheet, or a template of one.
+fn is_open_sheets(mut z: ZipPackage, d: [u8]) -> bool fails { OfficeError } {
+    let .Some(p) = z.find("mimetype") else { return false }
+    p.size < 200 && z.read(d, p)?.view_of().starts_with(SPREADSHEET_TYPE)
+}
+
+fn read_open_sheets(mut z: ZipPackage, d: [u8], options: OfficeOptions) -> OfficeDocument fails { OfficeError } {
+    if z.read_xml(d, "META-INF/manifest.xml")? is .Some(m) && std.text.from_utf8_lossy(m).contains("encryption-data") { fail .Unreadable("the file is protected by a password") }
+    let .Some(part) = z.find("content.xml") else { fail damaged_part() }
+    let r = OpenSheets {}
+    if z.stream(d, part)? is .Some(stream) {
+        let xml: Vec<u8> = []
+        while !stream.done {
+            let known = xml.len()
+            stream.next(d, mut xml)?
+            if known == 0 && !is_known_encoding(xml) { fail other_encoding() }
+            if xml.len() >= 2 && (xml[0] == 0xFF || xml[0] == 0xFE) { fail .Unreadable("a large sheet isn't in UTF-8") }
+            if xml.len() > MOST_ROW_BYTES { fail .TooLarge("a row of a sheet has more than ${MOST_ROW_BYTES >> 20} MB") }
+            let to = if stream.done { xml.len() } else { after_open_row(xml, std.num.max(known, 20) - 20) }
+            read_open_part(xml[..to], stream.done, mut r, mut z, d, options)?
+            let rest = xml.len() - to
+            xml.copy_within(0, to, rest)
+            xml.truncate(rest)
+        }
+    } else if z.read_large_xml(d, "content.xml")? is .Some(xml) { read_open_part(xml, true, mut r, mut z, d, options)? }
+    if !r.found || r.in_sheet { fail damaged_part() }
+    note_hidden(mut r.out.notes, r.hidden_sheets, r.hidden_cells)
+    std.mem.replace(mut r.out, OfficeDocument {})
+}
+
+/// The place after the last row that ends in `s` after `from`, or 0.
+priv fn after_open_row(s: [u8], from: u64) -> u64 {
+    let end = b"</table:table-row>"
+    let i = s.len()
+    while i >= from + end.len() {
+        if s[i - 1] == '>' && s[i - end.len()..i] == end { return i }
+        i -= 1
+    }
+    0
+}
+
+/// Reads a part of the XML that ends with a row, or with the document if it is the last. What isn't known is skipped: no
+/// element but those that lead to rows can go on after a row.
+priv fn read_open_part(s: [u8], last: bool, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    let x = XmlScan {}
+    r.row_end = 0
+    while true {
+        match x.next(s) {
+            .Done => break
+            .Text => {}
+            .End => {
+                if x.is(s, "table") { finish_open_sheet(mut r, options)? }
+                else if x.is(s, "table-row-group") || x.is(s, "table-column-group") { let _ = try r.folded.pop() }
+            }
+            .Start => {
+                if !r.in_sheet { start_open_part(s, mut x, mut r, options)? }
+                else if x.is(s, "table-row") {
+                    read_open_row(s, mut x, mut r, mut z, d, options)?
+                    r.row_end = x.at
+                } else if x.is(s, "table-row-group") || x.is(s, "table-column-group") {
+                    if r.folded.len() == 100 { fail damaged_part() }
+                    r.folded.push(x.attribute(s, "display") is .Some(v) && v == b"false")
+                } else if x.is(s, "table-column") {
+                    let count = std.num.min(x.number_of(s, "number-columns-repeated") ?? 1, most_columns() - r.columns)
+                    if count > 0 && (r.is_folded() || is_invisible(s, x)) { r.sheet.hidden_columns.push(((r.columns + 1).to_u32(), (r.columns + count).to_u32())) }
+                    r.columns += count
+                    x.skip(s)
+                } else if x.is(s, "shapes") && !r.unread { read_open_shapes(s, mut x, mut r, mut z, d, options)? }
+                else if !x.is(s, "table-rows") && !x.is(s, "table-header-rows") && !x.is(s, "table-columns") && !x.is(s, "table-header-columns") { x.skip(s) }
+            }
+        }
+    }
+    if x.broken || !last && r.row_end != s.len() { fail damaged_part() }
+}
+
+/// Reads an element outside of the sheets.
+priv fn start_open_part(s: [u8], mut x: XmlScan, mut r: OpenSheets, options: OfficeOptions) fails { OfficeError } {
+    if x.is(s, "document-content") || x.is(s, "body") || x.is(s, "automatic-styles") { return }
+    if x.is(s, "spreadsheet") { r.found = true }
+    else if x.is(s, "style") { r.style = if x.attribute(s, "family") is .Some(v) && v == b"table" { x.text_of(s, "name") } else { "" } }
+    else if x.is(s, "table-properties") {
+        if !r.style.is_empty() && x.attribute(s, "display") is .Some(v) && v == b"false" { let _ = r.hidden_styles.insert(r.style.clone()) }
+    } else if x.is(s, "table") && r.found {
+        r.in_sheet = true
+        r.name = x.text_of(s, "name")
+        r.sheet = SheetData {}
+        r.columns = 0
+        r.folded.clear()
+        // what other files gave to formulas is kept as a sheet with a name such as 'file:///a.ods'#$Sheet1
+        if r.name.starts_with("'") && r.name.contains("'#") {
+            r.unread = true
+            return
+        }
+        let hidden = r.hidden_styles.contains(x.text_of(s, "style-name"))
+        if hidden && !options.hidden {
+            r.hidden_sheets += 1
+            r.unread = true
+            return
+        }
+        if r.out.total_pages == MOST_PAGES { fail .TooLarge("the file has more than $MOST_PAGES sheets") }
+        r.out.total_pages += 1
+        r.unread = r.out.total_pages > options.max_pages
+    } else { x.skip(s) }
+}
+
+priv fn OpenSheets.is_folded(r: OpenSheets) -> bool { r.folded.any { f => f } }
+
+/// Whether a row or a column is hidden, or left out by a filter.
+priv fn is_invisible(s: [u8], x: XmlScan) -> bool { x.attribute(s, "visibility") is .Some(v) && v != b"visible" }
+
+priv fn finish_open_sheet(mut r: OpenSheets, options: OfficeOptions) fails { OfficeError } {
+    if !r.in_sheet { fail damaged_part() }
+    r.in_sheet = false
+    r.hidden_runs.clear()
+    let sheet = std.mem.replace(mut r.sheet, SheetData {})
+    let relations = std.mem.take(mut r.relations)
+    let comments = std.mem.take(mut r.comments)
+    let drawing = std.mem.take(mut r.drawing)
+    if r.unread { return }
+    let name = std.mem.take(mut r.name)
+    let hidden = if options.hidden { HiddenPlaces {} } else { hidden_places(sheet) }
+    let cells = std.mem.take(mut sheet.cells)
+    sort_cells(mut cells)
+    r.hidden_cells += drop_unseen(mut cells, sheet.merges, hidden)
+    let out = std.bytes.Bytes.new()
+    out.push_str(if options.markdown { "## ${escape_paragraph(name.replace("\n", " "))}\n\n" } else { "$name\n\n" })
+    if options.markdown {
+        let links = if options.links { sheet_links(sheet, relations) } else { CellTexts {} }
+        for b in sheet_blocks(sheet, cells, [], hidden) { push_sheet_block(mut out, sheet, SharedStrings {}, cells, b, links)? }
+    } else { push_sheet_lines(mut out, sheet, SharedStrings {}, cells, hidden)? }
+    if !options.markdown && !drawing.is_empty() { out.push_byte('\n') }
+    out.push_bytes(drawing)
+    push_comment_list(mut comments, hidden, options, mut out)?
+    let text = std.text.from_utf8_lossy(out)
+    r.out.unsaved += sheet.unsaved
+    r.written += out.len()
+    check_written(r.written)?
+    r.out.pages.push(OfficePage { label: .Some(move name), content: "${text.trim_end()}\n" })
+}
+
+/// Reads a row, which may stand for many that are the same.
+priv fn read_open_row(s: [u8], mut x: XmlScan, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    let count = std.num.max(x.number_of(s, "number-rows-repeated") ?? 1, 1)
+    if r.unread {
+        x.skip(s)
+        return
+    }
+    if count > MOST_ROWS - r.sheet.row.to_u64() { fail .Unreadable("a sheet has more than $MOST_ROWS rows") }
+    let row = r.sheet.row + 1
+    r.sheet.row += count.to_u32()
+    if r.is_folded() || is_invisible(s, x) { r.hidden_runs.push((row, r.sheet.row)) }
+    let from = r.sheet.cells.len()
+    let column: u32 = 0
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "table-cell") { read_open_cell(s, mut x, row, mut column, mut r, mut z, d, options)? }
+                else if x.is(s, "covered-table-cell") {
+                    // what a merged cell hides
+                    column += std.num.min(x.number_of(s, "number-columns-repeated") ?? 1, most_columns() - column.to_u64()).to_u32()
+                    x.skip(s)
+                } else { x.skip(s) }
+            }
+            .Text => {}
+            .End => break
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+    let to = r.sheet.cells.len()
+    if to == from { return }
+    for (a, b) in std.mem.take(mut r.hidden_runs) {
+        r.repeated += (b - a).to_u64()
+        if r.repeated > MOST_REPEATED { fail too_often() }
+        for k in a..=b { r.sheet.hidden_rows.push(k) }
+    }
+    if count == 1 { return }
+    r.repeated += (count - 1) * (to - from)
+    if r.repeated > MOST_REPEATED { fail too_often() }
+    for k in 1..count {
+        for i in from..to {
+            let c = r.sheet.cells[i]
+            c.row += k.to_u32()
+            r.sheet.cells.push(c)
+        }
+    }
+}
+
+priv fn too_often() -> OfficeError { .Unreadable("the cells or rows of the sheets are repeated too often") }
+
+/// What a cell holds, as far as it matters when the text that it shows isn't in the file.
+@derive(Copy, Eq)
+priv enum OpenValue { None, Text, Number, Percentage, Date, Time, Bool }
+
+priv fn read_open_cell(s: [u8], mut x: XmlScan, row: u32, mut column: u32, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    let kind = OpenValue.None
+    let (count, wide, high): (u64, u64, u64) = (1, 1, 1)
+    let value: [u8] = b""
+    // a text that is empty, and says so
+    let is_empty = false
+    let formula: Option<(u64, u64)> = .None
+    // all attributes in one go, as this runs for every cell
+    let i = x.to
+    while i < x.attributes_to {
+        if is_xml_space(s[i]) {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < x.attributes_to && s[i] != '=' {
+            if s[i] == ':' { from = i + 1 }
+            i += 1
+        }
+        let to = i
+        while to > from && is_xml_space(s[to - 1]) { to -= 1 }
+        while i + 1 < x.attributes_to && is_xml_space(s[i + 1]) { i += 1 }
+        if i + 1 >= x.attributes_to || s[i + 1] != '"' && s[i + 1] != '\'' { break }
+        let end = find_byte(s, i + 2, s[i + 1])
+        if end > x.attributes_to { break }
+        let name = s[from..to]
+        let v = s[i + 2..end]
+        if name == b"value-type" {
+            // LibreOffice writes it once more under another prefix
+            if kind == .None {
+                kind = if v == b"string" { .Text } else if v == b"float" || v == b"currency" { .Number } else if v == b"percentage" { .Percentage } else if v == b"date" { .Date } else if v == b"time" { .Time } else if v == b"boolean" { .Bool } else { .None }
+            }
+        } else if name == b"value" || name == b"date-value" || name == b"time-value" || name == b"boolean-value" { value = v }
+        else if name == b"string-value" {
+            value = v
+            is_empty = v.is_empty()
+        }
+        else if name == b"number-columns-repeated" { count = std.num.max(whole_number(v) ?? 1, 1) }
+        else if name == b"number-columns-spanned" { wide = std.num.max(whole_number(v) ?? 1, 1) }
+        else if name == b"number-rows-spanned" { high = std.num.max(whole_number(v) ?? 1, 1) }
+        else if name == b"formula" { formula = .Some((i + 2, end)) }
+        i = end + 1
+    }
+    if count > most_columns() - column.to_u64() { fail .Unreadable("a sheet has more than ${most_columns()} columns") }
+    let first = column + 1
+    column += count.to_u32()
+    if x.closing && kind == .None && formula.is_none() && wide == 1 && high == 1 {
+        let _ = x.next(s)
+        return
+    }
+    let from = r.sheet.text.len()
+    check_written(from)?
+    if r.sheet.cells.len() > MOST_CELLS { fail .TooLarge("a sheet has more than $MOST_CELLS cells") }
+    let paragraphs: u64 = 0
+    let link = ""
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "p") || x.is(s, "h") {
+                    if paragraphs > 0 { r.sheet.text.push_byte('\n') }
+                    paragraphs += 1
+                    read_open_text(s, mut x, mut r.sheet.text, mut link)?
+                } else if x.is(s, "annotation") { read_open_comment(s, mut x, row, first, mut r)? }
+                else { read_open_shape(s, mut x, mut r, mut z, d, options)? }
+            }
+            .Text => {}
+            .End => break
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+    if paragraphs == 0 {
+        if formula is .Some((a, b)) && !(kind == .Text && is_empty) {
+            // No spreadsheet program has worked it out, as those write what shows, also where that is nothing. Scripts often
+            // give such a cell a type or a 0.
+            r.sheet.unsaved += 1
+            let c = find_byte(s[..b], a, '=')
+            push_xml_text(mut r.sheet.text, s[c..b], false)
+        } else { push_open_value(mut r.sheet.text, kind, value) }
+    }
+    if formula is .Some((a, b)) && link.is_empty() { link = formula_address(s[a..b]) }
+    let (a, b) = span_in_spaces(r.sheet.text, from)
+    if b > std.u32.MAX.to_u64() { fail sheet_too_large() }
+    if wide > 1 || high > 1 {
+        let right = std.num.min(first.to_u64() + wide - 1, most_columns())
+        let bottom = std.num.min(row.to_u64() + high - 1, MOST_ROWS)
+        r.sheet.merges.push(CellRange { top: row, left: first, bottom: bottom.to_u32(), right: right.to_u32() })
+    }
+    if a == b {
+        r.sheet.text.truncate(from)
+        return
+    }
+    if !link.is_empty() {
+        let id = "${r.relations.len()}"
+        r.sheet.links.push((CellRange { top: row, left: first, bottom: row, right: column }, id.clone()))
+        r.relations.push(Relation { id, kind: "hyperlink", target: link, external: true })
+    }
+    r.repeated += count - 1
+    if r.repeated > MOST_REPEATED { fail too_often() }
+    let number = kind == .Number || kind == .Percentage || kind == .Date || kind == .Time
+    for c in first..=column { r.sheet.cells.push(SheetCell { row, from: a.to_u32(), len: (b - a).to_u32(), column: c.to_u16(), shared: false, number }) }
+}
+
+/// Adds a value of which the file doesn't say how it shows. Only programs other than spreadsheets leave that out.
+priv fn push_open_value(mut out: std.bytes.Bytes, kind: OpenValue, value: [u8]) {
+    match kind {
+        .None => {}
+        .Text | .Time => push_xml_text(mut out, value, false)
+        .Bool => out.push_str(if value == b"true" { "TRUE" } else { "FALSE" })
+        .Number => NumberFormat {}.push_number(mut out, value, false)
+        .Percentage => NumberFormat.parse("0.00%").push_number(mut out, value, false)
+        .Date => {
+            let from = out.len()
+            push_xml_text(mut out, value, false)
+            let text = std.text.from_utf8_lossy(out.view_of()[from..]).replace("T", " ")
+            out.truncate(from)
+            out.push_str(text)
+        }
+    }
+}
+
+/// The address in a formula such as `of:=HYPERLINK("address";"text")`, or "".
+priv fn formula_address(f: [u8]) -> str {
+    let start = b"of:=HYPERLINK("
+    if !f.starts_with(start) { return "" }
+    let t = std.bytes.Bytes.new()
+    push_xml_text(mut t, f[start.len()..], false)
+    if t.is_empty() || t.byte(0) != '"' { return "" }
+    let s: [u8] = t
+    let end = find_byte(s, 1, '"')
+    // it may be only the start of an address that is put together
+    if end + 1 >= s.len() || s[end + 1] != ';' && s[end + 1] != ')' || end > MOST_ADDRESS { return "" }
+    std.text.from_utf8_lossy(s[1..end])
+}
+
+/// Adds the text of a paragraph whose element just started. `link` gets the first address in it, if it has none yet.
+priv fn read_open_text(s: [u8], mut x: XmlScan, mut out: std.bytes.Bytes, mut link: str) fails { OfficeError } {
+    let start = out.len()
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                depth += 1
+                if x.is(s, "s") {
+                    // more spaces than that have no meaning
+                    for _ in 0..std.num.min(x.number_of(s, "c") ?? 1, 1000) { out.push_byte(' ') }
+                    check_written(out.len())?
+                } else if x.is(s, "tab") { out.push_byte('\t') }
+                else if x.is(s, "line-break") { out.push_byte('\n') }
+                else if x.is(s, "a") { if link.is_empty() { link = open_address(x.text_of(s, "href")) } }
+                else if x.is(s, "ruby-text") || x.is(s, "annotation") || x.is(s, "note") || x.is(s, "frame") {
+                    x.skip(s)
+                    depth -= 1
+                }
+            }
+            .End => depth -= 1
+            .Text => push_open_text(mut out, s[x.from..x.to], x.raw, start)
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+}
+
+/// Adds text in which a line end, with the spaces around it, counts as one space, and as none at the start of the paragraph.
+/// OpenDocument says so of all spaces in a row, but LibreOffice keeps those of cells, and writes them as they are.
+priv fn push_open_text(mut out: std.bytes.Bytes, t: [u8], raw: bool, start: u64) {
+    let from = out.len()
+    push_xml_text(mut out, t, raw)
+    let known: [u8] = out
+    let i = from
+    while i < known.len() && known[i] != '\n' && known[i] != '\r' { i += 1 }
+    if i == known.len() { return }
+    while i > from && known[i - 1] == ' ' { i -= 1 }
+    let rest = known[i..].to_vec()
+    out.truncate(i)
+    let k: u64 = 0
+    while k < rest.len() {
+        let end = k
+        let wraps = false
+        while end < rest.len() && is_xml_space(rest[end]) {
+            if rest[end] == '\n' || rest[end] == '\r' { wraps = true }
+            end += 1
+        }
+        if wraps {
+            if out.len() > start { out.push_byte(' ') }
+            k = end
+        } else {
+            end = std.num.max(end, k + 1)
+            out.push_bytes(rest[k..end])
+            k = end
+        }
+    }
+}
+
+/// An address as it is outside of the file. Within it, other files are named from a place inside of the package.
+priv fn open_address(t: str) -> str {
+    if t.len() > MOST_ADDRESS || t.starts_with("#") { return "" }
+    if t.starts_with("../") { t[3..].clone() } else { t.clone() }
+}
+
+priv fn read_open_comment(s: [u8], mut x: XmlScan, row: u32, column: u32, mut r: OpenSheets) fails { OfficeError } {
+    let by = std.bytes.Bytes.new()
+    let text = std.bytes.Bytes.new()
+    let none = "-"
+    let depth: u64 = 1
+    while depth > 0 {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "creator") { read_open_text(s, mut x, mut by, mut none)? }
+                else if x.is(s, "date") || x.is(s, "date-string") || x.is(s, "creator-initials") { x.skip(s) }
+                else if x.is(s, "p") {
+                    if !text.is_empty() { text.push_byte('\n') }
+                    read_open_text(s, mut x, mut text, mut none)?
+                } else { depth += 1 }
+            }
+            .End => depth -= 1
+            .Text => {}
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+    let name = short_name(std.text.from_utf8_lossy(by).trim())
+    let t = std.text.from_utf8_lossy(text).trim().clone()
+    // Excel starts a comment with its author's name
+    if !name.is_empty() && t.starts_with("$name:") { t = t[name.len() + 1..].trim().clone() }
+    r.comments_size += name.len() + t.len()
+    check_written(r.comments_size)?
+    r.comments.push(SheetComment { row, column, by: name, text: t })
+}
+
+/// Reads the shapes that belong to the sheet as a whole.
+priv fn read_open_shapes(s: [u8], mut x: XmlScan, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    while true {
+        match x.next(s) {
+            .Start => read_open_shape(s, mut x, mut r, mut z, d, options)?
+            .Text => {}
+            .End => return
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+}
+
+/// Reads a shape, a group of them or a frame with a picture, a chart or text, whose element just started.
+priv fn read_open_shape(s: [u8], mut x: XmlScan, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    // buttons, and what isn't drawn at all
+    if x.is(s, "control") || x.is(s, "cell-range-source") || x.is(s, "detective") || x.is(s, "table") {
+        x.skip(s)
+        return
+    }
+    let frame = OpenFrame {}
+    let none = "-"
+    // the kind of frame that ends is told by its name, as frames stand in groups
+    let depth: u64 = 1
+    while true {
+        match x.next(s) {
+            .Start => {
+                if x.is(s, "frame") { frame = OpenFrame {} }
+                if x.is(s, "p") {
+                    let line = std.bytes.Bytes.new()
+                    read_open_text(s, mut x, mut line, mut none)?
+                    let words = std.text.from_utf8_lossy(line).trim().clone()
+                    if !words.is_empty() { r.drawing.push_str(if options.markdown { "${escape_paragraph(words)}\n\n" } else { "${words.replace("\n", " ")}\n" }) }
+                    check_written(r.drawing.len())?
+                    continue
+                }
+                if x.is(s, "title") || x.is(s, "desc") {
+                    let words = std.bytes.Bytes.new()
+                    let is_title = x.is(s, "title")
+                    read_open_text(s, mut x, mut words, mut none)?
+                    if is_title { frame.title = std.text.from_utf8_lossy(words) } else { frame.about = std.text.from_utf8_lossy(words) }
+                    continue
+                }
+                if x.is(s, "object") { frame.object = x.text_of(s, "href") }
+                if x.is(s, "image") { frame.picture = true }
+                depth += 1
+            }
+            .Text => {}
+            .End => {
+                depth -= 1
+                if x.is(s, "frame") || depth == 0 { push_open_frame(mut frame, mut r, mut z, d, options)? }
+                if depth == 0 { return }
+            }
+            .Done => {
+                x.broken = true
+                return
+            }
+        }
+    }
+}
+
+priv struct OpenFrame {
+    title: str = ""
+    about: str = ""
+    /// Where the chart or other document in it is.
+    object: str = ""
+    picture: bool = false
+}
+
+priv fn push_open_frame(mut frame: OpenFrame, mut r: OpenSheets, mut z: ZipPackage, d: [u8], options: OfficeOptions) fails { OfficeError } {
+    let f = std.mem.replace(mut frame, OpenFrame {})
+    let about = if f.about.trim().is_empty() { f.title.clone() } else { f.about.clone() }
+    if !f.object.is_empty() {
+        let name = if f.object.starts_with("./") { f.object[2..].clone() } else { f.object.clone() }
+        if name.len() < 200 && z.read_xml(d, "$name/content.xml")? is .Some(c) && open_chart_title(c)? is .Some(title) {
+            push_picture(mut r.drawing, "Chart", if title.is_empty() { about } else { title }, options)
+            check_written(r.drawing.len())?
+            return
+        }
+    }
+    if f.picture { push_picture(mut r.drawing, "Picture", about, options) }
+    check_written(r.drawing.len())?
+}
+
+/// The title of a chart, "" if it has none, or nothing if this is no chart.
+priv fn open_chart_title(s: [u8]) -> Option<str> fails { OfficeError } {
+    let x = XmlScan {}
+    let found = false
+    while x.next_element(s) {
+        if x.is(s, "chart") {
+            // the body's element has the same name as the chart in it
+            found = true
+        } else if found && x.is(s, "title") {
+            let (out, none) = (std.bytes.Bytes.new(), "-")
+            read_open_text(s, mut x, mut out, mut none)?
+            return .Some(std.text.from_utf8_lossy(out).trim().clone())
+        } else if x.is(s, "plot-area") || x.is(s, "automatic-styles") { x.skip(s) }
+    }
+    if found { .Some("") } else { .None }
+}

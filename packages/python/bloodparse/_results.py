@@ -1,8 +1,9 @@
 """Turns answers of the program, which library_json.blood writes, into the types of this package."""
 
 import json
+import warnings
 from functools import partial
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from ._f32 import f32_of
 from .types import (
@@ -49,6 +50,34 @@ class Files:
         data = bytes(self._data[self._start : end])
         self._start = end
         return data
+
+
+class _NoTextItems(List[TextItem]):
+    """The empty ``text_items`` of a file that has no places. Whoever looks for words in it is told why there are none."""
+
+    @staticmethod
+    def _warn() -> None:
+        warnings.warn(
+            "This Office file was read without LibreOffice, so its pages have text but no text_items. If you need the place of "
+            'each word, use BloodParse(office_reader="libreoffice"). With office_reader="direct" this warning doesn\'t come.',
+            stacklevel=3,
+        )
+
+    def __iter__(self) -> Iterator[TextItem]:
+        self._warn()
+        return super().__iter__()
+
+    def __len__(self) -> int:
+        self._warn()
+        return super().__len__()
+
+    def __getitem__(self, index: Any) -> Any:
+        self._warn()
+        return super().__getitem__(index)
+
+    def __reduce__(self) -> Any:
+        # to copy or send a result isn't to look for words
+        return (_NoTextItems, ())
 
 
 def _tuple(rect: Json) -> Any:
@@ -181,7 +210,8 @@ def screenshots(shots: List[Json], files: Files) -> List[ScreenshotResult]:
     ]
 
 
-def parse_result(result: Json, data: memoryview) -> ParseResult:
+def parse_result(result: Json, data: memoryview, office_reader: str = "auto") -> ParseResult:
+    """``office_reader`` is that of the configuration: who chose ``direct`` knows that it gives no places."""
     files = Files(data)
     images: List[ExtractedImage] = []
     by_id: Dict[str, bytes] = {}
@@ -208,8 +238,13 @@ def parse_result(result: Json, data: memoryview) -> ParseResult:
     doc_meta = result.get("doc_meta")
     xfa_packets = result.get("xfa_packets")
     shots = screenshots(result["screenshots"], files)
+    pages = [_page(page, files) for page in result["pages"]]
+    has_places = result.get("has_places", True)
+    if not has_places and office_reader != "direct":
+        for page in pages:
+            page.text_items = _NoTextItems()
     return ParseResult(
-        pages=[_page(page, files) for page in result["pages"]],
+        pages=pages,
         text=result["text"],
         total_pages=result["total_pages"],
         images=images,
@@ -235,4 +270,5 @@ def parse_result(result: Json, data: memoryview) -> ParseResult:
             ]
         ),
         outline=[OutlineTarget(**entry) for entry in result["outline"]],
+        has_places=has_places,
     )

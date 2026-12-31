@@ -1,0 +1,162 @@
+namespace bloodparse;
+
+/// Reads nothing on any page, and says that its confidence was tested.
+layer OcrEngine.Blind: OcrEngine {
+    fn has_tested_confidence() -> bool { true }
+    fn recognize(_image: OcrPixels, _options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } { [] }
+}
+
+/// A sheet of 8.5 by 11 inches at 150 dpi, in one shade.
+priv fn sheet(shade: u8) -> OcrPixels {
+    OcrPixels { data: Vec.filled(1275 * 1650, shade), width: 1275, height: 1650, grayscale: true, dpi: 150.0 }
+}
+
+/// Draws a box in one shade.
+priv fn fill(mut image: OcrPixels, x: u64, y: u64, width: u64, height: u64, shade: u8) {
+    let row = image.width.to_u64()
+    for i in y..y + height { for k in x..x + width { image.data[i * row + k] = shade } }
+}
+
+/// Upright strokes in lines, as of a letter written by hand.
+priv fn write_lines(mut image: OcrPixels, count: u64, shade: u8) {
+    for line in 0..count { for n in 0u64..50 { fill(mut image, 180 + n * 18, 200 + line * 60, 4, 24, shade) } }
+}
+
+/// A page of items with this many letters each and this confidence.
+priv fn doubt(items: [(u64, Option<f32>)], written: bool, tested: bool) -> Option<str> {
+    let page: Vec<TextItem> = []
+    for i in items { page.push(TextItem { text: std.text.repeat("a, ", i.0), confidence: i.1 }) }
+    doubt_about(page, written, tested)
+}
+
+test "a page is in doubt if OCR read most of it and was unsure" {
+    assert doubt([(30, .Some(0.7))], false, true) == .Some(HARD_TO_READ)
+    assert doubt([(30, .Some(0.95))], false, true) == .None
+    // the average counts, by letters
+    assert doubt([(30, .Some(0.7)), (30, .Some(0.95))], false, true) == .Some(HARD_TO_READ)
+    assert doubt([(30, .Some(0.7)), (90, .Some(0.95))], false, true) == .None
+    // text of the file's own
+    assert doubt([(30, .Some(0.7)), (30, .None)], false, true) == .None
+    assert doubt([(31, .Some(0.7)), (30, .None)], false, true) == .Some(HARD_TO_READ)
+    assert doubt([(30, .None)], false, true) == .None
+    // of another engine it isn't known what its numbers mean
+    assert doubt([(30, .Some(0.7))], false, false) == .None
+}
+
+test "a page with hardly any text is in doubt only if it shows writing" {
+    assert doubt([], false, true) == .None && doubt([(19, .Some(0.4))], false, true) == .None
+    assert doubt([], true, true) == .Some(LEFT_UNREAD) && doubt([(19, .Some(0.4))], true, false) == .Some(LEFT_UNREAD)
+}
+
+test "writing shows on paper of any shade" {
+    for paper in [255u8, 200, 150] {
+        let page = sheet(paper)
+        assert !looks_written(page, [])
+        write_lines(mut page, 12, 40)
+        assert looks_written(page, [])
+    }
+    let color = OcrPixels { data: [], width: 1275, height: 1650, grayscale: false, dpi: 150.0 }
+    let page = sheet(230)
+    write_lines(mut page, 12, 40)
+    for p in page.data { for _ in 0u64..3 { color.data.push(p) } }
+    assert looks_written(color, [])
+}
+
+test "an empty sheet, a photo, a drawing and a tiny picture show no writing" {
+    let empty = sheet(225)
+    // grain, a shadow at the edge, holes, a fold and the back of the sheet
+    for i in 0..empty.data.len() { empty.data[i] -= (i * 7919 % 41).to_u8() }
+    fill(mut empty, 0, 0, 30, 1650, 10)
+    for y in [300u64, 800, 1300] { fill(mut empty, 70, y, 34, 34, 20) }
+    fill(mut empty, 0, 820, 1275, 3, 120)
+    write_lines(mut empty, 12, 190)
+    assert !looks_written(empty, [])
+    let photo = sheet(0)
+    for i in 0..photo.data.len() { photo.data[i] = (i % 1275 / 8 + i * 7919 % 97).to_u8() }
+    assert !looks_written(photo, [])
+    let drawing = sheet(255)
+    write_lines(mut drawing, 12, 40)
+    assert looks_written(drawing, [])
+    fill(mut drawing, 100, 1000, 1000, 500, 60)
+    assert !looks_written(drawing, [])
+    for size in [0u32, 1, 9, 200] {
+        let data: Vec<u8> = Vec.filled(size.to_u64() * size.to_u64(), 0u8)
+        assert !looks_written(OcrPixels { data, width: size, height: size, grayscale: true, dpi: 150.0 }, [])
+    }
+}
+
+/// A word in large letters, and what an engine read there.
+priv fn write_title(mut image: OcrPixels, confidence: f32) -> OcrResult {
+    for n in 0u64..28 { fill(mut image, 100 + n * 38, 700, 14, 70, 40) }
+    OcrResult { text: "PART TWO", bbox: [100.0, 700.0, 1140.0, 770.0], confidence }
+}
+
+test "a title that was read is no writing left unread" {
+    let page = sheet(230)
+    let title = write_title(mut page, 0.95)
+    assert looks_written(page, [])
+    assert !looks_written(page, [title.clone()])
+    // the engine wasn't sure of it
+    title.confidence = 0.6
+    assert looks_written(page, [title.clone()])
+    // the rest of the page wasn't read
+    title.confidence = 0.95
+    write_lines(mut page, 8, 40)
+    assert looks_written(page, [title.clone()])
+    // a box that reaches outside the picture, as from a careless engine
+    title.bbox = [-50.0, -9.0, 99999.0, 99999.0]
+    assert !looks_written(page, [title.clone()])
+}
+
+test "frames, ruled paper and an empty table are no writing" {
+    let page = sheet(230)
+    for i in 0u64..20 { fill(mut page, 100, 150 + i * 60, 1075, 3, 40) }
+    assert !looks_written(page, [])
+    for i in 0u64..6 { fill(mut page, 100 + i * 214, 150, 3, 1143, 40) }
+    assert !looks_written(page, [])
+    // what is written between the lines counts
+    write_lines(mut page, 12, 40)
+    assert looks_written(page, [])
+}
+
+test "the pages that OCR couldn't read are named" {
+    provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.Blind } {
+        let sent: u64 = 0
+        let outcomes = run_ocr(2, 0, false, { can_send =>
+            if can_send { sent += 1 }
+            if !can_send || sent > 3 { return .Ok(.None) }
+            let image = sheet(230)
+            // page 2 is empty, and page 3 has text of its own
+            if sent != 2 { write_lines(mut image, 12, 40) }
+            .Ok(.Some(OcrPage {
+                outcome: PageOcrOutcome { page_number: sent, dpi: 150.0 }, image
+                options: OcrOptions { language: "eng", dpi: 150.0, native_text: sent == 3 }
+            }))
+        })?
+        let pages: Vec<Page> = []
+        for n in 1u64..=4 { pages.push(Page { page_number: n, page_width: 612.0, page_height: 792.0, text_items: [] }) }
+        let found = doubtful_pages(pages, outcomes)
+        assert found == [ParseWarning { page_number: .Some(1), message: LEFT_UNREAD }]
+        // the engine's failure is told elsewhere
+        outcomes[0].error = .Some("failed")
+        assert doubtful_pages(pages, outcomes).is_empty()
+    }
+}
+
+test "pages with the same picture are all named" {
+    let same = SamePictures {}
+    let outcomes: Vec<PageOcrOutcome> = []
+    for n in 1u64..=3 {
+        let page = OcrPage { outcome: PageOcrOutcome { page_number: n, dpi: 150.0 }, image: sheet(230), options: OcrOptions { language: "eng", dpi: 150.0 } }
+        if same.is_new(page) { outcomes.push(PageOcrOutcome { page_number: n, dpi: 150.0, looks_written: true }) }
+    }
+    assert outcomes.len() == 1
+    same.add_copies(mut outcomes)
+    assert outcomes.map { o => o.looks_written } == [true, true, true]
+}
+
+test "readings that were kept give the same warnings" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Blind } {
+        provide { OcrEngine.Cached("/a", .Tesseract("/data"), true) } { assert OcrEngine.has_tested_confidence() }
+    }
+}

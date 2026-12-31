@@ -8,7 +8,8 @@ namespace bloodparse;
 
 /// What the JavaScript around the module gives it.
 priv extern service Host {
-    /// Takes a part of the answer: 0 is its JSON, 1 the bytes of its pictures, one after the other.
+    /// Takes a part of the answer: 0 is its JSON, 1 the bytes of its pictures, one after the other, and 2 the JSON of the next of the
+    /// result's `pages`, which are empty in 0. All of them at once would take more memory than the parse.
     fn give(part: u32, data: [u8]) = "bp_host_give";
 }
 
@@ -58,7 +59,7 @@ priv struct WasmPicture { page_number: u64, dpi: f32, has_native_text: bool, rep
 @derive(std.Json)
 priv struct WasmFailure { error: str }
 
-/// Gives the answer's JSON: `{"result": ...}`, `{"waiting": [...]}` or `{"error": "..."}`. Only there on WebAssembly: exported
+/// Gives the pages of a parse to `Host`, and the rest of the answer's JSON: `{"result": ...}`, `{"waiting": [...]}` or `{"error": "..."}`. Only there on WebAssembly: exported
 /// from native builds too, it makes tests with `std.tasks.Tasks.Deterministic` wait in real time.
 @target(os: "wasm")
 @export("bp_request")
@@ -77,7 +78,7 @@ pub fn wasm_request(json: [u8], data: [u8]) {
 /// `picture_pdf` makes a PDF of a picture file, if it is one; `parse` reads a document, or gives the pages that wait for their text if `outcomes` is missing; `picture` renders one
 /// of those and `preview` lays it out with its outcome; `is_complex` gives the signals about each page; and `open`
 /// says how many pages there are for parsing in batches.
-fn wasm_answer(json: [u8], data: [u8], mut files: Vec<u8>) -> str needs { Pdfium, OcrEngine, OnnxRuntime, GlyphShapes, PageDrawing, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+fn wasm_answer(json: [u8], data: [u8], mut files: Vec<u8>) -> str needs { Pdfium, OcrEngine, OnnxRuntime, GlyphShapes, PageDrawing, Host, std.tasks.Tasks, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let request = try { std.json.decode<WasmRequest>(std.text.from_utf8(json.to_vec())?)? } catch { _ => fail .Other("the request is not as expected") }
     let c = request.config.clone()
     if request.float_bits is .Some(f) {
@@ -108,7 +109,9 @@ fn wasm_answer(json: [u8], data: [u8], mut files: Vec<u8>) -> str needs { Pdfium
         if rebuilt.is_some() { outside = marked_as_rebuilt(outside.take()) }
         if outside is .Some(o) && !o.waiting.is_empty() { return std.json.encode(WasmWaiting { waiting: o.waiting.clone() }) }
         let r = match move result { .Ok(r) => move r, .Err(e) => fail e }
-        return "{\"result\":${std.json.encode(library_result(r, c, mut files))}}"
+        let rest = "{\"result\":${std.json.encode(library_result_without_pages(r, c, mut files))}}"
+        for page in move r.pages { Host.give(2, std.bytes.of_str(std.json.encode(library_page(page, c)))) }
+        return rest
     }
     if op == "picture_pdf" {
         let made = unnamed_picture_pdf(data)?

@@ -388,7 +388,7 @@ class PageError:
 
 @dataclass
 class ParseWarning:
-    """Something that may be missing from a result: the PDF is damaged, or longer than ``max_pages``."""
+    """Something that may be missing or wrong: the PDF is damaged or longer than ``max_pages``, or OCR read a page badly."""
     message: str
     #: ``None`` where it is about the whole document.
     page_num: Optional[int] = None
@@ -419,7 +419,7 @@ class ParseResult:
     screenshots: List["ScreenshotResult"] = field(default_factory=list)
     image_error_count: int = 0
     page_errors: List[PageError] = field(default_factory=list)
-    #: What may be missing, as the PDF is damaged or the document longer than ``max_pages``.
+    #: What may be missing or wrong: see ``ParseWarning``.
     warnings: List[ParseWarning] = field(default_factory=list)
     #: PDFium form type, present only when ``extract_form_fields=True``.
     form_type: Optional[int] = None
@@ -435,6 +435,9 @@ class ParseResult:
     xfa_packets: Optional[List[XfaPacket]] = None
     #: Document bookmarks in tree order, including pages outside any selection.
     outline: List[OutlineTarget] = field(default_factory=list)
+    #: ``False`` for a Word, Excel or PowerPoint file that was read without
+    #: LibreOffice: its pages have text, but no ``text_items``.
+    has_places: bool = True
 
     @property
     def num_pages(self) -> int:
@@ -618,13 +621,17 @@ class LiteParseConfig:
     extract_content_bounds: bool = False
     #: Let SVG files show pictures out of other files on this computer.
     svg_linked_pictures: bool = False
-    #: What reads Excel files: "auto", "direct" or "libreoffice".
+    #: Language data for Tesseract: "best" or "fast".
+    ocr_data: str = "best"
+    #: Folder that keeps what OCR read, for the next parse of the same pages.
+    ocr_cache: Optional[str] = None
+    #: What reads Office and CSV files: "auto", "direct" or "libreoffice".
     office_reader: str = "auto"
     #: Read hidden sheets, rows and columns of Excel files too.
     include_hidden_cells: bool = False
     #: What reads the text of PDFs: "auto", "pdfium" or "blood".
     pdf_reader: str = "auto"
-    #: Find tables as before 0.2.0, with the steps of LiteParse.
+    #: Find tables as before 0.3.0, with the steps of LiteParse.
     old_tables: bool = False
 
 

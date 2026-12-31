@@ -72,30 +72,54 @@ priv fn without_extension(path: str) -> str {
     if end <= start + 1 { path.clone() } else { path[0..end - 1].clone() }
 }
 
+/// So many drawn pages are kept as they are, at most. Their pictures are made while the model runs, when every core has work.
+/// Before that, OCR needs the cores.
+const MOST_DRAWN_PAGES: u64 = 16
+
 /// What the model needs of `pages`, which were read from `doc` before. Without `pictures`, those are left to
-/// `add_pictures`.
-pub fn table_inputs(doc: Doc, pages: [Page], pictures: bool) -> Vec<TableInput> needs { Pdfium } {
+/// `add_pictures`. `image` is whether the model looks at the page itself, not only at its lines. `workers` tasks make the
+/// pictures of pages that would be too many to keep.
+pub fn table_inputs(doc: Doc, pages: [Page], pictures: bool, image: bool, workers: u64) -> Vec<TableInput> needs { Pdfium, std.tasks.Tasks } {
     let out: Vec<TableInput> = []
     for p in pages {
         let .Some(page) = Pdfium.load_page(doc, (p.page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
         if table_input(page, p.page_number) is .Some(found) {
-            let input = found
-            if pictures { input.add_picture(page) }
-            out.push(input)
+            found.wants_image = image
+            if pictures {
+                found.wants_picture = false
+                found.drawn = draw_for_model(page)
+            }
+            out.push(found)
+            make_room(mut out, workers)
         }
     }
     out
 }
 
-/// Adds the pictures of the pages up to number `last` that lack one, from `doc`, which was opened anew.
-pub fn add_pictures(doc: Doc, mut inputs: Vec<TableInput>, last: u64) needs { Pdfium } {
-    for input in mut inputs {
-        if input.page_number > last || !input.wants_picture { continue }
-        input.wants_picture = false
-        let .Some(page) = Pdfium.load_page(doc, (input.page_number - 1).to_i32()) else { continue }
+/// Makes the pictures of the drawn pages once there are `MOST_DRAWN_PAGES` of them, and lets go of the pages.
+fn make_room(mut inputs: Vec<TableInput>, workers: u64) needs { std.tasks.Tasks } {
+    let drawn: Vec<u64> = []
+    for i in 0..inputs.len() { if inputs[i].drawn.is_some() { drawn.push(i) } }
+    if drawn.len() < MOST_DRAWN_PAGES { return }
+    let made: Vec<Option<PagePicture>> = std.tasks.for_n_bounded(drawn.len(), std.num.max(workers, 1)) { i => inputs[drawn[i]].page_picture() }
+    let k: u64 = 0
+    for p in move made {
+        inputs[drawn[k]].picture = p
+        inputs[drawn[k]].drawn = .None
+        k += 1
+    }
+}
+
+/// Draws the pages up to number `last` that weren't yet, from `doc`, which was opened anew. `workers` as for `table_inputs`.
+pub fn add_pictures(doc: Doc, mut inputs: Vec<TableInput>, last: u64, workers: u64) needs { Pdfium, std.tasks.Tasks } {
+    for i in 0..inputs.len() {
+        if inputs[i].page_number > last || !inputs[i].wants_picture { continue }
+        inputs[i].wants_picture = false
+        let .Some(page) = Pdfium.load_page(doc, (inputs[i].page_number - 1).to_i32()) else { continue }
         defer Pdfium.close_page(page)
-        input.add_picture(page)
+        inputs[i].drawn = draw_for_model(page)
+        make_room(mut inputs, workers)
     }
 }
 

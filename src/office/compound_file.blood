@@ -1,0 +1,128 @@
+/// Finds a stream in a compound file, the kind of file that Word, Excel and PowerPoint wrote before 2007: a small file system
+/// of sectors with a table that says which sector follows which ([MS-CFB]).
+namespace bloodparse;
+
+priv const NO_SECTOR: u32 = 0xFFFF_FFFA
+
+fn is_compound_file(d: [u8]) -> bool { d.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") }
+
+priv fn bad_compound() -> OfficeError { .Unreadable("the file is damaged") }
+
+struct CompoundFile {
+    /// The size of a sector is two to the power of this.
+    shift: u64
+    /// Which sector follows each.
+    next: Vec<u32> = []
+    directory: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Where a sector starts in the file.
+@inline
+priv fn CompoundFile.place(c: CompoundFile, sector: u32) -> u64 { (sector.to_u64() + 1) << c.shift }
+
+fn open_compound(d: [u8]) -> CompoundFile fails { OfficeError } {
+    if d.len() < 512 || !is_compound_file(d) { fail bad_compound() }
+    let shift = le16(d, 30)
+    if shift != 9 && shift != 12 { fail bad_compound() }
+    let c = CompoundFile { shift }
+    let size = 1u64 << shift
+    let count = d.len() >> shift
+    // which sectors hold the table: 109 are named in the header, and the others in sectors of their own
+    let tables: Vec<u32> = []
+    for i in 0..109u64 { tables.push(le32(d, 76 + 4 * i).to_u32()) }
+    let more = le32(d, 68).to_u32()
+    let steps: u64 = 0
+    while more < NO_SECTOR {
+        let at = c.place(more)
+        steps += 1
+        if steps > count || !holds(d, at, size) { fail bad_compound() }
+        for i in 0..size / 4 - 1 { tables.push(le32(d, at + 4 * i).to_u32()) }
+        more = le32(d, at + size - 4).to_u32()
+    }
+    for t in tables {
+        if t >= NO_SECTOR { continue }
+        let at = c.place(t)
+        // no file needs more, however often a made-up one names a sector
+        if !holds(d, at, size) || c.next.len() > count + size { fail bad_compound() }
+        for i in 0..size / 4 { c.next.push(le32(d, at + 4 * i).to_u32()) }
+    }
+    let directory: std.bytes.Bytes = std.bytes.Bytes.new()
+    c.read_chain(d, le32(d, 48).to_u32(), std.u64.MAX, mut directory)?
+    c.directory = directory
+    c
+}
+
+/// Adds up to `len` bytes of the sectors from `first` on.
+priv fn CompoundFile.read_chain(c: CompoundFile, d: [u8], first: u32, len: u64, mut out: std.bytes.Bytes) fails { OfficeError } {
+    let sector = first
+    let steps: u64 = 0
+    while sector < NO_SECTOR && out.len() < len {
+        let at = c.place(sector)
+        steps += 1
+        if steps > c.next.len() || at >= d.len() || sector.to_u64() >= c.next.len() { fail bad_compound() }
+        // the last sector of a file may be cut short
+        let to = std.num.min(at + std.num.min(1u64 << c.shift, len - out.len()), d.len())
+        out.push_bytes(d[at..to])
+        sector = c.next[sector.to_u64()]
+    }
+}
+
+/// Where the entry with this name is in the directory, among those that aren't in a folder.
+fn CompoundFile.entry(c: CompoundFile, name: str) -> Option<u64> {
+    let e: [u8] = c.directory
+    let count = e.len() / 128
+    if count == 0 { return .None }
+    let left: Vec<u64> = [le32(e, 76)]
+    let steps: u64 = 0
+    while !left.is_empty() && steps <= count {
+        let i = left.pop() catch { _ => break }
+        if i >= count { continue }
+        steps += 1
+        let at = i * 128
+        left.push(le32(e, at + 68))
+        left.push(le32(e, at + 72))
+        // the length of the name counts bytes, and the zero at its end
+        if e[at + 66] != 2 || le16(e, at + 64) != 2 * name.len() + 2 { continue }
+        let same = true
+        for k in 0..name.len() { if le16(e, at + 2 * k) > 127 || std.text.ascii_lower(e[at + 2 * k]) != std.text.ascii_lower(name.byte(k)) { same = false } }
+        if same { return .Some(at) }
+    }
+    .None
+}
+
+/// Shorter streams are small ones. The file says it once more, but no other number is allowed.
+priv const SMALL_STREAM: u64 = 4096
+
+/// The bytes of a stream, in `held` if they aren't one after another in the file.
+fn CompoundFile.stream(c: CompoundFile, d: [u8], entry: u64, mut held: std.bytes.Bytes) -> [u8] fails { OfficeError } {
+    let e: [u8] = c.directory
+    let first = le32(e, entry + 116).to_u32()
+    let len = le32(e, entry + 120)
+    // small streams share the sectors of one that belongs to the root
+    if len < SMALL_STREAM {
+        let small: std.bytes.Bytes = std.bytes.Bytes.new()
+        c.read_chain(d, le32(e, 116).to_u32(), le32(e, 120), mut small)?
+        let next: std.bytes.Bytes = std.bytes.Bytes.new()
+        c.read_chain(d, le32(d, 60).to_u32(), std.u64.MAX, mut next)?
+        let sector = first.to_u64()
+        while held.len() < len {
+            if !holds(small, sector * 64, 1) || !holds(next, sector * 4, 4) { fail bad_compound() }
+            held.push_bytes(small.view_of()[sector * 64..std.num.min(small.len(), sector * 64 + std.num.min(64, len - held.len()))])
+            if held.len() % 64 != 0 && held.len() < len { fail bad_compound() }
+            sector = le32(next, sector * 4)
+        }
+        return held
+    }
+    let last = first.to_u64()
+    let sectors = (len + (1u64 << c.shift) - 1) >> c.shift
+    let at = c.place(first)
+    let i: u64 = 1
+    while i < sectors && last < c.next.len() && c.next[last].to_u64() == last + 1 {
+        last += 1
+        i += 1
+    }
+    if i == sectors && holds(d, at, len) { return d[at..at + len] }
+    c.read_chain(d, first, len, mut held)?
+    if held.len() < len { fail bad_compound() }
+    held
+}

@@ -3,8 +3,8 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/doug-andrade/bloodparse/releases/latest"><img src="docs/images/badge-version.svg" alt="Version 0.1.2"></a>
-  <a href="https://blood-lang.org"><img src="docs/images/badge-blood.svg" alt="Written in Blood 0.0.26"></a>
+  <a href="https://github.com/doug-andrade/bloodparse/releases/latest"><img src="docs/images/badge-version.svg" alt="Version 0.2.0"></a>
+  <a href="https://blood-lang.org"><img src="docs/images/badge-blood.svg" alt="Written in Blood 0.0.28"></a>
   <a href="#blood-types"><img src="docs/images/badge-reads.svg" alt="Reads PDF, scans and Office files"></a>
   <a href="#blood-work"><img src="docs/images/badge-speed.svg" alt="How long 121 pages take to become text, with OCR off"></a><br>
   <a href="#quick-start"><img src="docs/images/badge-systems.svg" alt="Runs on Linux x64 and macOS arm64"></a>
@@ -94,8 +94,9 @@ teaches Claude Code, Codex, Cursor and others to read documents with it. [The sk
 | **PDF** | [bloodparse itself](docs/usage.md#more-options), and PDFium for the pages that it doesn't understand in full and for large files |
 | **Scans**, and pages without usable text | OCR: Tesseract, built in, or [a server of yours](docs/usage.md#with-a-server) |
 | **PNG, JPEG, GIF, BMP, TIFF, WebP, SVG** | OCR, as a PDF of one page |
-| **Word** (.docx), **Excel** (.xlsx), **PowerPoint** (.pptx) | bloodparse itself, for [Markdown and text](docs/usage.md#office-files). JSON needs LibreOffice |
-| **OpenDocument, RTF, CSV**, older Office files | LibreOffice, if it is [installed](docs/usage.md#all-others) |
+| **Word** (.docx, .doc), **RTF**, **Excel** (.xlsx, .xls), **OpenDocument** (.odt, .ods, .odp), **PowerPoint** (.pptx, .ppt) | bloodparse itself. The place of each word needs [LibreOffice](docs/usage.md#office-files) |
+| **CSV, TSV** | [bloodparse itself](docs/usage.md#csv-and-tsv), as one table |
+| Office files of 1995 and before | LibreOffice, if it is [installed](docs/usage.md#all-others) |
 
 | out | what you get |
 |:---|:---|
@@ -140,10 +141,10 @@ It started as a port, so its output was checked against LiteParse's, byte for by
 - **Old scans and handwriting are read [badly](docs/accuracy.md#scans),** and photos are hardly tested.
 - **Don't send documents that matter to an `https` OCR server.** Blood's TLS package is unaudited.
   [Use a tunnel instead](docs/usage.md#with-a-server).
-- **Limit time and memory for strangers' files.** A made-up PDF of 2 KB, or an SVG file, can fill the memory or never finish.
-  [How to run it safely](SECURITY.md#if-you-read-files-from-strangers).
-- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV, or a
-  large Excel file as JSON, reaches it too, as LibreOffice makes pages of it first.
+- **Run strangers' files in a sandbox.** One that takes over 5 minutes or 4 GB is [stopped](docs/usage.md#limits-on-time-and-memory),
+  but some can still crash the program. [How to run it safely](SECURITY.md#if-you-read-files-from-strangers).
+- **Only the first 1,000 pages, sheets or slides are read.** A warning says so, and `--max-pages` raises that. A long CSV or
+  Excel file reaches it too with `--office-reader libreoffice`, as LibreOffice makes pages of it first.
 - **There is no Windows version,** and the Mac one was tested on [one Mac](docs/usage.md#on-a-mac).
 
 ## give blood

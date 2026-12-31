@@ -95,7 +95,7 @@ test "a row below a table with drawn cells is its last if it stands where the te
     assert cells_of_table([found[0].block.clone()]).len() == 4
 }
 
-test "with the tables of 0.1, a title and a line around rows that another table has stay a table" {
+test "with the tables of 0.2, a title and a line around rows that another table has stay a table" {
     let whole = Rect { x: 50.0, y: 100.0, width: 300.0, height: 200.0 }
     let title = Cell.sourced("Who pays", Rect { x: 60.0, y: 102.0, width: 60.0, height: 10.0 }, [1])
     let emptied = PositionedBlock { block: plain_table_of([[title, Cell.of("")], [Cell.of(""), Cell.of("")]]), bbox: .Some(whole) }

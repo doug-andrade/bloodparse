@@ -71,3 +71,74 @@ test "lines are at the same places at another resolution" {
         for k in 0..3 { assert (fine[i][k] - coarse[i][k]).abs() <= 72.0 / 75.0 + 0.01 }
     }
 }
+
+/// `resampled` in the plainest way: the mean of the pixels that each new one covers, across and then down.
+priv fn plainly_resampled(g: GreyPage, w: u64, h: u64) -> Vec<u8> {
+    let (cols, rows) = (PixelTaps.of(g.width, w), PixelTaps.of(g.height, h))
+    let out: Vec<u8> = []
+    for y in 0..h {
+        for x in 0..w {
+            let down: f32 = 0.0
+            for r in rows.at[y]..rows.at[y + 1] {
+                let across: f32 = 0.0
+                for k in cols.at[x]..cols.at[x + 1] { across += g.data[rows.from[r] * g.width + cols.from[k]].to_f32() * cols.share[k] }
+                down += across * rows.share[r]
+            }
+            out.push(down.round().max(0.0).min(255.0).to_u8())
+        }
+    }
+    out
+}
+
+test "pictures are resized as pixel after pixel would be" {
+    for (width, height) in [(165u64, 127u64), (16, 9), (1, 1)] {
+        let g = GreyPage { data: Vec.from_fn(width * height) { i => ((i * 7919 + i / width * 31) % 256).to_u8() }, width, height, dpi: 150.0 }
+        // a little smaller, half, larger, and so much smaller that more than four pixels become one
+        for (w, h) in [(102u64, 79u64), (8, 8), (83, 64), (200, 140), (21, 13)] { assert resampled(g.data, width, height, w, h) == plainly_resampled(g, w, h) }
+    }
+}
+
+test "adding a little less than a half and cutting off rounds" {
+    for v in [0f32, 0.49999997, 0.5, 0.50000006, 1.4999999, 1.5, 2.5, 126.49999, 126.5, 254.49998, 254.5, 255.0] { assert (v + BELOW_HALF).to_u8() == v.round().to_u8() }
+}
+
+test "a page's picture is made only for a model that looks at it" {
+    let g = specked_page(130, 97, 7)
+    assert page_picture(g, true).image.is_some()
+    let lines_only = page_picture(g, false)
+    assert lines_only.image.is_none()
+    assert lines_only.rules.across == drawn_rules(g).across
+}
+
+/// An input whose page is drawn, but for the one of page 4.
+priv fn drawn_input(i: u64) -> TableInput {
+    TableInput { page_number: i + 1, units: [], width: 60.0, height: 50.0, is_ocr: true, wants_picture: false, wants_image: i % 2 == 0, drawn: if i == 3 { .None } else { .Some(specked_page(130, 97, i)) } }
+}
+
+test "drawn pages are kept until there are too many, and their pictures are the same either way" {
+    provide { std.tasks.PoolTasks } {
+        let inputs: Vec<TableInput> = []
+        for i in 0..MOST_DRAWN_PAGES {
+            inputs.push(drawn_input(i))
+            make_room(mut inputs, 3)
+            // the page that couldn't be drawn doesn't count
+            assert inputs.all { t => t.picture.is_none() }
+        }
+        inputs.push(drawn_input(MOST_DRAWN_PAGES))
+        make_room(mut inputs, 3)
+        assert inputs.all { t => t.drawn.is_none() }
+        for i in 0..inputs.len() {
+            if i == 3 {
+                assert inputs[i].page_picture().is_none()
+                continue
+            }
+            let (kept, made) = (drawn_input(i).page_picture(), inputs[i].page_picture())
+            assert kept.is_some() && made.is_some()
+            if kept is .Some(k) && made is .Some(m) {
+                assert k.rules.across == m.rules.across && k.rules.down == m.rules.down
+                assert m.image.is_some() == (i % 2 == 0)
+                assert k.image.map { move v => v.data } == m.image.map { move v => v.data }
+            }
+        }
+    }
+}

@@ -48,6 +48,8 @@ pub struct ZipPackage {
     left_again: u64 = MOST_UNPACKED_AGAIN
     /// Where the parts start that were unpacked already.
     unpacked: std.BTreeMap<u64, bool>
+    /// Parts that aren't in the file: a reader of another format made them, for the one of this format.
+    made: std.BTreeMap<str, Vec<u8>> = std.BTreeMap.new()
 }
 
 priv fn bad_package() -> OfficeError { .Unreadable("the file is damaged, or no Word, Excel or PowerPoint file") }
@@ -173,13 +175,14 @@ pub fn ZipPackage.read(mut z: ZipPackage, d: [u8], p: ZipPart) -> Vec<u8> fails 
 /// A part that is XML, as UTF-8, or `.None` if there is no part of this name. Those that may be large, as they hold the text
 /// of the file, take `read_large_xml`: what is read from the others takes many times their size.
 pub fn ZipPackage.read_xml(mut z: ZipPackage, d: [u8], name: str) -> Option<Vec<u8>> fails { OfficeError } {
-    let .Some(p) = z.find(name) else { return .None }
+    // the settings are read for the headers, and once more for the footers
+    let .Some(p) = z.find(name) else { return z.made.get_cloned(name) }
     if p.size > MOST_SMALL_PART { fail .TooLarge("a part of the file unpacks to more than ${MOST_SMALL_PART >> 20} MB") }
     z.read_part(d, p)?
 }
 
 pub fn ZipPackage.read_large_xml(mut z: ZipPackage, d: [u8], name: str) -> Option<Vec<u8>> fails { OfficeError } {
-    let .Some(p) = z.find(name) else { return .None }
+    let .Some(p) = z.find(name) else { return z.made.remove(name) }
     z.read_part(d, p)?
 }
 

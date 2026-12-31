@@ -63,6 +63,24 @@ def test_parse_error_propagates_from_worker(sample_pdf):
         assert pooled._pool._workers == workers
 
 
+def test_limits_of_the_program(sample_pdf, never_answers, monkeypatch):
+    """What a document takes too much of is an error of its own, and the program goes on."""
+    options, scan = never_answers
+    monkeypatch.setenv("BLOODPARSE_TIMEOUT", "1")
+    with pytest.raises(ParseError, match="takes longer than 1 s"):
+        LiteParse(**options).parse(scan)
+    with LiteParse(**options, pool_size=1) as pooled:
+        workers = set(pooled._pool._workers)
+        with pytest.raises(ParseError, match="takes longer than 1 s"):
+            pooled.parse(scan)
+        assert pooled.parse(sample_pdf).text
+        assert pooled._pool._workers == workers
+    # a deadline of the caller holds in its place
+    with LiteParse(**options, pool_size=1, parse_timeout=2) as pooled:
+        with pytest.raises(ParseTimeoutError):
+            pooled.parse(scan)
+
+
 def test_worker_that_dies_is_replaced(sample_pdf, never_answers):
     options, scan = never_answers
     with LiteParse(**options, pool_size=1) as pooled, ThreadPoolExecutor(1) as threads:

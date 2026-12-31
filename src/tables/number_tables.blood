@@ -26,7 +26,7 @@ pub struct NumberPage {
     width: f32
     is_half: bool
     gutter: Option<PageGutter> = .None
-    /// With `old_tables`, headings are read as in 0.1.
+    /// With `old_tables`, headings are read as in 0.2.
     is_old: bool = false
 }
 
@@ -1644,7 +1644,7 @@ pub fn turned_names(lines: Vec<ProjectedLine>, tables: Vec<NumberTable>) -> Vec<
     out
 }
 
-/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it. With `is_old`, as 0.1 did, a title
+/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it. With `is_old`, as 0.2 did, a title
 /// and a line left of it stay a table.
 pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<NumberTable>, is_old: bool = false) -> Vec<PositionedBlock> {
     let out: Vec<PositionedBlock> = []

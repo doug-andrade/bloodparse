@@ -3,6 +3,7 @@
 
     scripts/accuracy.py --work DIR [--tool NAME='COMMAND {pdf}']... [--sets parsebench,olmocr,opendataloader]
     scripts/accuracy.py --work DIR --worst parsebench/tables [--tool ...]      lists the pages that lose most
+    scripts/accuracy.py --work DIR --warnings      counts the badly read pages that ./bp warns of
 
 It fetches three public test sets once, into --work (about 1.5 GB on disk, needs git and git-lfs); none of their files are in this
 repository. ./bp is always scored. Each --tool is a command that prints Markdown or plain text for one PDF. {pdf} becomes its
@@ -439,20 +440,25 @@ def program_mark(command):
     return mark.hexdigest()[:16]
 
 
-def run_tool(command, pdf, out):
-    if not out.exists():
+# what bp says of a page that OCR read badly
+DOUBT = re.compile(r"^\[bloodparse\] warning: .*: OCR (was unsure|could read)", re.M)
+
+
+def run_tool(command, pdf, out, with_warnings=False):
+    """What the command gives for the PDF, from `out` if it is there. Results saved before warnings were don't tell of them."""
+    if not out.exists() or with_warnings and "in_doubt" not in json.loads(out.read_text(encoding="utf-8")):
         args = [part.replace("{pdf}", str(pdf)) for part in shlex.split(command)]
         env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-        note = ""
+        note, errors = "", ""
         try:
             done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT, env=env)
-            text = done.stdout.decode("utf-8", "replace")
+            text, errors = done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
             if done.returncode:
-                note = f"exit code {done.returncode}: {done.stderr.decode('utf-8', 'replace')[-300:]}"
+                note = f"exit code {done.returncode}: {errors[-300:]}"
         except subprocess.TimeoutExpired:
             text, note = "", f"more than {TIMEOUT} seconds"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.with_suffix(".tmp").write_text(json.dumps({"text": text, "failure": note}), encoding="utf-8")
+        out.with_suffix(".tmp").write_text(json.dumps({"text": text, "failure": note, "in_doubt": bool(DOUBT.search(errors))}), encoding="utf-8")
         out.with_suffix(".tmp").replace(out)
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -495,6 +501,19 @@ def set_aside(pdf):
     return hashlib.sha256(name.encode()).digest()[0] < 102
 
 
+def print_warnings(pages, scores, scans, warned):
+    """How many pages have a warning, by how well their words were read."""
+    print("| Pages | Words under 70 | 70 to 80 | 80 to 90 | 90 and over |\n|---|--:|--:|--:|--:|")
+    for name, scan in (("Text in the file", False), ("Scans", True)):
+        for part, aside in (("used", False), ("set aside", True)):
+            cells = []
+            for low, high in ((0, 0.7), (0.7, 0.8), (0.8, 0.9), (0.9, 2)):
+                some = [pdf for (row, pdf, _, _), value in zip(pages, scores) if row.endswith("/words")
+                        and low <= value < high and (pdf in scans) == scan and set_aside(pdf) == aside]
+                cells.append(f"{sum(pdf in warned for pdf in some)} of {len(some)}")
+            print(f"| {name}, {part} |", " | ".join(cells), "|")
+
+
 def range_of(differences):
     """The middle 95% of the mean difference, drawing pages again 1000 times."""
     draw = random.Random(1)
@@ -509,6 +528,7 @@ def main():
     parser.add_argument("--sets", default=",".join(SETS))
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--worst", metavar="ROW", help="list the pages of a row where bloodparse is furthest behind the best")
+    parser.add_argument("--warnings", action="store_true", help="count the pages that bloodparse says it read badly")
     parser.add_argument("--results", type=pathlib.Path, help="write all scores there as JSON")
     options = parser.parse_args()
     names = options.sets.split(",")
@@ -535,7 +555,9 @@ def main():
         folder = work / "outputs" / f"{name}-{program_mark(command)}"
         outs = [folder / pdf.relative_to(work / "sets").with_suffix(".json") for pdf in pdfs]
         with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
-            ran = list(pool.map(lambda pair: run_tool(command, *pair), zip(pdfs, outs)))
+            ran = list(pool.map(lambda pair: run_tool(command, *pair, options.warnings and name == "bloodparse"), zip(pdfs, outs)))
+        if name == "bloodparse":
+            warned = {p for p, r in zip(pdfs, ran) if r.get("in_doubt")}
         failures[name] = {str(p.relative_to(work / "sets")): r["failure"] for p, r in zip(pdfs, ran) if r["failure"]}
         scores[name] = [0.0] * len(pages)
         jobs = [(out, [pages[n][2:] for n in of_pdf[pdf]]) for pdf, out in zip(pdfs, outs)]
@@ -545,6 +567,9 @@ def main():
                     scores[name][n] = value
         print(f"{name}: done, {len(failures[name])} failed", file=sys.stderr)
 
+    if options.warnings:
+        print_warnings(pages, scores["bloodparse"], scans, warned)
+        return
     rows = collections.defaultdict(list)
     for n, (row, pdf, _, _) in enumerate(pages):
         rows[pdf in scans, row].append(n)

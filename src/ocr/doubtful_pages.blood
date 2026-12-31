@@ -1,0 +1,188 @@
+/// Pages that OCR read so badly that a caller shouldn't trust them, each with a warning. LiteParse has no such thing.
+///
+/// It says nothing of wrong tables or a wrong order. docs/accuracy.md has how many bad pages this finds.
+namespace bloodparse;
+
+/// An average below this, over all letters, means that many words are wrong.
+priv const SURE_ENOUGH: f32 = 0.85
+/// With fewer letters, hardly anything was read.
+priv const FEW_LETTERS_READ: u64 = 20
+
+const HARD_TO_READ: str = "OCR was unsure of much of the text, so many words may be wrong"
+const LEFT_UNREAD: str = "OCR could read hardly anything, though the page seems to have writing on it"
+
+/// Looks at the pages that OCR read, once its text is among theirs. Both lists are in the order of the pages.
+fn doubtful_pages(pages: [Page], outcomes: [PageOcrOutcome]) -> Vec<ParseWarning> needs { OcrEngine } {
+    let out: Vec<ParseWarning> = []
+    let at: u64 = 0
+    for o in outcomes {
+        while at < pages.len() && pages[at].page_number < o.page_number { at += 1 }
+        if at >= pages.len() { break }
+        if pages[at].page_number != o.page_number || o.error.is_some() { continue }
+        if doubt_about(pages[at].text_items, o.looks_written, OcrEngine.has_tested_confidence()) is .Some(why) {
+            out.push(ParseWarning { page_number: .Some(o.page_number.to_u32()), message: why })
+        }
+    }
+    out
+}
+
+/// What is wrong with a page of these items. Text that OCR only added to a page says little of the whole page.
+priv fn doubt_about(items: [TextItem], looks_written: bool, tested: bool) -> Option<str> {
+    let (all, read) = (0u64, 0u64)
+    let sure: f32 = 0.0
+    for it in items {
+        let n = letters_in(it.text)
+        all += n
+        if it.confidence is .Some(c) {
+            read += n
+            sure += c * n.to_f32()
+        }
+    }
+    if all < FEW_LETTERS_READ { return if looks_written { .Some(LEFT_UNREAD.clone()) } else { .None } }
+    if tested && read * 2 > all && sure < read.to_f32() * SURE_ENOUGH { .Some(HARD_TO_READ.clone()) } else { .None }
+}
+
+/// Whether an engine read next to nothing.
+fn has_few_letters(results: [OcrResult]) -> bool {
+    let n: u64 = 0
+    for r in results { n += letters_in(r.text) }
+    n < FEW_LETTERS_READ
+}
+
+/// Letters and digits.
+priv fn letters_in(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { if is_alphanumeric(c) { n += 1 } }
+    n
+}
+
+/// The picture is made smaller, to this resolution, which also evens out the grain of the paper.
+priv const INK_DPI: f32 = 75.0
+/// The side of a tile, in pixels of the small picture: 2 mm.
+priv const TILE: u64 = 6
+/// A pixel this much darker than the paper is ink.
+priv const WRITING_CONTRAST: u64 = 60
+/// Shades this near to the most common one are paper, and a page with writing is mostly paper. A photo isn't.
+priv const PAPER_SPREAD: u64 = 15
+priv const LEAST_PAPER: f32 = 0.55
+/// The share of tiles with strokes on them. An empty page has next to none, also with holes, shadows at its edge or the back of the sheet
+/// showing through.
+priv const LEAST_WRITTEN: f32 = 0.02
+/// With more dark tiles than this, it is a drawing or a map.
+priv const MOST_SOLID: f32 = 0.15
+/// A straight line at least this long, in pixels of the small picture, is a rule or a frame: 14 mm.
+priv const LINE_LENGTH: u64 = 42
+/// What a pixel is.
+priv const PAPER: u8 = 0
+priv const INK: u8 = 1
+priv const RULED: u8 = 2
+/// Smaller pictures, under 3 square inches, are no page of writing.
+priv const LEAST_TILES: u64 = 500
+
+/// Whether the picture seems to show writing, typed or by hand, beside the words in `read` that the engine is sure of. It is only asked
+/// of pages that gave next to no text. Rules and frames don't count.
+fn looks_written(image: OcrPixels, read: [OcrResult]) -> bool {
+    let (small, width, height) = shrunk(image)
+    // the edges of a scan have shadows, holes and the edges of other sheets
+    let (left, top) = (width / 20, height / 20)
+    let (across, down) = ((width - 2 * left) / TILE, (height - 2 * top) / TILE)
+    if across * down < LEAST_TILES { return false }
+    let shades = Vec.filled(256, 0u64)
+    for y in top..top + down * TILE {
+        for x in left..left + across * TILE { shades[small[y * width + x].to_u64()] += 1 }
+    }
+    let (paper, most) = (0u64, 0u64)
+    for shade in 0u64..256 {
+        let near: u64 = 0
+        for s in std.num.max(shade, PAPER_SPREAD) - PAPER_SPREAD..std.num.min(shade + PAPER_SPREAD + 1, 256u64) { near += shades[s] }
+        if near > most {
+            paper = shade
+            most = near
+        }
+    }
+    if most.to_f32() < (across * down * TILE * TILE).to_f32() * LEAST_PAPER { return false }
+    // the picture's own memory now holds what each pixel is
+    for i in 0..small.len() { small[i] = if small[i].to_u64() + WRITING_CONTRAST < paper { INK } else { PAPER } }
+    mark_lines(mut small, width, height)
+    let known = sure_tiles(read, image, left, top, across, down)
+    let (written, solid) = (0u64, 0u64)
+    for tile_y in 0..down {
+        for tile_x in 0..across {
+            let (dark, strokes) = (0u64, 0u64)
+            for y in top + tile_y * TILE..top + (tile_y + 1) * TILE {
+                for x in left + tile_x * TILE..left + (tile_x + 1) * TILE {
+                    let at = y * width + x
+                    if small[at] != PAPER { dark += 1 }
+                    if small[at] == INK { strokes += 1 }
+                }
+            }
+            if dark > TILE * TILE * 7 / 10 { solid += 1 } else if strokes >= 2 && !known[tile_y * across + tile_x] { written += 1 }
+        }
+    }
+    let tiles = (across * down).to_f32()
+    written.to_f32() >= tiles * LEAST_WRITTEN && solid.to_f32() <= tiles * MOST_SOLID
+}
+
+/// Marks the pixels of ink that are in a long run, across or down. A line of a scan that is a little askew still has such runs.
+priv fn mark_lines(mut pixels: Vec<u8>, width: u64, height: u64) {
+    for y in 0..height { mark_runs(mut pixels, y * width, 1, width) }
+    for x in 0..width { mark_runs(mut pixels, x, width, height) }
+}
+
+/// Marks the long runs among `count` pixels from `first`, each `step` after the one before.
+priv fn mark_runs(mut pixels: Vec<u8>, first: u64, step: u64, count: u64) {
+    let run: u64 = 0
+    for i in 0..=count {
+        if i < count && pixels[first + i * step] != PAPER {
+            run += 1
+            continue
+        }
+        if run >= LINE_LENGTH { for k in i - run..i { pixels[first + k * step] = RULED } }
+        run = 0
+    }
+}
+
+/// Which tiles lie under words that the engine is sure of, or touch them.
+priv fn sure_tiles(read: [OcrResult], image: OcrPixels, left: u64, top: u64, across: u64, down: u64) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(across * down, false)
+    let step = small_step(image).to_f32()
+    for r in read {
+        if r.confidence < SURE_ENOUGH || letters_in(r.text) == 0 { continue }
+        let (x0, x1) = tiles_between(r.bbox[0] / step, r.bbox[2] / step, left, across)
+        let (y0, y1) = tiles_between(r.bbox[1] / step, r.bbox[3] / step, top, down)
+        for y in y0..y1 { for x in x0..x1 { out[y * across + x] = true } }
+    }
+    out
+}
+
+/// The first tile that a stretch of the small picture touches and the one after the last, with one more on each side.
+priv fn tiles_between(from: f32, to: f32, margin: u64, count: u64) -> (u64, u64) {
+    let side = TILE.to_f32()
+    let first = ((from - margin.to_f32()) / side).floor() - 1.0
+    let end = ((to - margin.to_f32()) / side).floor() + 2.0
+    let most = count.to_f32()
+    (first.clamp(0.0, most).to_u64(), end.clamp(0.0, most).to_u64())
+}
+
+/// How many pixels of the picture, across and down, become one of the small one.
+priv fn small_step(image: OcrPixels) -> u64 { std.num.max((image.dpi / INK_DPI).round().to_u64(), 1u64) }
+
+/// The picture in shades of grey at about `INK_DPI`, with its width and height.
+priv fn shrunk(image: OcrPixels) -> (Vec<u8>, u64, u64) {
+    let step = small_step(image)
+    let channels: u64 = if image.grayscale { 1 } else { 3 }
+    let row = image.width.to_u64() * channels
+    let (width, height) = (image.width.to_u64() / step, image.height.to_u64() / step)
+    let out: Vec<u8> = Vec.with_capacity(width * height)
+    for y in 0..height {
+        for x in 0..width {
+            let sum: u64 = 0
+            for dy in 0..step {
+                let from = (y * step + dy) * row + x * step * channels
+                for i in from..from + step * channels { sum += image.data[i].to_u64() }
+            }
+            out.push((sum / (step * step * channels)).to_u8())
+        }
+    }
+    (out, width, height)
+}

@@ -146,15 +146,32 @@ priv fn note(f: Frame) needs { DrawGuard } {
     let _ = DrawGuard.add_input(f.data)
 }
 
+/// What the program starts again with where a limit ended a request, which was answered then: the configuration, and an
+/// empty frame, as the last one is taken for a request that waits for its answer. A document that was open isn't any more.
+priv fn after_limit(journal: Journal) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if journal.configured is .Some(f) {
+        out.append_copy(f.head)
+        out.append_copy(f.json)
+        out.append_copy(f.data)
+    }
+    out.append_copy(frame_head(0, 0))
+    out
+}
+
 /// Answers requests until stdin ends.
-fn serve() -> u8 needs { CallerWatch, DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+fn serve() -> u8 needs { CallerWatch, DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     start_caller_watch()
     let service = Service {}
     let journal = Journal {}
     if resumed_bytes() is .Some(bytes) {
         let frames = frames_of(bytes)
         // only the last is still waited for
-        for i in 0..frames.len() { answer_frame(mut service, mut journal, frames[i].clone(), i + 1 == frames.len())? }
+        for i in 0..frames.len() {
+            // see `after_limit`
+            if frames[i].json.is_empty() { continue }
+            answer_frame(mut service, mut journal, frames[i].clone(), i + 1 == frames.len())?
+        }
         DrawGuard.forget_undrawn()
     }
     loop {
@@ -181,7 +198,7 @@ fn frames_of(bytes: [u8]) -> Vec<Frame> {
 }
 
 /// Carries out a request, and writes the answer if it is `wanted`.
-priv fn answer_frame(mut service: Service, mut journal: Journal, move frame: Frame, wanted: bool) needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn answer_frame(mut service: Service, mut journal: Journal, move frame: Frame, wanted: bool) needs { DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let files: Vec<u8> = []
     let op = ""
     let out = match (try read_request(frame.json)) {
@@ -198,10 +215,15 @@ priv fn answer_frame(mut service: Service, mut journal: Journal, move frame: Fra
                 note(journal.at_page)
             }
             note(frame)
+            let after = after_limit(journal)
+            defer keep(after)
+            // the next batch of a document has as much time as the first
+            if op != "configure" && op != "load_table_model" { Limits.begins(ANSWER, [], after) }
             let answer = match (try service.answer(move request, frame.data, mut files)) {
                 .Ok(result) => "{\"result\":$result}"
                 .Err(e) => std.json.encode(Failure { error: e.message() })
             }
+            Limits.ends()
             // before anything that it points at goes
             DrawGuard.forget_input()
             answer

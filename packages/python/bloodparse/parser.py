@@ -63,6 +63,8 @@ class BloodParse:
         ocr_page_request_fields: Optional[Dict[int, Dict[str, str]]] = None,
         ocr_language: Optional[str] = None,
         tessdata_path: Optional[str] = None,
+        ocr_data: Optional[str] = None,
+        ocr_cache: Optional[Union[str, Path]] = None,
         ocr_backend: Optional[str] = None,
         max_pages: Optional[int] = None,
         target_pages: Optional[str] = None,
@@ -126,6 +128,14 @@ class BloodParse:
                 (default: none)
             ocr_language: Language code for OCR (e.g., "eng", "fra")
             tessdata_path: Path to tessdata directory for Tesseract
+            ocr_data: Language data for Tesseract: ``"best"``, or ``"fast"``,
+                smaller files that read scans in about half the processor
+                time, but old scans and tiny print worse. Those are in the folder ``fast`` of
+                ``tessdata_path``. Default ``"best"``.
+            ocr_cache: Folder that keeps what OCR read, so that parsing the
+                same pages again takes a fraction of the time. It is made if
+                it isn't there. Its files have the text of your documents,
+                and nothing deletes them. Default: none
             ocr_backend: Built-in OCR engine when no ``ocr_server_url`` is set:
                 ``"tesseract"`` or ``"ocria-nano"``, which needs LlamaIndex's
                 models. Default: ocria-nano where those are installed
@@ -221,11 +231,12 @@ class BloodParse:
             svg_linked_pictures: Let SVG files show pictures out of other files
                 on this computer. Only for SVG files you trust. LiteParse
                 always shows them. Default False.
-            office_reader: What reads Word, Excel and PowerPoint files. ``"auto"`` reads them
-                directly for Markdown and text, with one page for a document,
-                a page for each sheet and no places on it, and has LibreOffice make a PDF for JSON and
-                whatever needs pages. ``"direct"`` never uses LibreOffice, and
-                ``"libreoffice"`` always does, as LiteParse. Default ``"auto"``.
+            office_reader: What reads Office and CSV files. ``"auto"`` reads them
+                directly, which takes milliseconds: one page for a document, a page for each sheet
+                or slide, each with its text and no ``text_items``. For whatever needs pages it has
+                LibreOffice make a PDF, which takes seconds. ``"libreoffice"`` always does, as LiteParse, and
+                gives the place of each word. With ``"direct"`` what needs pages is an error, but
+                :meth:`screenshot` and :meth:`is_complex` still use LibreOffice. Default ``"auto"``.
             include_hidden_cells: Also read hidden sheets, rows and columns of
                 Excel files, hidden text of Word files, and hidden slides. Default False.
             pdf_reader: What reads the text of PDFs. ``"auto"``
@@ -234,7 +245,7 @@ class BloodParse:
                 ``"blood"`` fails on what needs PDFium, but for the pictures
                 that OCR reads. The result is meant to be the same with each.
                 Default ``"auto"``.
-            old_tables: Find tables as before 0.2.0, with the steps of LiteParse.
+            old_tables: Find tables as before 0.3.0, with the steps of LiteParse.
                 A later version will drop this. Default False.
             pool_size: Route :meth:`parse` through a pool of this many
                 persistent worker processes instead of starting one each time.
@@ -309,7 +320,7 @@ class BloodParse:
             answer, files = self._pool.request(request, document)
         else:
             answer, files = self._request(request, document)
-        return parse_result(answer, files)
+        return parse_result(answer, files, self._config["office_reader"])
 
     def _request(
         self, request: Dict[str, Any], document: Document
@@ -389,10 +400,10 @@ class BloodParse:
         except BaseException:
             engine.kill()
             raise
-        return self._iter_batches(engine, opened["total_pages"])
+        return self._iter_batches(engine, opened["total_pages"], self._config["office_reader"])
 
     @staticmethod
-    def _iter_batches(engine: Engine, total_pages: int) -> Iterator[ParseBatch]:
+    def _iter_batches(engine: Engine, total_pages: int, office_reader: str) -> Iterator[ParseBatch]:
         # An iterator that is dropped before its first step never gets here;
         # then the engine stops when it is collected.
         with engine:
@@ -404,7 +415,7 @@ class BloodParse:
                     start_page=batch["start_page"],
                     end_page=batch["end_page"],
                     total_pages=total_pages,
-                    result=parse_result(batch["result"], files),
+                    result=parse_result(batch["result"], files, office_reader),
                 )
                 del batch, files
 

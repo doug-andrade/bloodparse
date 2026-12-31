@@ -2,10 +2,10 @@
 namespace bloodparse;
 
 priv const NAME: str = "bloodparse"
-priv const VERSION: str = "0.1.2"
+priv const VERSION: str = "0.2.0"
 
 @derive(cli.Command)
-@cli.Command(name: "bloodparse", about: "Reads the text of PDF and Office files, with its layout", version: "0.1.2")
+@cli.Command(name: "bloodparse", about: "Reads the text of PDF and Office files, with its layout", version: "0.2.0")
 enum Command {
     /// Parse a document file
     Parse(ParseCommand)
@@ -39,6 +39,10 @@ struct ParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
+    @cli.Command(default: "best") ocr_data: str = "best"
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse
@@ -81,7 +85,7 @@ struct ParseCommand {
     extract_structure_tree: bool
     /// Include each page's classified layout blocks (headings, paragraphs, list items, tables with a box for each cell, code, rules, figures) with their boxes, in reading order
     extract_blocks: bool
-    /// Find tables as before 0.2.0, with the steps of LiteParse. A later version will drop this
+    /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
@@ -95,12 +99,16 @@ struct ParseCommand {
     extract_vector_graphics: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (directly for text and markdown, LibreOffice for all else), direct or libreoffice
+    /// What reads Office and CSV files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
     /// Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides
     include_hidden: bool
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
 }
 
 @derive(cli.Command)
@@ -121,6 +129,10 @@ struct BatchParseCommand {
     ocr_server_header: Vec<str>
     /// Path to tessdata directory (overrides TESSDATA_PREFIX env var)
     tessdata_path: Option<str>
+    /// Language data for Tesseract: best, or fast (smaller files that read scans in about half the processor time, but old scans and tiny print worse)
+    @cli.Command(default: "best") ocr_data: str = "best"
+    /// Folder that keeps what OCR read, so that parsing the same pages again takes a fraction of the time. Its files have the text of your documents
+    ocr_cache: Option<str>
     /// OCR engine when no --ocr-server-url is given: tesseract or ocria-nano [default: ocria-nano if installed, else tesseract]
     ocr_backend: Option<str>
     /// Max pages to parse per file
@@ -161,7 +173,7 @@ struct BatchParseCommand {
     extract_structure_tree: bool
     /// Include each page's classified layout blocks (headings, paragraphs, list items, tables with a box for each cell, code, rules, figures) with their boxes, in reading order
     extract_blocks: bool
-    /// Find tables as before 0.2.0, with the steps of LiteParse. A later version will drop this
+    /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
@@ -169,12 +181,16 @@ struct BatchParseCommand {
     extract_content_bounds: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
-    /// What reads Word, Excel and PowerPoint files: auto (directly for text and markdown, LibreOffice for all else), direct or libreoffice
+    /// What reads Office and CSV files: auto (directly, in milliseconds, so json has each page's text but no text items; for options about pages through LibreOffice, in seconds), direct (never LibreOffice), or libreoffice (always, with a place for each word in json)
     @cli.Command(default: "auto") office_reader: str = "auto"
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
     /// Also read hidden sheets, rows and columns of Excel files, hidden text of Word files, and hidden slides
     include_hidden: bool
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
 }
 
 @derive(cli.Command)
@@ -193,6 +209,10 @@ struct ScreenshotCommand {
     @cli.Command(short: "q") quiet: bool
     /// Let SVG files show pictures out of other files on this computer. Only for SVG files you trust
     svg_linked_pictures: bool
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
 }
 
 @derive(cli.Command)
@@ -213,6 +233,10 @@ struct IsComplexCommand {
     svg_linked_pictures: bool
     /// What reads PDFs: auto (bloodparse's own reader, with pdfium for the pages that it doesn't understand), pdfium, or blood (its own reader, or an error)
     @cli.Command(default: "auto") pdf_reader: str = "auto"
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
 }
 
 @derive(cli.Command)
@@ -263,8 +287,13 @@ struct DumpCommand {
     native_text: bool
 }
 
-@derive(cli.Command)
-struct ServeCommand {}
+@derive(cli.Command, Copy)
+struct ServeCommand {
+    /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
+    timeout: Option<u64>
+    /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]
+    max_memory: Option<u64>
+}
 
 /// What `dump --screenshots` says of a screenshot, and of a page rendered for OCR.
 @derive(std.Json)
@@ -325,6 +354,13 @@ priv fn backend(name: Option<str>) -> Option<OcrBackend> fails { CommandError } 
     }
 }
 
+priv fn ocr_data(s: str) -> OcrData fails { CommandError } {
+    let name = std.text.ascii_lower_str(s)
+    if name == "best" { return .Best }
+    if name == "fast" { return .Fast }
+    fail .Usage("invalid value '$s' for '--ocr-data <OCR_DATA>': expected best or fast")
+}
+
 priv fn office_reader(s: str) -> OfficeReader fails { CommandError } {
     let name = std.text.ascii_lower_str(s)
     if name == "auto" { return .Auto }
@@ -357,8 +393,10 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         target_pages: c.target_pages.clone()
         continue_on_page_error: c.continue_on_page_error
@@ -404,8 +442,10 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         ocr_server_url: c.ocr_server_url.clone()
         ocr_server_headers
         tessdata_path: c.tessdata_path.clone()
+        ocr_data: ocr_data(c.ocr_data)?
         ocr_backend
         ocr_tiling: c.with_tiling
+        ocr_cache: c.ocr_cache.clone()
         max_pages: c.max_pages
         continue_on_page_error: c.continue_on_page_error
         dpi: c.dpi
@@ -432,17 +472,32 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
 }
 
 /// Runs the command in `args` and answers the exit code.
-pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, BatchMemory, Limits, PageDrawing, Pdfium, Resvg, Tesseract, OnnxRuntime, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     let command = try { parse_arguments(args)? } catch { u => { return cli.report(move u) } }
     try {
         provide { GlyphShapes.Folder(font_db_dir()) } {
             match command {
-                .Parse(c) => run_parse(c)?
-                .BatchParse(c) => run_batch(c)?
-                .Screenshot(c) => run_screenshot(c)?
-                .IsComplex(c) => run_is_complex(c)?
+                .Parse(c) => {
+                    set_limits(c.timeout, c.max_memory)?
+                    run_parse(c)?
+                }
+                .BatchParse(c) => {
+                    set_limits(c.timeout, c.max_memory)?
+                    run_batch(c)?
+                }
+                .Screenshot(c) => {
+                    set_limits(c.timeout, c.max_memory)?
+                    run_screenshot(c)?
+                }
+                .IsComplex(c) => {
+                    set_limits(c.timeout, c.max_memory)?
+                    run_is_complex(c)?
+                }
                 .Dump(c) => run_dump(c)?
-                .Serve(_) => try { serve()? } catch { e => fail io_failed(e) }
+                .Serve(c) => {
+                    set_limits(c.timeout, c.max_memory)?
+                    try { serve()? } catch { e => fail io_failed(e) }
+                }
             }
         }
     } catch {
@@ -451,26 +506,31 @@ pub fn run(args: Vec<str>) -> u8 needs { CallerWatch, DrawGuard, PageDrawing, Pd
             2
         }
         CommandError.Failed(m) => {
+            Limits.ends()
             std.sys.Stdio.eprintln("Error: $m")
             1
         }
     }
 }
 
-fn run_parse(c: ParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+fn run_parse(c: ParseCommand) -> u8 needs { DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let config = c.config()?
     let result = if c.file == "-" {
         // where the program started again, stdin has nothing more to give
         let data = match resumed_bytes() { .Some(d) => d, .None => read_stdin()? }
         defer keep(data)
         let _ = DrawGuard.add_input(data)
+        Limits.begins(END, [], [])
         try { parse_data(data, config)? } catch { e => fail failed(e) }
     } else {
+        Limits.begins(END, [], [])
         try { parse_file(c.file, config)? } catch { e => fail failed(e) }
     }
     warn_page_errors(result, "")
+    if !result.has_places { note_no_places(config) }
     let code = if result.warnings.is_empty() { 0u8 } else { DAMAGED_EXIT }
     let out = format_result(move result, config)
+    Limits.ends()
     if c.output is .Some(path) {
         write_file(path, out)?
         if !c.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX wrote output to $path") }
@@ -479,6 +539,12 @@ fn run_parse(c: ParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesseract,
         try { std.sys.Stdio.write_out(out)? } catch { e => fail io_failed(e) }
     }
     code
+}
+
+/// Says that JSON of Office files has no places, unless it was asked for in this way.
+priv fn note_no_places(config: LiteParseConfig) needs { std.sys.Stdio } {
+    if config.quiet || config.output_format != .Json || config.office_reader == .Direct { return }
+    std.sys.Stdio.eprintln("$LOG_PREFIX note: the JSON doesn't say where the words of an Office file stand; --office-reader libreoffice does, in seconds")
 }
 
 /// What `parse` ends with where the PDF is damaged and some text could be read. A file with nothing left still gives 1.
@@ -527,7 +593,7 @@ fn make_parent(path: str) needs { std.sys.Fs } fails { CommandError } {
     }
 }
 
-fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, BatchMemory, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let config = c.config()?
     // this would fail for every file in the same way
     try { check_ported(config)? } catch { e => fail failed(e) }
@@ -556,6 +622,8 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesse
         if !place.is_there { DrawGuard.forget_undrawn() }
     } else {
         if !c.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX found ${files.len()} files to process") }
+        // once for all, and before the first, as another process may read them
+        if files.any({ f => (try reads_directly(f, config)) is .Ok(true) }) { note_no_places(config) }
         for dir in found.unlisted {
             std.sys.Stdio.eprintln("$LOG_PREFIX error reading directory $dir: its name isn't valid UTF-8")
         }
@@ -566,34 +634,78 @@ fn run_batch(c: BatchParseCommand) -> u8 needs { DrawGuard, Pdfium, Resvg, Tesse
     if jobs > 1 && (config.dpi ?? DEFAULT_DPI).is_finite() {
         // together they use the cores that one process would
         config.num_workers = std.num.max((c.num_workers ?? width) / jobs, 1)
-        failures += read_with_jobs(jobs, files, outputs, config)?
+        failures += read_with_jobs(jobs, files, outputs, config, limit_options(c.timeout, c.max_memory))?
         return batch_complete(files.len() + found.unlisted.len(), failures)
     }
     let net = configured_table_model(config)
     let health = OcrServerHealth.new()
-    for i in first..files.len() {
-        let start = std.sys.Clock.now()
-        let place = std.bytes.of_str("$failures $i ${files[i]}")
-        defer keep(place)
-        DrawGuard.forget_input()
-        let _ = DrawGuard.add_input(place)
-        make_parent(outputs[i])?
-        match (try parse_file_with(files[i], config, net, health)) {
-            .Ok(result) => {
-                warn_page_errors(result, files[i])
-                write_file(outputs[i], format_result(move result, config))?
-                if !c.quiet {
-                    std.sys.Stdio.eprintln("$LOG_PREFIX ${files[i]} → ${outputs[i]} (${millis(std.sys.Clock.now() - start)}ms)")
-                }
+    let readers = std.num.min(std.num.min(config.num_workers, width), files.len() - first)
+    let settled = config.with_installed_engine()
+    // only where the memory in use can be told, as that is what limits it: on Linux with the GNU C library
+    if readers > 1 && files.len() >= FEWEST_FILES_TO_READ_AHEAD && DrawGuard.may_read_ahead() == 1 && BatchMemory.in_use() > 0 && can_parse_alone(settled, net) {
+        begin_batch_file(files, first, failures)
+        DrawGuard.ahead_begins()
+        defer { DrawGuard.ahead_ends() }
+        read_ahead(readers, files, first, settled, system_angle_way(), { i, read =>
+            try {
+                if read is .Some(r) {
+                    Limits.ends()
+                    write_read_file(files[i], outputs[i], r, config.quiet)?
+                } else if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
+                begin_batch_file(files, i + 1, failures)
             }
-            .Err(e) => {
-                std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
-                failures += 1
-            }
+        })?
+    } else {
+        for i in first..files.len() {
+            begin_batch_file(files, i, failures)
+            if !parse_batch_file(files, i, failures, outputs[i], config, net, health)? { failures += 1 }
         }
-        DrawGuard.forget_undrawn()
     }
     batch_complete(files.len() + found.unlisted.len(), failures)
+}
+
+/// Has the program go on with file `i` if it starts again. Past the last file there is only the end to tell.
+priv fn begin_batch_file(files: [str], i: u64, failures: u64) needs { DrawGuard, Limits } {
+    DrawGuard.at(std.bytes.of_str(batch_text(files, i, failures)))
+    if i < files.len() {
+        // what a file that reaches a limit leaves for the new start
+        Limits.begins(NEXT_FILE, std.bytes.of_str("$LOG_PREFIX error parsing ${files[i]}: "), std.bytes.of_str(batch_text(files, i + 1, failures + 1)))
+    }
+}
+
+/// What `batch_place` reads.
+priv fn batch_text(files: [str], i: u64, failures: u64) -> str { "$failures $i ${if i < files.len() { files[i] } else { "" }}" }
+
+/// Parses file `i` of a batch and writes its result to `output`. Gives false if it couldn't be parsed. `failures` is how many
+/// couldn't be before it.
+priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> bool needs { DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+    let start = std.sys.Clock.now()
+    make_parent(output)?
+    let is_read = true
+    match (try parse_file_with(files[i], config, net, health)) {
+        .Ok(result) => {
+            warn_page_errors(result, files[i])
+            let out = format_result(move result, config)
+            Limits.ends()
+            write_file(output, out)?
+            if !config.quiet { std.sys.Stdio.eprintln("$LOG_PREFIX ${files[i]} → $output (${millis(std.sys.Clock.now() - start)}ms)") }
+        }
+        .Err(e) => {
+            Limits.ends()
+            std.sys.Stdio.eprintln("$LOG_PREFIX error parsing ${files[i]}: ${e.message()}")
+            is_read = false
+        }
+    }
+    DrawGuard.forget_undrawn()
+    is_read
+}
+
+/// Writes what a task read of `file`, and says what `parse_batch_file` would.
+priv fn write_read_file(file: str, output: str, read: FileRead, quiet: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { CommandError } {
+    make_parent(output)?
+    tell(read.messages)
+    if read.result is .Some(text) { write_bytes(output, text)? }
+    if !quiet { std.sys.Stdio.eprintln("$LOG_PREFIX $file → $output (${read.ms}ms)") }
 }
 
 /// Where a batch was when the program started again.
@@ -623,7 +735,7 @@ priv fn batch_complete(files: u64, failures: u64) -> u8 needs { std.sys.Stdio } 
 }
 
 /// Nothing is written unless every page could be rendered.
-fn run_screenshot(c: ScreenshotCommand) -> u8 needs { Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { CommandError } {
+fn run_screenshot(c: ScreenshotCommand) -> u8 needs { Limits, Pdfium, Resvg, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { CommandError } {
     let numbers: Option<Vec<u32>> = .None
     if c.target_pages is .Some(s) {
         numbers = .Some(try { parse_target_pages(s)? } catch { e => fail .Failed("invalid --target-pages: ${e.message}") })
@@ -633,7 +745,9 @@ fn run_screenshot(c: ScreenshotCommand) -> u8 needs { Pdfium, Resvg, std.sys.Env
         try { std.sys.Fs.make_dir_all(c.output_dir)? } catch { e => fail io_failed(e) }
     }
     let config = LiteParseConfig { dpi: .Some(c.dpi ?? DEFAULT_DPI), password: c.password.clone(), quiet: c.quiet, svg_linked_pictures: c.svg_linked_pictures }
+    Limits.begins(END, [], [])
     let shots = try { screenshot_file(c.file, numbers, config)? } catch { e => fail failed(e) }
+    Limits.ends()
     for s in shots {
         let path = screenshot_path(c.output_dir, s.page_num)
         write_bytes(path, s.image_bytes)?
@@ -675,7 +789,7 @@ fn hex_digest(data: [u8]) -> str {
     out
 }
 
-fn run_is_complex(c: IsComplexCommand) -> u8 needs { Pdfium, Resvg, GlyphShapes, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
+fn run_is_complex(c: IsComplexCommand) -> u8 needs { Limits, Pdfium, Resvg, GlyphShapes, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { CommandError } {
     let config = LiteParseConfig {
         max_pages: c.max_pages, target_pages: c.target_pages.clone(), password: c.password.clone(), quiet: c.quiet
         svg_linked_pictures: c.svg_linked_pictures, pdf_reader: pdf_reader(c.pdf_reader)?
@@ -683,10 +797,13 @@ fn run_is_complex(c: IsComplexCommand) -> u8 needs { Pdfium, Resvg, GlyphShapes,
     }
     let pages = if c.file == "-" {
         let data = read_stdin()?
+        Limits.begins(END, [], [])
         try { data_complexity(data, config)? } catch { e => fail failed(e) }
     } else {
+        Limits.begins(END, [], [])
         try { file_complexity(c.file, config)? } catch { e => fail failed(e) }
     }
+    Limits.ends()
     let out = format_complexity(pages, c.compact)
     out.push("\n")
     try { std.sys.Stdio.write_out(out)? } catch { e => fail io_failed(e) }
@@ -713,7 +830,8 @@ fn run_is_complex(c: IsComplexCommand) -> u8 needs { Pdfium, Resvg, GlyphShapes,
 fn dump_table_model(net: TableNet, doc: Doc, options: PageOptions) needs { std.sys.Clock, Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, std.tasks.Tasks, std.sys.Stdio } fails { CommandError } {
     let pages: Vec<Page> = []
     for p in 0..Pdfium.page_count(doc) { pages.push(move (try { extract_page(doc, p, options)?.page } catch { e => fail failed(e) })) }
-    let inputs = table_inputs(doc, pages, true)
+    // also for a model that doesn't look at it, as the check compares what is made of a page
+    let inputs = table_inputs(doc, pages, true, true, 1)
     let read = inputs.map { i => read_facts(i) }
     let numbers = inputs.map { i => i.page_number }
     mark_ocr_inputs(mut inputs, pages)

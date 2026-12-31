@@ -70,10 +70,10 @@ test "a GIF file is transparent around its first frame" {
     for len in 6..gif.len() - 1 { assert is_damaged(gif[..len]) }
 }
 
-/// One pixel of 16 bits. The masks for the colours follow the header.
+/// One pixel of 16 bits. The masks for the colours follow the header, and with them the one for alpha if there are four.
 priv fn small_bmp(masks: [u32], pixel: u16) -> Vec<u8> {
     let out: Vec<u8> = b"BM".to_vec()
-    out.push_bytes([0, 0, 0, 0, 0, 0, 0, 0, 54 + 4 * masks.len().to_u8(), 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16, 0, if masks.is_empty() { 0 } else { 3 }, 0, 0, 0])
+    out.push_bytes([0, 0, 0, 0, 0, 0, 0, 0, 54 + 4 * masks.len().to_u8(), 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 16, 0, if masks.is_empty() { 0 } else if masks.len() == 3 { 3 } else { 6 }, 0, 0, 0])
     for _ in 0..20 { out.push(0) }
     for m in masks { out.push_u32_le(m) }
     out.push_u16_le(pixel)
@@ -86,4 +86,12 @@ test "samples of 5 and 6 bits in BMP files are rounded to the nearest" {
     assert read_picture(small_bmp([], (3 << 10) + (21 << 5) + 31))?.rgb[..].eq([25, 173, 255])
     // 11 of 63 is 44.5
     assert read_picture(small_bmp([0xF800, 0x7E0, 0x1F], (3 << 11) + (11 << 5)))?.rgb[..].eq([25, 45, 0])
+}
+
+test "BMP files with a mask for alpha too have the same colours" {
+    let p = read_picture(small_bmp([0xF800, 0x7E0, 0x1F, 0], (3 << 11) + (11 << 5)))?
+    assert p.rgb[..].eq([25, 45, 0])
+    // 4 bits each: 7, 15 and 1 of 15, and 9 of 15 for alpha
+    let q = read_picture(small_bmp([0xF00, 0xF0, 0xF, 0xF000], 0x97F1))?
+    assert q.rgb[..].eq([119, 255, 17]) && (q.alpha ?? [])[..].eq([153])
 }
