@@ -17,7 +17,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Speed
 - A few pages of a large PDF (`--target-pages`, or `--max-pages` under 100) come much sooner and take less memory: one page of a 32 MB yearbook
-  takes 0.07 s, before 0.80 s, and a fifth of the memory. The file is no longer read from start to end for them
+  takes 0.07 s, before 0.80 s, and a fifth of the memory. The file is no longer read from start to end for them. How much
+  it helps depends on the file: with some, memory falls by up to 63% and the time stays about the same
 
 ## 0.2.0 - 2026-12-30
 
