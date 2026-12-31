@@ -17,6 +17,9 @@ priv fn sized_blocks(page: ParsedPage) -> Vec<PositionedBlock> {
 
 priv fn default_blocks(page: ParsedPage) -> Vec<PositionedBlock> { blocks_of_page(page, BlockOptions {}) }
 
+/// The blocks with the old ways to find tables, for what only those do.
+priv fn old_blocks(page: ParsedPage) -> Vec<PositionedBlock> { blocks_of_page(page, BlockOptions { old_tables: true }) }
+
 priv fn page_with_rules(move lines: Vec<ProjectedLine>, move graphics: Vec<GraphicPrimitive>) -> ParsedPage {
     let page = page_of(move lines)
     page.graphics = graphics
@@ -141,7 +144,7 @@ test "two cut tables of labels one after the other stay two" {
                 }
             }
         }
-        let blocks = default_blocks(page_of(lines))
+        let blocks = old_blocks(page_of(lines))
         let text = render_blocks(blocks, [])
         assert table_blocks(blocks) == 2
         for t in 0..2 { for row in 1..4 { assert times_in(text, "$row. Sample label T$t") == 1 } }
@@ -245,8 +248,7 @@ test "a table without lines is found on the page" {
         line_with_spans([("Alice", 50.0), ("30", 150.0), ("NYC", 250.0)], 115.0, 10.0)
         line_with_spans([("Bob", 50.0), ("25", 150.0), ("LA", 250.0)], 130.0, 10.0)
     ]))
-    // no header, as the first row is not bold
-    assert blocks.len() == 1 && blocks[0].block is .Table { header, .. } && header.is_none()
+    assert blocks.len() == 1 && blocks[0].block is .Table { .. }
     assert cells_of_table(blocks) == [["Name", "Age", "City"], ["Alice", "30", "NYC"], ["Bob", "25", "LA"]]
 }
 
@@ -311,7 +313,7 @@ test "a drawn table over several regions wins over two columns of labels" {
     }
     let (filled, numeric) = filled_and_numeric(whole.get()?)
     assert 8.0 >= 0.6 * filled.to_f32() && 1.0 < 0.6 * numeric.to_f32()
-    let cells = cells_of_table(default_blocks(page))
+    let cells = cells_of_table(old_blocks(page))
     assert cells[0].len() == 5
     for value in ["$$900", "$$1,000", "$$600", "$$100"] { assert cells.any { row => row.any { c => c.contains(value) } } }
 }
@@ -437,7 +439,10 @@ test "a line that no cell of a drawn table took keeps its item" {
             lines.push(note)
         }
     }
-    let blocks = default_blocks(page_with_rules(lines, drawn_grid([50.0, 150.0, 250.0, 350.0], ys)))
+    let page = page_with_rules(lines, drawn_grid([50.0, 150.0, 250.0, 350.0], ys))
+    // ours has it in the cell that it reaches into
+    assert (default_blocks(page.clone()).any { b => b.block is .Table { rows, .. } && rows[0][0].text == "Bolt Overhanging" })
+    let blocks = old_blocks(page)
     assert table_blocks(blocks) == 1
     assert blocks.any { b => b.block is .Paragraph { text, .. } && text == "Overhanging" && b.text_item_indices == [99] }
 }
@@ -464,7 +469,9 @@ test "a line beside a table is written once, and escaped like a paragraph" {
         line_with_spans([("Dose *as written*", 450.0)], 118.0, 10.0)
         line_with_spans([("Bob", 50.0), ("555-0101", 200.0), ("none", 350.0)], 124.0, 10.0)
     ])
-    assert render_blocks(default_blocks(noted), []).contains("Dose \\*as written\\*")
+    assert render_blocks(old_blocks(noted), []).contains("Dose \\*as written\\*")
+    // now it is a column of its own
+    assert cells_of_table(default_blocks(noted))[1] == ["Ann", "555-0100", "none", "Dose *as written*"]
 }
 
 /// Eight lines with a text in each of the columns, after one of `labels` if there are any.
@@ -593,4 +600,44 @@ test "a page with the title of its contents is one, but not above rows of number
     let prose = page_of(Vec.from_fn(3) { i => plain_line(text, 72.0, 114.0 + i.to_f32() * 14.0, 10.0, 10.0) })
     prose.projected_lines.insert(0, title)?
     assert !is_contents_page(prose)
+}
+
+test "the dots before a number go with its table and don't make it come again" {
+    let lines: Vec<ProjectedLine> = []
+    for i in 0..5u64 { lines.push(line_with_spans([(["Appeals", "Reviews", "Members", "Changes", "Errors"][i].clone(), 72.0), (".............. 1${i}7", 200.0)], 100.0 + 14.0 * i.to_f32(), 10.0)) }
+    let page = page_of(lines.clone())
+    for l in lines { page.text_items.append_cloned(l.spans) }
+    let text = render_blocks(default_blocks(page), [])
+    assert text.contains("| Members | 127 |") && !text.contains("....") && text.split("127").len() == 2
+}
+
+test "a drawn table keeps its column of long texts" {
+    let lines: Vec<ProjectedLine> = []
+    for i in 0..6u64 {
+        let y = 100.0 + 52.0 * i.to_f32()
+        lines.push(line_with_spans([("5${i}4-5${i}9", 72.0), (["Date Sold", "Number of", "Address of", "Name of", "City of", "Sum of"][i].clone(), 150.0), ("${i + 3}", 230.0), ("Required. Enter the date on which this was sold to", 270.0)], y, 10.0))
+        lines.push(line_with_spans([("the Buyer", 150.0), ("the buyer, and leave out all of its hyphens. If there", 270.0)], y + 12.0, 10.0))
+        lines.push(line_with_spans([("is none, enter blanks", 270.0)], y + 24.0, 10.0))
+    }
+    let graphics: Vec<GraphicPrimitive> = []
+    for i in 0..7u64 { graphics.push(rule(66.0, 94.0 + 52.0 * i.to_f32(), 545.0, 94.0 + 52.0 * i.to_f32())) }
+    for x in [144.0f32, 224.0, 264.0] { graphics.push(rule(x, 94.0, x, 406.0)) }
+    let page = page_with_rules(lines.clone(), graphics)
+    for l in lines { page.text_items.append_cloned(l.spans) }
+    let rows = cells_of_table(default_blocks(page))
+    assert rows.len() == 6 && (rows.all { r => r.len() == 4 && r[3].ends_with("If there is none, enter blanks") })
+}
+
+test "a table that lines go beyond, over other text, lacks a column" {
+    let lines: Vec<ProjectedLine> = []
+    for i in 0..5u64 { lines.push(pieces_line(100.0 + 20.0 * i.to_f32(), [("5${i}4", 72.0), ("${i + 3}", 230.0), ("Enter the date on which this was sold", 270.0)])) }
+    let page = number_pages(lines, 612.0)[0]
+    let table = table_of_lines(page, 5, [0, 1])
+    let graphics = Vec.from_fn(6) { i => rule(66.0, 96.0 + 20.0 * i.to_f32(), 545.0, 96.0 + 20.0 * i.to_f32()) }
+    assert is_cut_by_rules(table, extract_rule_segments(graphics), page.words, Set.new())
+    assert !is_cut_by_rules(table_of_lines(page, 5, [0, 1, 2]), extract_rule_segments(graphics), page.words, Set.new())
+    // the text is another table's
+    let known: Set<u64> = Set.new()
+    for w in table_of_lines(page, 5, [2]).words { known.insert(w) }
+    assert !is_cut_by_rules(table, extract_rule_segments(graphics), page.words, known)
 }

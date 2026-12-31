@@ -14,6 +14,8 @@ pub struct BlockOptions {
     /// The bookmarks that point at the page.
     outline: Vec<OutlineTarget> = []
     image_mode: ImageMode = .Placeholder
+    /// Whether tables are found by LiteParse's ways in place of `leftover_tables`.
+    old_tables: bool = false
 }
 
 /// How many cut tables are put together again on one page.
@@ -114,16 +116,29 @@ priv fn has_contents_title(page: ParsedPage) -> bool {
 /// The least lines of a column of running text inside a frame.
 const PROSE_COLUMN_MIN_LINES: u64 = 12
 
+/// The least lines across of a drawn table that is kept in place of others found in it.
+const LEAST_GRID_LINES: u64 = 4
+
+/// With more crossings than this it takes too long to read a drawn table twice.
+const MOST_CROSSINGS_TWICE: u64 = 10000
+
 /// Tables that stand on their own, and the lines that are in them.
 priv struct GlobalTables { found: Vec<Interruption> = [], used: Set<u64> = Set.new() }
 
 /// The tables with drawn lines whose rows lie in several regions. One that a region also has, or
 /// most of it, is left to the region.
-priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, segs: RuleSegments) -> GlobalTables {
+priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules) -> GlobalTables {
     let out = GlobalTables {}
+    if rules.new_tables && !(rules.segs.groups.any { g => g.hs.len() > 4 && g.vs.len() > 5 }) { return out }
+    let segs = rules.segs.clone()
+    if rules.new_tables {
+        // our finders have read the others, or found that they are none
+        segs.groups.retain { g => g.hs.len() > 4 && g.vs.len() > 5 }
+    }
     for t in detect_ruled_tables_global(lines, segs, page.page_width, page.page_height) {
         // a box around text, without a line inside, is a table of one column
         if table_column_count(t.run.block) < 2 { continue }
+        if rules.new_tables && !is_wide_grid(t.run) { continue }
         let groups = by_region(lines, t.consumed)
         if holds_columns_of_prose(lines, groups, t.run.block) { continue }
         if groups.len() < 2 || (groups.any { g => region_has_table(lines, g, t, page, segs) }) { continue }
@@ -140,6 +155,138 @@ priv fn tables_across_regions(lines: Vec<ProjectedLine>, page: ParsedPage, segs:
         out.found.push(Interruption { y: top, is_table: true, block })
     }
     out
+}
+
+/// The tables between many drawn lines of whose text the tables in `found` lack a good part, such as a column of long texts or what is
+/// around a small table within a cell, take the place of those they reach into. Gives the notes between their rows.
+priv fn take_better_grids(mut found: Vec<NumberTable>, lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, words: Vec<PageWord>, gutter: Option<PageGutter>) -> Vec<Interruption> {
+    let out: Vec<Interruption> = []
+    if !(rules.segs.groups.any { g => may_be_better(g) }) { return out }
+    // most have been read
+    let known: Set<u64> = Set.new()
+    for t in found { for w in t.words { known.insert(w) } }
+    if !(rules.segs.groups.any { g => may_be_better(g) && lacks_words(g, words, known) }) { return out }
+    let segs = rules.segs.clone()
+    segs.groups.retain { g => may_be_better(g) && lacks_words(g, words, known) }
+    for t in detect_ruled_tables_global(lines, segs, page.page_width, page.page_height) {
+        if t.xs.len() < 4 || t.ys.len() < LEAST_GRID_LINES || (gutter is .Some(g) && t.xs[0] < g.x && t.xs[t.xs.len() - 1] > g.x) { continue }
+        let all: u64 = 0
+        for w in words { if is_in_grid(w, t) { all += w.text.len() } }
+        let has: u64 = 0
+        let reaching: Set<u64> = Set.new()
+        for k in 0..found.len() { for i in found[k].words { if is_in_grid(words[i], t) {
+            has += words[i].text.len()
+            reaching.insert(k)
+        } } }
+        // the grid's lines may stand between groups of rows, which then lie in one cell
+        let cells = Vec.from_fn(found.len()) { k => k }.fold(0u64) { n, k => if reaching.contains(k) { n + filled_of(found[k].block.block) } else { n } }
+        if 10 * has >= 9 * all || 5 * filled_of(t.run.block) < 4 * cells || !has_drawn_columns(segs, t) { continue }
+        if holds_columns_of_prose(lines, by_region(lines, t.consumed), t.run.block) || model_denies_table(page, t.consumed.map { i => lines[i].clone() }) { continue }
+        let top = std.f32.INFINITY
+        let own: Set<u64> = Set.new()
+        for i in t.consumed {
+            top = top.min(lines[i].bbox.y)
+            own.insert(i)
+        }
+        for note in t.run.interstitials {
+            if !is_blank(note.text) { out.push(Interruption { y: top - 0.1, is_table: false, block: note_block(note) }) }
+        }
+        let left: Vec<NumberTable> = []
+        let k: u64 = 0
+        for f in move std.mem.take(mut found) {
+            if !reaching.contains(k) { left.push(f) }
+            k += 1
+        }
+        let grid = NumberTable { block: PositionedBlock { block: t.run.block.clone(), bbox: t.run.bbox, text_item_indices: t.run.item_indices.clone() }, top, words: [], items: Set.new() }
+        for i in 0..words.len() { if own.contains(words[i].line) {
+            grid.words.push(i)
+            if words[i].item is .Some(n) { grid.items.insert(n) }
+        } }
+        left.push(grid)
+        found = left
+    }
+    out
+}
+
+/// How many cells of a table have text.
+priv fn filled_of(block: Block) -> u64 {
+    match block {
+        .Table { .. } => filled_and_numeric(block).0
+        .MergedTable { rows, .. } => rows.fold(0u64) { n, r => n + (r.count { c => !is_blank(c.text) }) }
+        _ => 0
+    }
+}
+
+priv fn may_be_better(g: RuleGroup) -> bool { g.hs.len() > LEAST_GRID_LINES && g.hs.len() * g.vs.len() < MOST_CROSSINGS_TWICE && has_long_columns(g) }
+
+/// Whether two lines or more within a group go down over most of its height, which is quick to tell.
+priv fn has_long_columns(g: RuleGroup) -> bool {
+    let (top, bottom) = (std.f32.INFINITY, -std.f32.INFINITY)
+    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for h in g.hs {
+        top = top.min(h.at)
+        bottom = bottom.max(h.at)
+        left = left.min(h.from)
+        right = right.max(h.to)
+    }
+    (g.vs.count { v => v.at > left + 3.0 && v.at < right - 3.0 && v.to - v.from > 0.8 * (bottom - top) }) > 1
+}
+
+/// Whether a tenth or more of the letters between the rules of a group are in none of the tables found.
+priv fn lacks_words(g: RuleGroup, words: Vec<PageWord>, known: Set<u64>) -> bool {
+    let (top, bottom) = (g.hs[0].at, g.hs[g.hs.len() - 1].at)
+    let left = g.hs.fold(std.f32.INFINITY) { m, h => m.min(h.from) }
+    let right = g.hs.fold(-std.f32.INFINITY) { m, h => m.max(h.to) }
+    let (all, free) = (0u64, 0u64)
+    for i in 0..words.len() {
+        let w: view PageWord = words[i]
+        let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
+        if x < left || x > right || y < top || y > bottom { continue }
+        all += w.text.len()
+        if !known.contains(i) { free += w.text.len() }
+    }
+    10 * free > all
+}
+
+/// Whether lines part most columns of a table, all the way down.
+priv fn has_drawn_columns(segs: RuleSegments, t: RuledTable) -> bool {
+    let (last, end) = (t.xs.len() - 1, t.ys.len() - 1)
+    let inner: u64 = 0
+    for g in segs.groups { for v in g.vs {
+        if v.at > t.xs[0] + 3.0 && v.at < t.xs[last] - 3.0 && v.to - v.from > 0.9 * (t.ys[end] - t.ys[0]) { inner += 1 }
+    } }
+    4 * inner >= 3 * (last - 1)
+}
+
+/// Whether three lines or more within a table, and most, go on over text beside it. Then a column with long texts is missing.
+priv fn is_cut_by_rules(t: NumberTable, segs: RuleSegments, words: Vec<PageWord>, known: Set<u64>) -> bool {
+    let .Some(b) = t.block.bbox else { return false }
+    let (right, bottom) = (b.x + b.width, b.y + b.height)
+    let (all, over) = (0u64, 0u64)
+    let (from, to) = (b.x, right)
+    for h in segs.hs {
+        if h.at < b.y + 2.0 || h.at > bottom - 2.0 || h.to < b.x + 0.5 * b.width || h.from > b.x + 0.5 * b.width { continue }
+        all += 1
+        if h.to > right + 0.2 * b.width || h.from < b.x - 0.2 * b.width {
+            over += 1
+            from = from.min(h.from)
+            to = to.max(h.to)
+        }
+    }
+    if over < 3 || 4 * over < 3 * all { return false }
+    let beside: u64 = 0
+    for i in 0..words.len() {
+        if known.contains(i) { continue }
+        let w: view PageWord = words[i]
+        let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
+        if y > b.y && y < bottom && ((x > right && x < to) || (x < b.x && x > from)) { beside += 1 }
+    }
+    3 * beside > t.words.len()
+}
+
+priv fn is_in_grid(w: PageWord, t: RuledTable) -> bool {
+    let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
+    x > t.xs[0] && x < t.xs[t.xs.len() - 1] && y > t.ys[0] && y < t.ys[t.ys.len() - 1]
 }
 
 priv fn without_lines(move lines: Vec<ProjectedLine>, used: Set<u64>) -> Vec<ProjectedLine> {
@@ -300,18 +447,45 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         is_toc
         is_turned
         drawn
+        // our finders read no turned text
+        new_tables: !options.old_tables && !is_turned
     }
     let learned = place_model_tables(page, lines)
     lines = without_lines(lines, learned.used)
     let words = if learned.used.is_empty() { settled_words(words_of_lines(all_words, kept), page_label(lines, page.page_width)) } else { page_words(lines, page.page_width) }
     let seen: Vec<SeenRegion> = []
     let parts = pages_of_words(words, page.page_width)
+    if options.old_tables { for p in mut parts { p.is_old = true } }
     let gutter = parts[0].gutter
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
+    if rules.new_tables {
+        let known: Set<u64> = Set.new()
+        if rules.segs.hs.len() > 2 { for t in found { for w in t.words { known.insert(w) } } }
+        found.retain { t => !is_cut_by_rules(t, rules.segs, parts[0].words, known) }
+        let open = add_leftover_tables(mut found, page, parts)
+        // what is left after that, by the space between columns, on parts of the page that may have any
+        let left: Vec<NumberPage> = []
+        for k in 0..parts.len() { if open[k] { left.push(parts[k].clone()) } }
+        let taken: Set<u64> = Set.new()
+        for t in found { for w in t.words { taken.insert(w) } }
+        let all = if left.is_empty() { [] } else { aligned_tables_of(left) }
+        let more = all.filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) && !is_list_table(t) }
+        found.append_move(more)
+        if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
+        for i in 0..found.len() { take_leaders(mut found[i], parts[0].words, true) }
+        add_last_lines(mut found, parts[0])
+        learned.found.append_move(take_better_grids(mut found, lines, page, rules, parts[0].words, gutter))
+    }
     let tables = std.mem.take(mut learned.found)
     let known_footers = footers.len()
     if !found.is_empty() {
         if !rules.is_turned {
+            if rules.new_tables {
+                for t in mut found {
+                    let left = add_turned_names(mut t, page.text_items)
+                    if !left.is_empty() { tables.push(Interruption { y: t.top - 0.1, is_table: false, block: PositionedBlock { block: .Paragraph { text: escape_inline(std.text.join(left, " ")), bold: false, italic: false }, bbox: .None } }) }
+                }
+            }
             for n in move turned_names(lines, found) { tables.push(Interruption { y: found[n.0].top + 0.1, is_table: false, block: n.1 }) }
         }
         // the page's number isn't in these tables, and what is left of the page could make one with it
@@ -332,7 +506,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let is_known = found.is_empty() && tables.is_empty()
     let out = if is_known && before is .Some(b) { b } else { classify_lines(lines, page, rules, options.image_mode, gutter, tables, mut seen) }
     if !found.is_empty() {
-        out = without_emptied_rows(out, found)
+        out = without_emptied_rows(out, found, options.old_tables)
         // a line drawn between the page and its number
         if footers.len() > known_footers && !out.is_empty() && out[out.len() - 1].block is .HorizontalRule { out.truncate(out.len() - 1) }
     }
@@ -353,14 +527,15 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
             found.append_move(own.filter { t => (!rules.is_toc || is_contents_list(t)) && !has_cut_lines(t) && !is_contents_beside_text(t) })
         }
     }
-    let other = aligned_tables_of(parts)
+    let other : Vec<NumberTable> = if rules.new_tables { [] } else { aligned_tables_of(parts) }
     if rules.is_toc { other = other.filter { t => has_three_columns(t) } }
     let grids = closed_grid_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words, page.page_width, page.page_height)
     let closed: Set<u64> = Set.new()
     for g in grids { for w in g.words { closed.insert(w) } }
     grids.append_move(ruled_row_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words).filter { t => !(t.words.any { w => closed.contains(w) }) })
     if found.is_empty() && other.is_empty() && grids.is_empty() { return ([], .None) }
-    let blocks = classify_lines(lines.clone(), page, rules, image_mode, gutter, [], mut seen)
+    // the new way has no other tables to compare with
+    let blocks = if rules.new_tables { [] } else { classify_lines(lines.clone(), page, rules, image_mode, gutter, [], mut seen) }
     // a closed grid says where its table's cells are, so no other table takes text from it
     if !grids.is_empty() {
         let (new, taken) = sorted_grids(grids, blocks, found, other)
@@ -380,7 +555,7 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     }
     found.append_move(grids)
     for i in 0..found.len() { take_leaders(mut found[i], parts[0].words) }
-    (found, .Some(blocks))
+    (found, if rules.new_tables { .None } else { .Some(blocks) })
 }
 
 /// Whether two tables stand closer than two lines of text, one above the other.
@@ -432,12 +607,12 @@ priv fn seen_as(seen: Vec<SeenRegion>, lines: Vec<ProjectedLine>) -> Option<u64>
 
 /// The blocks of the lines, with `tables` among them. Regions in `seen` were read before with the same rules, and the others are added.
 priv fn classify_lines(move lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, image_mode: ImageMode, gutter: Option<PageGutter>, move given: Vec<Interruption>, mut seen: Vec<SeenRegion>) -> Vec<PositionedBlock> {
-    let global = tables_across_regions(lines, page, rules.segs)
+    let global = tables_across_regions(lines, page, rules)
     lines = without_lines(lines, global.used)
     let tables = std.mem.take(mut global.found)
     tables.append_move(given)
     let joined: Vec<JoinedRows> = []
-    if !rules.is_toc {
+    if !rules.is_toc && !rules.new_tables {
         let (whole, found) = join_cut_tables(lines, gutter)
         lines = whole
         joined = found

@@ -21,9 +21,10 @@ If LiteParse gives the same wrong result, please say so. It can still be fixed h
 For anything large, open an issue first, so that nobody works on it twice.
 
 ## Set up
-You need Linux on x86-64, or a Mac with Apple Silicon, with Git, Python 3, Clang 16 or later, CMake and
+You need Linux on x86-64 or arm64, or a Mac with Apple Silicon, with Git, Python 3, Clang 16 or later, CMake and
 [Rust](https://rustup.rs). On Ubuntu 24.04 that is `sudo apt-get install git python3 clang cmake curl g++`, and Rust. On a Mac
-it is Apple's command line tools, CMake and Rust; [docs/usage.md](docs/usage.md#on-a-mac) has what can go wrong.
+it is Apple's command line tools, CMake and Rust; [docs/usage.md](docs/usage.md#on-a-mac) has what can go wrong. On arm64, Blood
+builds for processors with ARMv8.2 and dot products. For older ones, such as that of a Raspberry Pi 4, set `BLOOD_CPU=generic`.
 
 ```sh
 scripts/setup.sh                        # Blood, PDFium, Tesseract, resvg; a few minutes the first time

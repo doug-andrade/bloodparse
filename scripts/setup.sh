@@ -28,6 +28,7 @@ if [ "${1:-}" = --wasm ]; then
 fi
 case "$(uname -sm)" in
   "Linux x86_64") a=pdfium-linux-x64; sum=710f32f225a40161fe08d0abadb900661a85a7995ce618d7e56825ec6521df75; lib=libpdfium.so ;;
+  "Linux aarch64") a=pdfium-linux-arm64; sum=fd2706a65384f997619e02f11c2689bc5624ca66803e019b400d540b7e7d4f75; lib=libpdfium.so ;;
   "Darwin arm64") a=pdfium-mac-arm64; sum=aa30b19e440283100ca716ed3f9cd920a2069e52de0dfbcfc614ab3f21df6ff8; lib=libpdfium.dylib ;;
   *) echo "unsupported platform: $(uname -sm)" >&2; exit 1 ;;
 esac
@@ -80,6 +81,7 @@ fi
 ort=1.31.1
 case "$(uname -sm)" in
   "Linux x86_64") a=onnxruntime-linux-x64-$ort; sum=c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9; from=libonnxruntime.so.$ort; to=libonnxruntime.so ;;
+  "Linux aarch64") a=onnxruntime-linux-aarch64-$ort; sum=5317505e2da99be65f8e2775ba3c2afd6d2961fd78aba1bd8f56159f48820c78; from=libonnxruntime.so.$ort; to=libonnxruntime.so ;;
   "Darwin arm64") a=onnxruntime-osx-arm64-$ort; sum=2e1344a1926ee50eb25b38153cb6992c3567515aef0e677a1a520a1798896d6f; from=libonnxruntime.$ort.dylib; to=libonnxruntime.dylib ;;
   *) a= ;;
 esac

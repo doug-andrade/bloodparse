@@ -26,6 +26,8 @@ pub struct NumberPage {
     width: f32
     is_half: bool
     gutter: Option<PageGutter> = .None
+    /// With `old_tables`, headings are read as in 0.2.
+    is_old: bool = false
 }
 
 /// How far apart two numbers may stand in height, in heights of a row.
@@ -227,17 +229,20 @@ pub fn settled_words(move words: Vec<PageWord>, foot: Option<u64>) -> Vec<PageWo
 }
 
 /// Whether a text is nothing but dots.
-pub fn is_dots(text: str) -> bool { !text.is_empty() && to_chars(text).all { c => c == '.' } }
+pub fn is_dots(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) != 46 { return false } }
+    !text.is_empty()
+}
 
-/// Gives a table the dots between its cells, so that they aren't left over as text.
-pub fn take_leaders(mut table: NumberTable, words: Vec<PageWord>) {
+/// Gives a table the dots between its cells, so that they aren't left over as text: those with low boxes, or with `all_dots` any.
+pub fn take_leaders(mut table: NumberTable, words: Vec<PageWord>, all_dots: bool = false) {
     let .Some(b) = table.block.bbox else { return }
     let known: Set<u64> = Set.new()
     for w in table.words { known.insert(w) }
     for i in 0..words.len() {
         let w: view PageWord = words[i]
         let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
-        if is_flat_leader(w) && !known.contains(i) && x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height { table.words.push(i) }
+        if (is_flat_leader(w) || all_dots && is_dots(w.text)) && !known.contains(i) && x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height { table.words.push(i) }
     }
 }
 
@@ -305,7 +310,7 @@ priv fn is_short_number(text: str) -> bool { !text.is_empty() && text.len() <= 3
 pub fn page_without(page: NumberPage, lines: Set<u64>) -> NumberPage {
     let own: Vec<u64> = []
     for row in page.rows { for p in row { for w in p.words { if !lines.contains(page.words[w].line) { own.push(w) } } } }
-    NumberPage { words: page.words.clone(), rows: page_rows(page.words, own), width: page.width, is_half: page.is_half, gutter: page.gutter }
+    NumberPage { words: page.words.clone(), rows: page_rows(page.words, own), width: page.width, is_half: page.is_half, gutter: page.gutter, is_old: page.is_old }
 }
 
 /// The lines of running text that `tables` took in from another region of the page than their numbers, such as the column of
@@ -1223,6 +1228,7 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
         // a caption, or a title that starts over the labels and runs on over the numbers
         let here = page.rows[r].filter { p => p.right > x && p.x < right }
         if !here.is_empty() && is_title_over(here, grid, x, right) { stop = true }
+        if !page.is_old && r > 0 && goes_on_from(page.rows[r - 1], page.rows[r], high) { stop = true }
         if count > 5 && wide > 0.6 * (right - x) && is_sentence(here, x, high) { stop = true }
         if count > 5 && wide > 0.6 * (right - x) && !here.is_empty() && starts_lowercase(here[0].text) { stop = true }
         if stop { break }
@@ -1234,6 +1240,13 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
     lines.truncate(sure)
     lines.reverse()
     lines
+}
+
+/// Whether a line is the end of a text: it goes on below a long line that starts at the same place.
+priv fn goes_on_from(above: Vec<PagePiece>, row: Vec<PagePiece>, high: f32) -> bool {
+    if above.len() != 1 || row.len() != 1 { return false }
+    let (a, b): (view PagePiece, view PagePiece) = (above[0], row[0])
+    a.words.len() > 8 && (a.x - b.x).abs() < 2.0 && b.top - a.bottom < 0.8 * high && b.right <= a.right + 2.0 * high && !ends_a_part(a.text) && (starts_lowercase(b.text) || b.words.len() > 3)
 }
 
 /// Whether pieces are one line of a sentence, whose words are mostly in lowercase and stand no further apart than justified text.
@@ -1631,10 +1644,19 @@ pub fn turned_names(lines: Vec<ProjectedLine>, tables: Vec<NumberTable>) -> Vec<
     out
 }
 
-/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it.
-pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<NumberTable>) -> Vec<PositionedBlock> {
+/// Takes the rows that a table with drawn lines has lost to one of `tables` out of it, or all of it. With `is_old`, as 0.2 did, a title
+/// and a line left of it stay a table.
+pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<NumberTable>, is_old: bool = false) -> Vec<PositionedBlock> {
     let out: Vec<PositionedBlock> = []
+    // text that goes after the next table
+    let below: Vec<PositionedBlock> = []
     for b in move blocks {
+        if !below.is_empty() && (tables.any { t => t.block.bbox is .Some(o) && b.bbox is .Some(p) && o.x == p.x && o.y == p.y }) {
+            out.push(b)
+            out.append_move(below)
+            below = []
+            continue
+        }
         let .Some(box) = b.bbox else { out.push(b); continue }
         if !(tables.any { t => overlaps_box(box, t.block.bbox) }) {
             out.push(b)
@@ -1646,16 +1668,40 @@ pub fn without_emptied_rows(move blocks: Vec<PositionedBlock>, tables: Vec<Numbe
                 let left = whole.filter { row => filled_count(row_texts(row)) > 0 }
                 if left.is_empty() { continue }
                 if left.len() == whole.len() { out.push(b); continue }
+                // a title above and a line below, around rows that `tables` have
+                if !is_old && !(left.any { row => filled_count(row_texts(row)) > 1 }) {
+                    let texts: Vec<SpanCell> = []
+                    for row in left { for c in row { texts.push(SpanCell { text: c.text.clone(), bbox: c.bbox, text_item_indices: c.text_item_indices.clone() }) } }
+                    place_around(mut out, mut below, texts, box, tables)
+                    continue
+                }
                 let head = left[0].clone()
                 out.push(PositionedBlock { block: .Table { header: .Some(head), rows: left[1..].to_vec() }, bbox: b.bbox, text_item_indices: b.text_item_indices.clone() })
             }
             .MergedTable { rows, .. } => {
-                if (rows.any { row => row.any { c => !is_blank(c.text) } }) { out.push(b) }
+                let left = rows.filter { row => row.any { c => !is_blank(c.text) } }
+                if left.is_empty() { continue }
+                if is_old || left.any({ row => filled_count(span_texts(row)) > 1 }) { out.push(b); continue }
+                let texts: Vec<SpanCell> = []
+                for row in left { for c in row { texts.push(c.clone()) } }
+                place_around(mut out, mut below, texts, box, tables)
             }
             _ => out.push(b)
         }
     }
+    out.append_move(below)
     out
+}
+
+/// Puts the texts left of a table around `tables` into paragraphs: a title above goes into `out`, and lines below into `below`.
+priv fn place_around(mut out: Vec<PositionedBlock>, mut below: Vec<PositionedBlock>, texts: Vec<SpanCell>, box: Rect, tables: Vec<NumberTable>) {
+    for c in texts {
+        if is_blank(c.text) { continue }
+        let at = c.bbox ?? box
+        let text = PositionedBlock { block: .Paragraph { text: escape_inline(c.text), bold: false, italic: false }, bbox: .Some(at), text_item_indices: c.text_item_indices.clone() }
+        let is_below = tables.any { t => t.block.bbox is .Some(o) && overlaps_box(box, t.block.bbox) && at.y > o.y + 0.5 * o.height }
+        if is_below { below.push(text) } else { out.push(text) }
+    }
 }
 
 priv fn overlaps_box(a: Rect, other: Option<Rect>) -> bool {

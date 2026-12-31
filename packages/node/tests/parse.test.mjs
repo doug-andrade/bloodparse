@@ -49,6 +49,13 @@ for (const name of NAMES) {
   });
 }
 
+test("the old way to find tables", async () => {
+  const file = join(FIXTURES, "text_tables/borderless_tables.pdf");
+  const read = async (options) => (await new LiteParse({ ...QUIET, outputFormat: "markdown", ...options }).parse(file)).text;
+  assert.equal(await read({}), await read({ oldTables: false }));
+  assert.notEqual(await read({}), await read({ oldTables: true }));
+});
+
 test("text items are read when somebody asks for them", async () => {
   const parser = new LiteParse({ ...QUIET, outputFormat: "markdown" });
   const unread = async () => (await parser.parse(pdf("sample"))).pages[0];

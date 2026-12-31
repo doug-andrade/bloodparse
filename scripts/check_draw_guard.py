@@ -9,6 +9,7 @@ import ctypes, json, os, pathlib, platform, signal, struct, subprocess, sys, tem
 BP = str(pathlib.Path(__file__).resolve().parent.parent / "bp")
 PAGES = ["text", "endless", "text", "endless", "text"]
 CRASHED = "PDFium crashed on it"
+TGKILL = {"x86_64": 234, "aarch64": 131}  # the number of this system call
 MANY = "PDFium failed on others, or took too long for them"
 
 
@@ -150,7 +151,7 @@ def crash_a_thread(pid, n, sign):
         if not threads:
             return None
         thread = threads[n % len(threads)]
-        if call(234, pid, thread, int(sign)) == 0:  # tgkill on x86-64. That thread can have ended just now
+        if call(TGKILL[platform.machine()], pid, thread, int(sign)) == 0:  # that thread can have ended just now
             return thread == pid
 
 
@@ -328,7 +329,7 @@ def main():
         service.process.stdin.close()
         assert service.process.wait(10) == 0
         print("ok   serve: documents and batches of pages")
-        if (os.cpu_count() or 1) > 1 and platform.machine() == "x86_64":
+        if (os.cpu_count() or 1) > 1 and platform.machine() in TGKILL:
             check_reading_ahead(folder, [signal.SIGSEGV, signal.SIGTRAP, signal.SIGABRT] * 5)
         code, out, errors = run(["parse", "-q", "--format", "json", str(many)], signal.SIGSEGV, 16)
         found = json.loads(out)

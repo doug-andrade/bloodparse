@@ -186,6 +186,8 @@ export interface LiteParseConfig {
    * Default `auto`.
    */
   pdfReader: "pdfium" | "auto" | "blood";
+  /** Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this. Default false. */
+  oldTables: boolean;
 }
 
 /**

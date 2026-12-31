@@ -39,10 +39,22 @@ test "the ways of the C libraries differ in the last digit" {
     // as glibc 2.39 and musl give them
     assert AngleWay.Fdlibm.atan2(0.264, 0.877).to_bits() == 0x3E95B531
     assert AngleWay.Fdlibm.atan2(191551.34, -0.0050671324).to_bits() == 1070141402
+    // as glibc 2.35 and 2.39 give them on arm64
+    assert AngleWay.Fused.atan2(-0.313533008, 0.950495005).to_bits() == 0xBEA322AC
+    assert AngleWay.Fused.atan2(-0.728567004, -0.283751011).to_bits() == 0xBFF8999A
+    assert AngleWay.Fdlibm.atan2(-0.313533008, 0.950495005).to_bits() != 0xBEA322AC
+    assert AngleWay.Fdlibm.atan2(-0.728567004, -0.283751011).to_bits() != 0xBFF8999A
     assert AngleWay.Short.atan2(0.152, 0.762).to_bits() == 0x3E499DBA
     // so upright that musl leaves the rest out
     assert AngleWay.Short.atan2(-0.7, -6.239861072288022e-9).to_bits() == 0xBFC90FDB
     assert AngleWay.Exact.atan2(0.264, 0.877).to_bits() == 0x3E95B532
+}
+
+test "a product and a sum are rounded once" {
+    // the product is 16777217, in the middle between two numbers, and what is added decides
+    assert fused(24929.0, 673.0, 1e-18) == 16777218.0 && fused(24929.0, 673.0, -1e-18) == 16777216.0
+    assert fused(-24929.0, 673.0, -1e-18) == -16777218.0 && fused(-24929.0, 673.0, 1e-18) == -16777216.0
+    assert fused(24929.0, 673.0, 0.0) == 16777216.0 && fused(3.0, 0.5, -1.5) == 0.0
 }
 
 test "an angle that can't be known is refused" {

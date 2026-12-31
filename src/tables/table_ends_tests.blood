@@ -1,0 +1,107 @@
+/// Tests of our own: rows and halves that belong to a table that was found without them.
+namespace bloodparse;
+
+/// A table of the first `rows` lines of a page.
+priv fn table_of_lines(page: NumberPage, rows: u64, columns: [u64]) -> NumberTable {
+    let words: Vec<u64> = []
+    let items: Set<u64> = Set.new()
+    let cells: Vec<Vec<Cell>> = []
+    let box: Option<Rect> = .None
+    for r in 0..rows {
+        let row: Vec<Cell> = []
+        for c in columns {
+            let p: view PagePiece = page.rows[r][c]
+            words.append_copy(p.words)
+            row.push(cell_of_words(page.words, p.words))
+            Rect.extend(mut box, Rect { x: p.x, y: p.top, width: p.right - p.x, height: p.bottom - p.top })
+        }
+        cells.push(row)
+    }
+    NumberTable { block: PositionedBlock { block: plain_table_of(cells), bbox: box }, top: (box ?? Rect {}).y, words, items }
+}
+
+test "a row below that stands as the others do is the table's last" {
+    let page = number_pages([
+        pieces_line(100.0, [("2018", 72.0), ("$$24 million", 200.0)])
+        pieces_line(114.0, [("2019", 72.0), ("$$22 million", 200.0)])
+        pieces_line(128.0, [("2020", 72.0), ("$$21 million", 200.0)])
+        pieces_line(142.0, [("2021", 72.0), ("$$20 million", 200.0)])
+        pieces_line(156.0, [("For any period of less than a full year the share is less", 72.0)])
+    ].to_vec(), 612.0)[0]
+    let found = [table_of_lines(page, 3, [0, 1])].to_vec()
+    add_last_rows(mut found, page)
+    let rows = cells_of_table([found[0].block.clone()])
+    assert rows.len() == 4 && rows[3] == ["2021", "$$20 million"]
+    // elsewhere it is another text
+    let other = number_pages([
+        pieces_line(100.0, [("2018", 72.0), ("$$24 million", 200.0)])
+        pieces_line(114.0, [("2019", 72.0), ("$$22 million", 200.0)])
+        pieces_line(128.0, [("2020", 72.0), ("$$21 million", 200.0)])
+        pieces_line(142.0, [("Signed", 90.0), ("by the buyer", 230.0)])
+    ].to_vec(), 612.0)[0]
+    let same = [table_of_lines(other, 3, [0, 1])].to_vec()
+    add_last_rows(mut same, other)
+    assert cells_of_table([same[0].block.clone()]).len() == 3
+}
+
+test "two tables with rows at the same heights are one, if only the left one has names" {
+    let lines: Vec<ProjectedLine> = []
+    for r in 0..5u64 { lines.push(pieces_line(100.0 + 14.0 * r.to_f32(), [(["Models", "Data known", "Checkpoints", "Smallest", "Largest"][r].clone(), 60.0), ("1${r}4M", 200.0), ("3${r}M", 330.0), ("5${r}M", 430.0)])) }
+    let page = number_pages(lines, 612.0)[0]
+    let (left, right) = (table_of_lines(page, 5, [0, 1]), table_of_lines(page, 5, [2, 3]))
+    assert are_halves(left.block.block, right.block.block) && !are_halves(right.block.block, left.block.block) && !are_halves(left.block.block, left.block.block)
+    let whole = cells_of_table([side_by_side(left, right).block.clone()])
+    assert whole.len() == 5 && whole[0] == ["Models", "104M", "30M", "50M"] && whole[4] == ["Largest", "144M", "34M", "54M"]
+}
+
+test "a title and a line around rows that another table has become text above and below it" {
+    let whole = Rect { x: 50.0, y: 100.0, width: 300.0, height: 200.0 }
+    let title = Cell.sourced("Who pays", Rect { x: 60.0, y: 102.0, width: 60.0, height: 10.0 }, [1])
+    let note = Cell.sourced("All in dollars", Rect { x: 60.0, y: 285.0, width: 90.0, height: 10.0 }, [2])
+    let emptied = PositionedBlock { block: plain_table_of([[title, Cell.of("")], [Cell.of(""), Cell.of("")], [note, Cell.of("")]]), bbox: .Some(whole) }
+    let table = plain_number_table([["Rent", "12"], ["Heat", "14"]])
+    table.block.bbox = .Some(Rect { x: 50.0, y: 120.0, width: 300.0, height: 100.0 })
+    let out = without_emptied_rows([emptied, table.block.clone()].to_vec(), [table].to_vec())
+    assert out.len() == 3 && out[0].block is .Paragraph { text: "Who pays", .. } && out[1].block is .Table { .. } && out[2].block is .Paragraph { text: "All in dollars", .. }
+}
+
+test "a line right below the last row that goes on with a sentence is part of its cell" {
+    for (below, end) in [("in which it is sold", "for the month in which it is sold"), ("Licensed under", "for the month"), ("in which it is sold and that is more than one cell holds", "for the month")] {
+        let page = number_pages([
+            pieces_line(76.0, [("Fee", 72.0), ("Paid once and never again", 200.0)])
+            pieces_line(100.0, [("Costs", 72.0), ("Paid by the one who has them", 200.0)])
+            pieces_line(124.0, [("Share", 72.0), ("Paid for each copy sold, for the month", 200.0)])
+            pieces_line(136.0, [(below.clone(), 200.0)])
+        ].to_vec(), 612.0)[0]
+        let found = [table_of_lines(page, 3, [0, 1])].to_vec()
+        add_last_lines(mut found, page)
+        assert cells_of_table([found[0].block.clone()])[2][1].ends_with(end)
+    }
+}
+
+test "a row below a table with drawn cells is its last if it stands where the text of the others does" {
+    let page = number_pages([
+        pieces_line(100.0, [("2018", 100.0), ("$$24 million", 300.0)])
+        pieces_line(114.0, [("2019", 100.0), ("$$22 million", 300.0)])
+        pieces_line(128.0, [("2020", 100.0), ("$$21 million", 300.0)])
+        pieces_line(142.0, [("2021", 100.0), ("$$20 million", 300.0)])
+    ].to_vec(), 612.0)[0]
+    let table = table_of_lines(page, 3, [0, 1])
+    let assert .Table { header, rows } = table.block.block.clone()
+    for r in mut rows { for c in 0..2u64 { if r[c].bbox is .Some(b) { r[c].bbox = .Some(Rect { x: 50.0 + 200.0 * c.to_f32(), y: b.y - 1.0, width: 200.0, height: b.height + 2.0 }) } } }
+    table.block.block = .Table { header, rows }
+    let found = [table].to_vec()
+    add_last_rows(mut found, page)
+    assert cells_of_table([found[0].block.clone()]).len() == 4
+}
+
+test "with the tables of 0.2, a title and a line around rows that another table has stay a table" {
+    let whole = Rect { x: 50.0, y: 100.0, width: 300.0, height: 200.0 }
+    let title = Cell.sourced("Who pays", Rect { x: 60.0, y: 102.0, width: 60.0, height: 10.0 }, [1])
+    let emptied = PositionedBlock { block: plain_table_of([[title, Cell.of("")], [Cell.of(""), Cell.of("")]]), bbox: .Some(whole) }
+    let table = plain_number_table([["Rent", "12"], ["Heat", "14"]])
+    table.block.bbox = .Some(Rect { x: 50.0, y: 120.0, width: 300.0, height: 100.0 })
+    let old = without_emptied_rows([emptied.clone(), table.block.clone()].to_vec(), [table.clone()].to_vec(), true)
+    let now = without_emptied_rows([emptied, table.block.clone()].to_vec(), [table].to_vec())
+    assert old[0].block is .Table { .. } && now[0].block is .Paragraph { .. }
+}

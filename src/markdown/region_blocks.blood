@@ -27,6 +27,8 @@ pub struct PageRules {
     is_turned: bool
     /// The page's horizontal rules.
     drawn: Vec<Rect> = []
+    /// Whether `leftover_tables` has looked for tables, so that LiteParse's ways aren't needed.
+    new_tables: bool = false
 }
 
 /// No rule or figure stands so many rows above a table or closer: its header may be there.
@@ -133,10 +135,16 @@ pub fn note_block(note: Cell) -> PositionedBlock {
 
 /// The tables of a region, and those that the learned model denies. `known` are those found while
 /// its rows were joined, if they were.
-priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, segs: RuleSegments, known: Option<Vec<TableRun>>) -> (Vec<TableRun>, Vec<TableRun>) {
+priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, rules: PageRules, known: Option<Vec<TableRun>>) -> (Vec<TableRun>, Vec<TableRun>) {
+    let segs = rules.segs
     let ruled = detect_ruled_tables(lines, segs, page.page_width, page.page_height)
     let borderless: Vec<TableRun> = []
-    if known is .Some(runs) && (runs.all { r => r.start < r.end && r.end <= lines.len() }) {
+    if rules.new_tables {
+        // drawn lines that the other finders made nothing of
+        borderless = detect_tables_banded(lines, segs.hs, segs.raw_vs, page.page_height)
+        borderless.retain { r => r.end - r.start > 3 }
+        ruled.retain { r => (table_column_count(r.block) > 2 || (r.block is .Table { rows, .. } && rows.len() > 3) || r.block is .MergedTable { .. }) && (!table_block_is_prose(r.block) || is_wide_grid(r)) }
+    } else if known is .Some(runs) && (runs.all { r => r.start < r.end && r.end <= lines.len() }) {
         borderless = runs.clone()
     } else {
         borderless = detect_tables_banded(lines, segs.hs, segs.raw_vs, page.page_height)
@@ -150,6 +158,8 @@ priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, segs: RuleSeg
     let prose = borderless.filter { r =>
         (r.end <= lines.len() && is_one_running_column(lines.slice(r.start, r.end))) || is_columns_of_prose(r.block) && !starts_with_labels(lines, r) && (list_gutters(lines, r).len() < 2 || lists_side_by_side(lines, r).is_some())
     }
+    // where tables have been looked for, only a clear one that was refused with the text around it is taken from here
+    if rules.new_tables { borderless.retain { r => is_clear_table(r.block) } }
     borderless.retain { r => !(prose.any { p => p.start == r.start }) }
     let out = merge_table_runs(ruled, borderless)
     // a table that loses much of its text is better left as text
@@ -160,6 +170,31 @@ priv fn region_tables(lines: Vec<ProjectedLine>, page: ParsedPage, segs: RuleSeg
         if !page.model_classes.is_empty() && model_denies_table(page, lines.slice(r.start, r.end)) { denied.push(r) } else { kept.push(r) }
     }
     (kept, denied)
+}
+
+/// Whether a table between drawn lines has so many columns and rows with text that it is one, however long a few of its cells are.
+pub fn is_wide_grid(r: TableRun) -> bool {
+    let rows: Vec<Vec<str>> = match r.block {
+        .Table { header, rows } => table_rows(header.clone(), rows.clone()).map { row => row_texts(row) }
+        .MergedTable { rows, .. } => rows.map { row => span_texts(row) }
+        _ => return false
+    }
+    let full = rows.filter { row => filled_count(row) > 4 && 4 * filled_count(row) >= 3 * row.len() }.len()
+    full > 3 && 4 * full >= 3 * rows.len()
+}
+
+/// Whether nearly all cells of a table with three columns or more have something, and most only a few words.
+priv fn is_clear_table(block: Block) -> bool {
+    let .Table { header, rows } = block else { return false }
+    let all = table_rows(header.clone(), rows.clone())
+    if all.len() < 4 || all[0].len() < 3 || table_block_is_prose(block) || is_other_text(all, all[0].len(), 0.0) { return false }
+    let (filled, long) = (0u64, 0u64)
+    for row in all { for c in row {
+        let n = words_of(c.text).len()
+        if n > 0 { filled += 1 }
+        if n > 6 { long += 1 }
+    } }
+    10 * filled >= 8 * all.len() * all[0].len() && 4 * long <= filled
 }
 
 /// Where each table reaches, with room above for its header.
@@ -255,10 +290,10 @@ priv fn level_by_size(lines: Vec<ProjectedLine>, i: u64, above: Option<u64>, siz
 /// The blocks of the region with `lines`. `interruptions` are those beside them, from the top, and
 /// `known` its tables if they were found before.
 pub fn classify_region(own_lines: Vec<ProjectedLine>, move interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, known: Option<Vec<TableRun>>) -> Vec<PositionedBlock> {
-    let (runs, denied) = region_tables(own_lines, page, rules.segs, known)
+    let (runs, denied) = region_tables(own_lines, page, rules, known)
     for r in denied {
         // lists side by side are read one after the other
-        if lists_side_by_side(own_lines, r) is .Some(lines) { return lines_to_blocks(lines, region_tables(lines, page, rules.segs, .None).0, interruptions, page, rules) }
+        if lists_side_by_side(own_lines, r) is .Some(lines) { return lines_to_blocks(lines, region_tables(lines, page, rules, .None).0, interruptions, page, rules) }
     }
     lines_to_blocks(own_lines, runs, interruptions, page, rules)
 }

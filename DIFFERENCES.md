@@ -193,6 +193,33 @@ to 72.8 (olmOCR-bench), and those set aside, scored three times and not after th
 documents went from 85.0 to 90.6, where pdfblood has 87.0, but variants of the step for headings were compared on these. 101 of the 510
 contracts of CUAD give other Markdown. Reading contracts takes about 8% more processor time than before the round for tables of text.
 
+## All tables of a page, found in one way
+Since 0.2.0, for Markdown and `--extract-blocks`. LiteParse has one way to find tables with drawn lines and another for those
+without, and each reads the page region by region. Those two no longer run first. The order is now:
+
+1. Tables of numbers, closed grids and ruled rows, as in the sections above.
+2. What is left (`leftover_tables.blood`): lines with several parts are read as one table in the way that costs least, with the
+   costs of `whole_tables.blood`. Running text, indexes, lists beside each other, formulas, numbered lines and the axes of charts are
+   refused, and so is a reading that puts two amounts at one height into one cell. The title of a table is cut off. A form to fill in, with names of columns and rows
+   and nothing in it, is a table.
+   Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
+   A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
+3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.
+4. The columns of white space (`aligned_tables.blood`) in what is still left, and then LiteParse's drawn grids, for more than two columns or three rows.
+
+LiteParse's rules for tables without lines only tell columns of running text now, which are read one after the other. On a page turned on its side
+all its steps run as before. `--old-tables` (`old_tables`, `oldTables`) brings back the tables of 0.2. A later version will drop it.
+
+Scores for tables, 0.2 and now, without OCR: 82.9 to 83.6 (ParseBench), 80.4 to 87.8 (opendataloader-bench) and 69.4 to 72.5 (olmOCR-bench) on
+the pages set aside, whose totals were read several times on the way, and 88.3 to 89.6, 87.8 to 88.6 and 73.1 to 74.8 on those worked with. On documents
+that no rule was made on, and of which only totals were read, reports and papers went from 90.8 to 91.9, web pages printed as PDF from 86.2 to 88.5,
+and tables of text from 74.1 to 91.8. The reading order is the same within 0.3, but for the pages set aside of olmOCR-bench: 84.1 to 83.3. Without OCR, Markdown of 31
+reports, papers and manuals takes about 1% longer, and about 1.5 to 2% more memory once the
+functions of both programs are put in order anew. A book of 849 pages in two columns of small print takes 16 to 17% longer. The tests are in `leftover_tables_tests.blood`, `table_ends_tests.blood`,
+`turned_headers_tests.blood` and `page_blocks_tests.blood`.
+
+A table of a few rows more than three lines apart, with fewer than five columns, may be read as text now, and so may a small one that made LiteParse's rules join two regions.
+
 ## Reading order, read better
 LiteParse cuts a page in two again and again, at blank space or where many lines start. Where a title, a figure or a table hides
 the space between two columns, it reads across both and mixes their sentences. These steps of our own change that, for text,

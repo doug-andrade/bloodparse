@@ -50,6 +50,8 @@ export interface LiteParseConfig {
   keepHeadersFooters?: boolean | undefined;
   /** Keep words that a clip hides. Default false. */
   keepClippedText?: boolean | undefined;
+  /** Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this. Default false. */
+  oldTables?: boolean | undefined;
   /** Turn typographic quotes and dashes into ASCII. Default true. */
   normalizePunctuation?: boolean | undefined;
   extractAnnotations?: boolean | undefined;

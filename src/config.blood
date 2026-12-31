@@ -138,6 +138,8 @@ pub struct LiteParseConfig {
     extract_form_fields: bool = false
     extract_structure_tree: bool = false
     extract_blocks: bool = false
+    /// Find tables with LiteParse's steps in place of `leftover_tables`, as before 0.3.0.
+    old_tables: bool = false
     extract_content_bounds: bool = false
     extract_xfa_packets: bool = false
     extract_document_metadata: bool = false

@@ -1,8 +1,4 @@
-Description capita capita Share Hospital large
-
-| Year of the growth; | A | n/a |
-|---|---|---|
-| Date | 3% | 1,240 |
+Description capita capita Share Hospital large Year of the growth; A n/a Date 3% 1,240
 
 | Unit Price | Total | VAT | VAT | Total | VAT |
 |---|---|---|---|---|---|
@@ -49,8 +45,9 @@ value ward
 | Ref. | Description | Revenue | income ours cost |
 |---|---|---|---|
 | Date | price | n/a | 12 |
+| 3% Note. Bold é | (12) | of | Year |
 
-3% Note. Bold é (12) of Year Mean capita Share of price
+Mean capita Share of price
 
 |  | 1. | Yes | 1 |
 |---|---|---|---|
@@ -61,9 +58,7 @@ value ward
 
 # Item Qty Hospital value 1
 
-| VAT | Qty | VAT |
-|---|---|---|
-| 1 | 900 |  |
+# VAT Qty VAT 1 900
 
 # Quantity 2.1 Section value North Ref. SD2.1 unit
 
@@ -75,33 +70,24 @@ Figure 3 shows all of it well
 
 -----
 
-# QUARTO;
-
-# ours
-
-# A 2.1
-
-# Q1 Yes
-
-# model 12
+| QUARTO; | A | 2.1 |
+|---|---|---|
+|  | Q1 Yes |  |
+| ours | model | 12 |
 
 | model Rate Amount | 0.913 | (12) |
 |---|---|---|
 | Income growth | 240 | 2019 |
 | Ref. SDRevenueHospital. | 1,240 | Share Revenue |
 
-# in Quarterly Quarterly
-
-# Region $5 ii
-
-# Ref. Rate ééé Region with price Date ENFERMARIA and Item Rate
-
-Region quantity net ref. ref. 12 -
-
-| large | 2.28 |
-|---|---|
-| baseline large: | ééé 1,240 |
-| Ref. Assets capita. | 3% |
+| in Quarterly | Quarterly |  |
+|---|---|---|
+| Region | $5 | ii |
+| Ref. Rate | ééé | Region with price Date ENFERMARIA and Item Rate |
+| Region quantity net | ref. ref. 12 | - |
+| large | 2.28 |  |
+| baseline large: | ééé | 1,240 |
+| Ref. Assets capita. |  | 3% |
 
 ---
 
@@ -112,9 +98,7 @@ Region quantity net ref. ref. 12 -
 
 -----
 
-| small. | per AmountItem ward cost North Section Date 2.1 |
-|---|---|
-| per Share; | cost South small growth of price ours AmountQuantity SDDate large the Quantity |
+small. per AmountItem ward cost North Section Date 2.1 per Share; cost South small growth of price ours AmountQuantity SDDate large the Quantity
 
 Description ENFERMARIA Amount growth Amount due ward unit Amount growth Description North Name Terms Amount Accuracy
 
@@ -135,8 +119,9 @@ Description ENFERMARIA Amount growth Amount due ward unit Amount growth Descript
 
 ---
 
-| and; | Terms with 2.1 ward value due Hospital Nameper F1 RevenueQuantity |
+| and; | Terms with 2.1 ward |
 |---|---|
+|  | value due Hospital Nameper F1 RevenueQuantity |
 | SMALLMODELANDREGION | 2.1 due |
 | QUARTOWITHMEANSHARE | Revenue |
 
@@ -144,11 +129,11 @@ Table of contents here
 
 -----
 
-|  | - | Q1 ENFERMARIANorth: - |  |
-|---|---|---|---|
-| large | ±0.3 | Quantity wardNote. Bold é | v |
-| F1 |  | 3% | ééé Assets Year value Mean small model |
-| Note. Bold é |  | large Region Terms ENFERMARIA Amount 1 10 |  |
+- **Q1 ENFERMARIANorth: - large ±0.3 Quantity wardNote. Bold é v**
+
+F1 3% ééé
+
+Assets Year value Mean small model Note. Bold é large Region Terms ENFERMARIA Amount 1 10
 
 ---
 
@@ -159,7 +144,7 @@ Table of contents here
 
 ---
 
-growth 240 model unit, 1,240 unit 1,240 with
+growth 240 model unit, 1,240 unit 1,240
 
 |  | Q1 | Q1 |  |
 |---|---|---|---|
@@ -168,12 +153,14 @@ growth 240 model unit, 1,240 unit 1,240 with
 | Assets Assets small growth city | 0.913 | ééé | - |
 | Item Revenue North large ward: | 12 |  |  |
 
+---
+
 | Total Unit Price | due Amount | Total | Qty | VAT |
 |---|---|---|---|---|
 |  | 1,200.00 | 900 | 900 | 12.50 |
 | 2.1 |  | $45.00 | 12.50 | 19% |
 
-Name Total city Rate Description of per Amount Description
+Name Total city Rate Description of per Amount Description with
 
 -----
 
@@ -215,32 +202,26 @@ Name Total city Rate Description of per Amount Description
 | unit; | 1 | 0.913 |  |
 | the, | 1 | (12) | $1,298.00 |
 
-| TERMSCOSTASSETS South; | 1,240 v | Section | Year 2.28South $1,298.00 |
+| TERMSCOSTASSETS | 1,240 | Section | Year 2.28South |
 |---|---|---|---|
+| South; | v |  | $1,298.00 |
 | a) | 1,240 | (12) | ééé |
 | Note. Bold é | - | Q1 |  |
-
-1) unit 240 2.1 Description large and Region model Accuracy small with Item Assets Region
+| 1) |  | unit | 240 2.1 Description large and Region model Accuracy small with Item Assets Region |
 
 -----
 
-| Date | cost | with | unit |
-|---|---|---|---|
-|  | (12) | 3% | Item |
-|  | Net small and, | Name | unit |
-| South ours Termsthe, | $1,298.00 | per Regioncost Rate Description 2019 |  |
-| Q1 North Section |  |  |  |
-|  | n/a | Ref. with F1 value and ourséééRef. Ref. F1 large unit ours value price$5 |  |
-|  | $5 | 2023 | A |
-| Terms | 1. | A | v |
-| due Item |  | 2023 | $1,298.00 |
-| Terms capita small Name: |  |  |  |
-|  | 12 | n/a | 1. |
-|  | 0.913 | 2.28 | Q1 |
-| 2. | 1 | $1,298.00 | - |
-| North America |  |  |  |
-|  | North: | $5 | ééé |
+**Date cost with unit**
 
+**(12) 3% Item Net small and, Name unit South ours Termsthe, $1,298.00 per Regioncost Rate Description 2019**
+
+**Q1 North Section** n/a Ref. with F1 value and ourséééRef. Ref. F1 large unit ours value price$5 $5 2023 A Terms 1. A v due Item 2023 $1,298.00
+
+Terms capita small Name: 12 n/a 1.
+
+0.913 2.28 Q1
+
+2. 1 $1,298.00 - North America North: $5 ééé
 2. ENFERMARIAours Description Description Quantity of ward Section - ward Amount Terms Net in: - $1,298.00
 
 | Net north | (12) |  | Yes | 240 |
@@ -251,11 +232,11 @@ Name Total city Rate Description of per Amount Description
 
 -----
 
-A 3% 10 ii ENFERMARIA South growthcapita South SD,
+| A | 3% | 10 | ii | ENFERMARIA | South | growthcapitaSouth SD, |
+|---|---|---|---|---|---|---|
+| • | ±0.3 | v | 3% | $1,298.00 | unit ENFERMARIA ii | 240 |
 
-- ±0.3 v 3% $1,298.00 unit ENFERMARIA ii 240 North America Hospital, Q1 Terms North 2.1 per Date growth Assets Date Name Date Revenue Terms with North A 2023 n/a ii v
-
-capitaA Revenue 2019 ééé A 2023 ééé in city Ref. the Quantity due Item Year Item the city Terms cost growth Date Total Description Hospital Sharelarge Amount Description city cost SD Terms F1small ENFERMARIA Rate and Section Revenue city <u>Share large small Year Net growth</u>
+North America Hospital, Q1 Terms North 2.1 per Date growth Assets Date Name Date Revenue Terms with North A 2023 n/a ii v capitaA Revenue 2019 ééé A 2023 ééé in city Ref. the Quantity due Item Year Item the city Terms cost growth Date Total Description Hospital Sharelarge Amount Description city cost SD Terms F1small ENFERMARIA Rate and Section Revenue city <u>Share large small Year Net growth</u>
 
 ---
 
@@ -265,9 +246,9 @@ of Rate cost; 1,240
 
 ---
 
-| A | -HospitalSection | with, v | Terms (12) | Total Rate | of growth F1 |
-|---|---|---|---|---|---|
-| Date |  | Q1 |  | 240 | 2019 |
+| A -HospitalSection | with, v | Terms (12) | Total Rate | of growth F1 |
+|---|---|---|---|---|
+| Date | Q1 |  | 240 | 2019 |
 
 240 $1,298.00 A city Share Section
 
@@ -293,12 +274,10 @@ due small per n/a
 
 # Item Rate growth Total of Date model F1 per
 
-**Accuracy model 10 ii**
-
-**Q1 $1,298.00 Name Description Region Year**
-
-|  | capita | Total | Accuracy due |
+| Accuracy | model | 10 | ii |
 |---|---|---|---|
+|  | Q1 | $1,298.00 | Name Description Region Year |
+|  | capita | Total Accuracy due |  |
 | Section | 3% | 1. | 3% |
 | • | 1 | ii | Yes |
 | Description | capita in;ééé | Q1 |  |
@@ -314,14 +293,7 @@ small small model value South Assets Amount ours baseline per 0.913 n/a RevenueI
 
 Quarterly
 
-ANDMEANQUANTITYDUE(12) ééé Ref. model ours 2.1. 1,240 $5 10
-
-Quarterly
-
-| large, | Accuracyiiassets rate ref. | model |
-|---|---|---|
-| Assets ENFERMARIA;Yes | Share Amount QUARTO large in; 1 |  |
-| NameSection in; Amountcost Rate | 0.913 | Amountincome: |
+ANDMEANQUANTITYDUE(12) ééé Ref. model ours 2.1. 1,240 $5 10 large, Accuracyiiassets rate ref. model Quarterly Assets ENFERMARIA;Yes Share Amount QUARTO large in; 1 NameSection in; 0.913 Amountincome: Amountcost Rate
 
 # Baseline Yearf1Item
 
@@ -331,11 +303,11 @@ unit Per ±0.3
 
 | capita. | F1 Hospital. | 2.28 | Net | Region |
 |---|---|---|---|---|
-| small value | Q1 | 240 |  | 1. |
+| small value | Q1 | 240 | 1. |  |
+| ours | Note. Bold é | ours Date Region: ééé | F1 0.913 | Item |
+|  | ii | A |  | 10 |
 
-| ours | Note. Bold é | ours Date Region: ééé | F1 | 0.913 | Item |
-|---|---|---|---|---|---|
-|  | ii | A |  |  | 10 |
+---
 
 # and. Q1
 
@@ -357,17 +329,18 @@ unit Per ±0.3
 
 -----
 
-**Net baseline $1,298.00 Region small ward value ENFERMARIA unit Hospital Description Rate Quantity Ref. Ref. cost ii Item Total Ref. Net baseline**
-
-(in thousands of dollars) the 10 Date Section the:3%
-
-| unit Region ENFERMARIA±0.3 Date |  |  | 3% | - | 0.913 |
+| Net |  | baseline | $1,298.00 | Region | small |
 |---|---|---|---|---|---|
-|  | (12) | A |  | Yes | 240 |
-| F1: | - | v |  | (12) | n/a |
-| Note. Bold é | ééé |  |  |  | 3% |
+| ward value ENFERMARIA unit Hospital Description |  |  |  | Rate Quantity Ref. Ref. cost ii |  |
+| Item |  | Total | Ref. | Net | baseline |
+| (in | thousands of | dollars) |  |  |  |
+| the |  |  | 10 | Date Section | the:3% |
+| unit Region ENFERMARIA±0.3 Date |  |  | 3% | - | 0.913 |
+|  |  | (12) | A | Yes | 240 |
+| F1: |  | - | v | (12) | n/a |
+| Note. Bold é |  | ééé |  |  | 3% |
 
-| Revenuenorth revenueQ1 |  | ééé |  | Yes |
+| Revenuenorth | revenueQ1 | ééé |  | Yes |
 |---|---|---|---|---|
 | THEITEMMEAN | ééé | 0.913 | of Assets | Note. Bold é |
 |  | v | 2.28 | Yes | Yes |
@@ -396,9 +369,12 @@ Total Unit
 
 the
 
-# EFETIVO Total cost Q1 value Net (12) F1. Yes 12
-
-# EFETIVO Q1 Fiscal year ±0.3
+| EFETIVO | EFETIVO | EFETIVO |
+|---|---|---|
+| Total cost | Q1 |  |
+| Q1 | Fiscal | year |
+| value Net (12) |  | ±0.3 |
+| F1. Yes | 12 |  |
 
 # 1. 0.913 ééé 1) - n/a
 
@@ -423,19 +399,21 @@ due SDRef. MeanDescription growth ours unit Net
 
 Q1 $1,298.00city SDQuantityééé Item Q1 - 1 Yes
 
-| unit | Warddescription ii | enfermaria |
-|---|---|---|
-| with | Date 2.28 | ENFERMARIA ENFERMARIA |
-| Accuracy | 2023 Q1 | price |
-| ward | Note. Bold é12 | ééé |
+# unit Warddescription ii enfermaria with Date ENFERMARIA
 
-Unit Price Net income Section 12.50 price small unit Date and price capita Net ours
+| 2.28 | ENFERMARIA |
+|---|---|
+| Accuracy 2023 | price |
+| Q1 |  |
+| Note. Bold é12 | ééé |
 
-VAT 19%
+# ward
 
-Qty Unit Price 1 1
+| Unit Price | Net | VAT | Qty | Unit Price | Qty |
+|---|---|---|---|---|---|
+| income Section | 12.50 | 19% | 1 | 1 | 2 |
 
-Qty 2 ééé due price capita capita price baseline
+price small unit Date and price capita Net ours ééé due price capita capita price baseline
 
 F1 RevenueA Amount South growth SDHospital capita
 
@@ -467,14 +445,12 @@ Rate Nameward
 
 -----
 
-|  | EFETIVO |  | Q1 |  |
+|  |  | Q1 | Q1 |  |
 |---|---|---|---|---|
-|  | Q1 |  | 2023 |  |
-| Date | 2.1 | price | income model model unit; | Name |
-| the | Note. Bold é | city | Small of date city in | - |
-| ENFERMARIA 1. in capita 1,240 of per Rate |  |  |  |  |
-
-10 Total due
+|  |  | 2023 | 2023 | 2023 |
+| Date the | EFETIVO Q1 2.1 Note. Bold é | price city | income model model unit; Small of date city in | Name - |
+| ENFERMARIA 1. in capita 1,240 of per Rate |  |  |  | 10 |
+| Total | due |  |  |  |
 
 | Unit Price |  | Qty AmountTotal | Net |
 |---|---|---|---|
@@ -492,10 +468,11 @@ Rate Nameward
 | Rate | - | Q1 | - |  | $1,298.00 |
 |  | (12) |  | 2019 |  | $5 |
 
-|  | ? | Terms |
-|---|---|---|
-| F1 | North. | small; |
-| Of |  | 3% |
+# ? Terms
+
+# F1 North. small;
+
+# Of 3%
 
 # 3%
 
@@ -515,14 +492,9 @@ Rate Nameward
 
 -----
 
-SD Mean with price 12
+SD Mean with price 12 Ref. model. Yes unit value. Q1
 
-| Ref. | model. | Yes |
-|---|---|---|
-| unit | value. | Q1 |
-|  |  | Description Item Mean Section South value Terms city |
-
-Terms Hospital Section Item Meancity Year Name Item Amountbaseline NameRef. Ref. Rate Year RevenueAssets:2023 unit, Assets QUARTO
+Description Item Mean Section South value Terms city Terms Hospital Section Item Meancity Year Name Item Amountbaseline NameRef. Ref. Rate Year RevenueAssets:2023 unit, Assets QUARTO
 
 ---
 
@@ -559,19 +531,19 @@ of Rate AmountQuantity 2.1 the income of
 
 |  | Region | ? | ours | Description. | Date | Section cost; | value |
 |---|---|---|---|---|---|---|---|
-|  | Total | large | Rate | 0.913 | capita | Assets | Terms |
+|  | Total | large | Rate | 0.913 | capita Assets |  | Terms |
 | ours | 1. | value | • | due | 2023 | baseline, | Revenue; |
 | iv. | - | ±0.3 | ii | n/a | 2.28 | $5 |  |
 
 -----
 
-Revenue
-
 | Mean | * | Rate | Note. Bold é |
 |---|---|---|---|
-| Amount | 240 | 2.28 | Amount |
+| Revenue Amount | 240 | 2.28 | Amount |
+| model the |  |  | Q1 |
+| Q1 |  | EFETIVO |  |
 
-**model the Q1 Q1 EFETIVO ward small large city income city: Date North**
+**ward small large city income city: Date North**
 
 | F1 2.1 TERMS ±0.3 | n/a | (12) | 2.28 |
 |---|---|---|---|
@@ -585,13 +557,11 @@ in Quarterly Quarterly Quarterly in Quarterly capita of unit 3% $5 F1 $5 ééé 
 
 -----
 
-| Net | Amount | Unit Price |
-|---|---|---|
-| growth | 2 baseline F1 Total with price the QUARTORegion Ref. | $45.00 |
+| Net | Amount | Unit Price | Total |
+|---|---|---|---|
+| growth | 2 | $45.00 | 19% |
 
-Total
-
-19%
+baseline F1 Total with price the QUARTORegion Ref.
 
 |  | EFETIVO |  | EFETIVO | EFETIVO |
 |---|---|---|---|---|
@@ -604,10 +574,11 @@ Total
 
 -----
 
-with Description.
-
-| unit Assets | Share Accuracy QUARTO: a) - 3% | Mean n/a North $5 | baseline ward small ENFERMARIA ours model. | A small income ééé | 2.28 value of city F1 n/a |
+|  | Share Accuracy QUARTO: | Mean | baseline | A | 2.28 |
 |---|---|---|---|---|---|
+| with Description. | a) | n/a | ward small ENFERMARIA | small | value of city |
+|  | - | North | ours model. | income | F1 |
+| unit Assets | 3% | $5 |  | ééé | n/a |
 | South per | 1. | v | A | 2.1 | 1 |
 | VALUEQUARTO | 2023 | 2.28 | 2023 | 0.913 | A |
 
@@ -615,15 +586,13 @@ with Description.
 
 | per | 1. | of |
 |---|---|---|
-| () | value in |  |
+| () | value | in |
+| income | Q1 | growth |
 
 ---
 
-# income Q1 growth
-
-| Total | due |  |  |  |
+| Total Unit Price | due Qty | Net | Unit Price | Net |
 |---|---|---|---|---|
-| Unit Price | Qty | Net | Unit Price | Net |
 | large | 900 | 1 | $45.00 | 2 |
 | per QUARTO | $45.00 | 1,200.00 | 2 | 1 |
 | price | 19% | 1 | 19% | 2 |
@@ -651,12 +620,10 @@ Ref. ward North ward Item Terms F1 MeanRevenueincome QUARTO in city Description 
 
 ---
 
-MeanNet Rate
-
 | cost | - | capita |
 |---|---|---|
 | baseline cost due F1. |  | 12 |
-| Year | $1,298.00 | n/a |
+| Year | $1,298.00 | n/a MeanNet Rate |
 
 -----
 
@@ -701,8 +668,12 @@ Q1 Date ENFERMARIA n/a 240 ours 1 0.913 Item Share in ItemcostShare cost
 
 DateAmountMean Assets baseline Share <u>unit Date Share Terms in Description unit and Rate AmountNet Accuracy capita cost price model</u>
 
+---
+
 | VAT | Item | Item | Item | Item | Amount |
 |---|---|---|---|---|---|
 | value Total | $45.00 | 900 | 900 | 1,200.00 | 1,200.00 |
 | Ref. | $45.00 |  | $45.00 | 2 | 1,200.00 |
-| Quantity Total value Assets ward per F1 city Date model |  | 19% | 2 | $45.00 | 2 |
+| Quantity |  | 19% | 2 | $45.00 | 2 |
+
+<u>Total value Assets ward per F1 city Date</u> model

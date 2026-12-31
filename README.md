@@ -57,8 +57,8 @@ bloodparse is-complex report.pdf                 # which pages need OCR, and why
 ```
 
 It runs on Linux on x86-64 with glibc 2.28 or later (Debian 10, Ubuntu 20.04, RHEL 8 and newer, not Alpine) and a processor
-with AVX2, and on macOS 15 or later on Apple silicon. OCR is on for the pages that need it, and downloads 15 MB for English the
-first time. `--no-ocr` turns it off.
+with AVX2, and on macOS 15 or later on Apple silicon. For Linux on arm64 you can [build it](CONTRIBUTING.md#set-up). OCR is
+on for the pages that need it, and downloads 15 MB for English the first time. `--no-ocr` turns it off.
 
 ## reads a page
 
@@ -156,7 +156,7 @@ issue.
 <details>
 <summary><b>Build it yourself</b></summary>
 
-You need Linux on x86-64, or a Mac with Apple silicon, with Git, Python 3, Clang 16 or later, CMake and
+You need Linux on x86-64 or arm64, or a Mac with Apple silicon, with Git, Python 3, Clang 16 or later, CMake and
 [Rust](https://rustup.rs). The setup script gets the rest: Blood, PDFium, Tesseract and resvg. It takes a few minutes the
 first time.
 

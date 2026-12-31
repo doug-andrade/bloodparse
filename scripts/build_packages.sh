@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Builds what people install into packages/dist, around ./bp as it is now: an archive to download, a Python wheel, and two
-# Node packages, of which `@bloodparse/linux-x64` (or darwin-arm64) has the program and `bloodparse` depends on it.
-# Run scripts/build_portable.sh first on Linux and scripts/build_release.sh on a Mac, or `blood build -o ./bp` to try
-# something out. For the system it runs on: Linux on x86-64 or macOS on Apple Silicon. Publishes nothing.
+# Node packages, of which `@bloodparse/linux-x64` (or linux-arm64 or darwin-arm64) has the program and `bloodparse` depends on it,
+# but for linux-arm64, which isn't released. Run scripts/build_portable.sh first on Linux on x86-64 and scripts/build_release.sh
+# elsewhere, or `blood build -o ./bp` to try something out. For the system it runs on: Linux on x86-64 or arm64, or macOS
+# on Apple Silicon. Publishes nothing.
 # With "engine" it stops after putting the program into the source trees of both packages, which is enough to run their
 # tests there. With "publishable" it leaves out the marks that keep npm and PyPI from taking an upload by mistake.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "$(uname -sm)" in
   "Linux x86_64") system=linux-x64; pdfium=libpdfium.so; patchelf=patchelf==0.19.3.0 ;;
+  "Linux aarch64") system=linux-arm64; pdfium=libpdfium.so; patchelf=patchelf==0.19.3.0 ;;
   "Darwin arm64") system=darwin-arm64; pdfium=libpdfium.dylib; patchelf= ;;
-  *) echo "the packages are only built on Linux x86-64 and macOS arm64" >&2; exit 1 ;;
+  *) echo "the packages are only built on Linux x86-64, Linux arm64 and macOS arm64" >&2; exit 1 ;;
 esac
-[ -x bp ] || { echo "there is no ./bp: run scripts/build_portable.sh, or scripts/build_release.sh on a Mac" >&2; exit 1; }
+[ -x bp ] || { echo "there is no ./bp: run scripts/build_portable.sh, or scripts/build_release.sh on arm64 or a Mac" >&2; exit 1; }
 tools=vendor/.packaging # with a dot: Blood refuses the links of a venv elsewhere
 if [ "$(cat $tools/done 2>/dev/null)" != 1 ]; then
   rm -rf $tools
@@ -99,7 +101,8 @@ const { readFileSync, writeFileSync } = require("node:fs");
 const [work, system, mode] = process.argv.slice(2);
 const main = JSON.parse(readFileSync(`${work}/node/package.json`, "utf8"));
 if (mode === "publishable") delete main.private;
-// Not in the source tree, where `npm ci` would look for them. All versions are the same.
+// Not in the source tree, where `npm ci` would look for them. All versions are the same. Only the systems of a release:
+// for linux-arm64, install both files.
 main.optionalDependencies = {};
 for (const name of ["linux-x64", "darwin-arm64"]) main.optionalDependencies[`@bloodparse/${name}`] = main.version;
 delete main.scripts;

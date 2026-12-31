@@ -107,6 +107,7 @@ class BloodParse:
         office_reader: Optional[str] = None,
         include_hidden_cells: Optional[bool] = None,
         pdf_reader: Optional[str] = None,
+        old_tables: Optional[bool] = None,
         pool_size: Optional[int] = None,
         parse_timeout: Optional[float] = None,
     ):
@@ -244,6 +245,8 @@ class BloodParse:
                 ``"blood"`` fails on what needs PDFium, but for the pictures
                 that OCR reads. The result is meant to be the same with each.
                 Default ``"auto"``.
+            old_tables: Find tables as before 0.3.0, with the steps of LiteParse.
+                A later version will drop this. Default False.
             pool_size: Route :meth:`parse` through a pool of this many
                 persistent worker processes instead of starting one each time.
                 Call :meth:`close` (or use ``with``) to shut workers down.

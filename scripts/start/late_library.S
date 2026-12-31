@@ -1,4 +1,5 @@
-/* Loads PDFium and the C library's mathematics (libm) when one of their functions is first called, for Linux on x86-64.
+/* Loads PDFium and the C library's mathematics (libm) when one of their functions is first called, for Linux on x86-64
+   (late_library_arm64.S is the same for arm64).
    Reading an Office file needs neither, and loading them takes longer than reading a small one.
 
    Each function gets a jump through a slot. The slot first leads to `first_call`, which has `bloodparse_find_function`

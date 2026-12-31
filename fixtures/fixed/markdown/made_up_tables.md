@@ -4,19 +4,22 @@ year reads Revenue.
 
 rated wrapped Units total straße rated premium each.
 
-**Gross** Straße 1. ~~Service Gross Net Policy a|b~~ FY24
+---
 
-Across Annual
-
-| Rate |  |  |  | 8:37 | Service | Wrapped | Total |
-|---|---|---|---|---|---|---|---|
-| ? |  | ? |  |  |  |  |  |
-| Growth | ±2 |  | 007 |  | 10 000 |  |  |
+| Gross | Straße 1. Service Gross | Net Policy | ~~a\|b~~ | FY24 |
+|---|---|---|---|---|
+| Rate | 8:37 | Service | Wrapped | Total |
 
 | 10 | Policy | Policy | ~~AverageThe~~ The Lines |  |  |
 |---|---|---|---|---|---|
 | Total | 2024+5 | 1 | 1,234 | (5.2) | 12 |
 | Liability |  | 9 999 999 - | (5.2) |  | 12 |
+
+Across Annual
+
+? ?
+
+Growth ±2 007 10 000
 
 ---
 
@@ -49,10 +52,9 @@ service gross plan scale starter the reads each Units percent item notes. limits
 
 premium Revenue limits section Über Region when net.
 
-| Straße |
-|---|
-| • |
-| ¥10 000 |
+# Straße
+
+¥10 000
 
 America each starter year notes wrapped annual plan the on scale of notes Units Region on customers general supply lines rate several current America wrapped America lines annual
 
@@ -68,28 +70,36 @@ Net Liability ?stanbul
 
 which item limits.
 
-across gross service Über when wrapped Über rate. limits wrapped scale notes premium of plan section north each item item reads Units several. When Current 1,5 Wrapped Plan ? ?
+across gross service Über when wrapped Über rate. limits wrapped scale notes premium of plan section north each item item reads Units several.
+
+| When | Current 1,5 ? | Wrapped Plan ? |
+|---|---|---|
+| Net Section Several Premiumx y |  |  |
+|  | Rate Wrapped The• |  |
+| Q1 2022† | Annual Which A |  |
+|  | General | é |
+| 2023 | 2023E- | 9 999 999 |
 
 ---
 
-Net Section Several Premiumx y
+| ~~Scale Section~~ 1.2.3 | ~~Über~~ FY24 12.5% | ~~Plan Lines GrowthPolicy Item~~ FY24 |
+|---|---|---|
+| +5 | 2023E | <u>2023*</u> |
+| Growth | 345 | <u>1850</u> |
 
-Rate Wrapped The• Q1 2022† Annual Which A
+~~Percent~~
 
-General é 2023 2023E- 9 999 999 ~~Percent Scale Plan Lines~~
+| ~~<u>Units 1999</u>~~ |  | ~~<u>FY24</u>~~ |
+|---|---|---|
+| ~~Rated~~ |  | ~~<u>+5</u>~~ <u>12.5%</u> |
+| 2023 | <u>9 999 999</u> | 2020-210.004 |
+|  | <u>Rated And Percent</u> | <u>1,234</u> 007 |
+| ~~Starter~~ | ~~678~~ | ~~<u>12.5% ±2</u>~~ |
+|  | 9 999 999 | 2020-2110 |
+| ~~Units~~ | ~~-~~ | <u>1998(1)(5)</u> |
+| The | 007 | <u>1 23410</u> |
 
-| ~~Section~~ | ~~Über~~ | GrowthPolicy | ~~Item~~ |
-|---|---|---|---|
-| 1.2.3 +5 | FY24 2023E | <u>12.5% 2023*</u> | FY24 |
-| Growth | 345 | <u>1850</u> |  |
-| ~~<u>Units 1999</u>~~ |  | ~~<u>FY24</u>~~ |  |
-| ~~Rated~~ |  | ~~<u>+5</u>~~ | <u>12.5%</u> |
-| 2023 | <u>9 999 999</u> | 2020-210.004 |  |
-| <u>Rated And</u> | Percent | <u>1,234</u> | 007 |
-| ~~Starter~~ | ~~678~~ 9 999 999 | 12.5% 2020-2110 | ±2 |
-| ~~Units~~ | ~~-~~ | <u>1998(1)(5)</u> |  |
-| The | 007 | <u>1</u> | 23410 |
-| Across | <u>2024(1)</u> | 345 | - |
+Across <u>2024(1)</u> 345 -
 
 -----
 
@@ -115,23 +125,11 @@ north ?stanbul America.
 
 **item item reads. Units each supply Über item Revenue item growth gross which Units customers.**
 
-<table>
-<tr>
-<th colspan="2">Item</th>
-</tr>
-<tr>
-<th>Several</th>
-<th><s>Customers</s></th>
-</tr>
-<tr>
-<td><s>Region</s></td>
-<td><s>+5</s></td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-</tr>
-</table>
+# Item Several Customers
+
+---
+
+~~Region~~ ~~**+5**~~
 
 <u>-12 500</u> ~~<u>on and scale customers</u>~~<u>½</u> reads America liability year and supply gross annual when reads percent straße total across rate each
 
@@ -145,18 +143,21 @@ On
 
 $1 250.50 2023 1,5 8:37 9 999 999 **lines net service which item growth annual reads**
 
-| Each Which × | ?? ? |
-|---|---|
-| a\|b |  |
-| $1 250.50 |  |
-|  | liability notes Region on |
-| Premium | voltage which premium each and |
-| On Rated | north of premium current each section on voltage Units voltage. voltage scale annual premium north current notes wrapped |
-| Policy straße and percent which | year the |
+Each Which ×
 
 ---
 
-total north average Revenue average growth starter year:
+**?? ? a|b**
+
+---
+
+$1 250.50 liability notes Region on Premium voltage which premium each and On Rated north of premium
+
+---
+
+current each section on voltage Units voltage. voltage scale annual premium total north average Revenue average growth starter year: north current notes wrapped
+
+Policy straße and percent which year the
 
 ---
 
@@ -208,9 +209,12 @@ Percent America Region
 
 ---
 
-customers supply item plan lines straße policy of across America liability Units Region growth limits Revenue and the when when 10 000 +5 '24 9 999
+customers supply item plan lines straße policy of across America liability Units Region growth limits Revenue and the when when
 
-? ? ? ? ? Net General2021¹ 1850 2024(5.2)1,234 1,5 10 2024 2023
+| 10 000 |  | +5 |  | '24 | 9 999 |
+|---|---|---|---|---|---|
+| ? | ? ? |  | ? |  | ? |
+| Net General2021¹ 1850 | 2024(5.2)1,234 | 1,5 | 10 | 2024 | 2023 |
 
 ---
 
@@ -233,31 +237,12 @@ annual straße and.
 
 ---
 
-Net Gross Section
-
----
-
-(5.2) 2022†
-
----
-
-Revenue America
-
----
-
-A ×
-
----
-
-of 2020-21
-
-Of
-
-Scale Units
-
-Which Which
-
-345
+| Net | Gross Section | Gross Section | Of |
+|---|---|---|---|
+| (5.2) | 2022† |  | Scale Units |
+|  |  | Revenue America |  |
+| A | × |  | Which Which |
+| of | 2020-21 | 345 |  |
 
 ---
 
@@ -275,140 +260,58 @@ Which Which
 
 ---
 
-| Rated America | Several Customers Rated lead A | Reads Section |
+| Rated America | SeveralleadCustomers Rated A | Reads Section |
 |---|---|---|
-|  | ?stanbul When Current LimitsGross Total Section | A |
+| ?stanbul When | CurrentLimitsGross Total Section | A |
 
 -----
 
 current plan section supply Units percent section reads growth rate starter wrapped.
 
-Total Wrapped Item ½ 1998(1)(5)
-
-|  | 2022† | Annual Across |
+| 2022† | Annual Across |  |
 |---|---|---|
 | Liability | 12.5% | 1.2.3 |
-|  |  |  |
 | Customers0.004 |  | 12 |
 | Limits | 1,5 | 1,5 |
 | Policy | $1 250.50 | (5.2) |
 | The Item | (5.2) | 1,234 |
 | $5 ? | 7pt | 678 |
-| Customers | ~~FY24 Revenue2023E~~ | 12.5% ~~-12~~ |
+| Customers | FY24 | 12.5% |
+|  | ~~Revenue2023E~~ | ~~-12~~ |
 | Rated | 2023 | - |
 | Which | 3 | 2023* |
 
+Total Wrapped Item ½ 1998(1)(5)
+
 across growth limits reads the average general each each total reads starter starter America notes. across starter wrapped.
 
-<table>
-<tr>
-<td colspan="2">Each Rate Notes</td>
-</tr>
-<tr>
-<td>Growth Gross</td>
-<td>When</td>
-</tr>
-</table>
+Each Rate Notes Growth Gross When
 
 general limits rated item each Revenue.
 
 # ?stanbul scale and
 
-When 2024 (3) (3) 2024 2023 several Region lines (3) 678 678 2024
+---
 
-<table>
-<tr>
-<td></td>
-<td></td>
-<td>Item</td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>Wrappedreads</td>
-<td>wrapped Revenue</td>
-<td>current</td>
-<td>Service Net Revenue</td>
-<td></td>
-<td>Each•</td>
-</tr>
-<tr>
-<td>Notes 1,200</td>
-<td>000 000 2023 12</td>
-<td>each</td>
-<td>Revenue and each trail</td>
-<td>é</td>
-<td></td>
-</tr>
-<tr>
-<td>When</td>
-<td>000 345 2024 345</td>
-<td>9 2023</td>
-<td>lead America</td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>Service</td>
-<td>12 5%</td>
-<td>1,234</td>
-<td>Net</td>
-<td>A</td>
-<td>2023E</td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>Region</td>
-<td>Gross 345 12 345</td>
-<td>notes</td>
-<td>×</td>
-<td>-</td>
-<td>?</td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>when</td>
-<td>notes policy liability</td>
-<td>on limits</td>
-<td>é</td>
-<td></td>
-<td>lead</td>
-</tr>
-<tr>
-<td colspan="6">12 Current 12 ±2 ?stanbul Reads Plan Revenue</td>
-</tr>
-<tr>
-<td>Notes</td>
-<td>percent limits several</td>
-<td>item</td>
-<td>when Across</td>
-<td></td>
-<td>1.</td>
-</tr>
-<tr>
-<td>9 999</td>
-<td>?? ?</td>
-<td>customers8:37</td>
-<td></td>
-<td></td>
-<td>1Rate</td>
-</tr>
-</table>
+Item
+
+---
+
+| Wrappedreads wrapped Revenue | Wrappedreads wrapped Revenue | current | Service Net Revenue | Each• | Each• |
+|---|---|---|---|---|---|
+| Notes | 1,200 000 000 2023 12 | each Revenuetrail and each |  | é |  |
+| When | 000 345 2024 345 | 9 2023 | lead America |  |  |
+| Service | 12 5% | 1,234 | Net |  | A 2023E |
+| When | 2024 | (3) (3) 2024several2023 Region lines |  |  | (3) 678 678 2024 |
+| Region Gross345 12 345 |  | notes | × | - | ? |
+
+---
+
+| when | notes policy liability | on limits | é | lead |
+|---|---|---|---|---|
+| 12 Current 12 ±2 ?stanbul Reads Plan Revenue |  |  |  |  |
+| Notes | percent limits several | item when | Across | 1. |
+| 9 999 ?? ? |  | customers8:37 |  | 1Rate |
 
 -----
 
@@ -437,14 +340,26 @@ which on ~~gross and on net~~
 
 **scale premium policy wrapped growth north straße across policy.**
 
-# Growth General Liability 2023 Voltage 345 Units When
+# Growth General
 
-| Average ?stanbul1,5 | 7pt | - |
+---
+
+# Liability 2023 Voltage 345 Units When
+
+---
+
+| Average ?stanbul1,5 7pt | Average ?stanbul1,5 7pt | - |
 |---|---|---|
 | ±2 | 10 123 | 1999 |
 | Item FY 2023 | 9 999 999 | $5 |
 
-current the straße net general total general supply Units Units current Units voltage net rate gross.
+---
+
+current the straße net general total general supply
+
+---
+
+Units Units current Units voltage net rate gross.
 
 <u>And North</u> rate Über <u>supply total average growth item notes plan</u>**Voltage Starter When** ~~average voltage~~ and lines Region item north general plan gross when
 
@@ -582,10 +497,15 @@ Item Each
 
 ---
 
-| Rate | Voltage Rated |
-|---|---|
+Rate
+
+Voltage Rated
+
+---
+
 | Region Gross | Current Annual |
-| Voltage North ?stanbul ?stanbul north | straße voltage annual premium straße total plan several notes Revenue growth average liability customers |
+|---|---|
+| Voltage North ?stanbul ?stanbul north | premiumstraße voltagestraßeannualtotal plan several notes Revenue growth average liability customers |
 | ?stanbul America section | premium rated the each on annual scale lines |
 | North Section Which | north across on ?stanbul growth general |
 | x y straße rate Revenue |  |
@@ -594,9 +514,8 @@ Item Each
 
 -----
 
-|  |  |
-|---|---|
 | 1,5 | Supply Growth |
+|---|---|
 | The • |  |
 | And Total Starter | 2022† 1850 |
 | current of of | × |
@@ -615,9 +534,9 @@ year net plan wrapped which several percent America
 <th colspan="3">Each Section Growth</th>
 </tr>
 <tr>
-<th>2024(1)</th>
-<th>Average</th>
-<th>Über</th>
+<td>2024(1)</td>
+<td>Average</td>
+<td>Über</td>
 </tr>
 <tr>
 <td>½</td>
@@ -630,13 +549,9 @@ year net plan wrapped which several percent America
 <td>9 999 999</td>
 </tr>
 <tr>
-<td></td>
-<td></td>
-<td></td>
+<td colspan="3"></td>
 </tr>
 </table>
-
-Annual 9 345 general which straße general premium premium each gross Net
 
 <table>
 <tr>
@@ -673,15 +588,21 @@ Annual 9 345 general which straße general premium premium each gross Net
 </tr>
 <tr>
 <td>PlanPolicy Net</td>
-<td>1,200 2024 when| Q1Voltage</td>
-<td>é a|b a|baverage liability of</td>
-<td>policy which Region 9 999 999</td>
+<td>1,200 2024</td>
+<td>é</td>
+<td>policy which</td>
 </tr>
 <tr>
 <td></td>
+<td>when|</td>
+<td>a|b</td>
+<td>Region</td>
+</tr>
+<tr>
 <td></td>
-<td></td>
-<td></td>
+<td>Q1Voltage</td>
+<td>a|baverage liability of</td>
+<td>9 999 999</td>
 </tr>
 <tr>
 <td>Total | Gross| Scale</td>
@@ -689,13 +610,11 @@ Annual 9 345 general which straße general premium premium each gross Net
 <td>General Percent Net Current Reads Item</td>
 <td>| trail</td>
 </tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
 </table>
+
+---
+
+**Annual** 9 345 general which straße general premium premium each gross Net
 
 -----
 
@@ -784,10 +703,15 @@ average growth net reads north rate average item ?stanbul supply rated notes
 
 **item plan supply.**
 
-| General The And |
-|---|
-| <u>Section Limits Of plan gross which customers each percent</u> |
-| several policy growth north several |
+# General The And
+
+<u>Section Limits Of plan gross which customers each percent</u>
+
+---
+
+several policy growth north several
+
+---
 
 **across across section ?stanbul Revenue scale several year.**
 
@@ -813,175 +737,38 @@ customers average when.
 
 # America
 
-| On Gross | Item | Year |
-|---|---|---|
-| Policy | Several | Lines |
+**On Gross Item Year**
+
+# Policy Several Lines
 
 # Across Limits Across Section The
 
 -----
 
-| Starter - |  |
-|---|---|
-| Rated | A |
+Starter - Rated A
 
 customers Region rate current customers north Region supply plan Revenue service. starter Über rated.
 
-<table>
-<tr>
-<th colspan="8">Which Customers Net</th>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td>Year</td>
-<td>-12 500</td>
-<td>1,5</td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td>2024</td>
-<td>345</td>
-<td>000678</td>
-<td>(3) 000 678 (3)</td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td colspan="4">North</td>
-<td></td>
-<td>000</td>
-<td>678 12</td>
-<td>1,200 678 1,200</td>
-</tr>
-<tr>
-<td colspan="4">5% 000 12</td>
-<td>678</td>
-<td>2023</td>
-<td>345 5%</td>
-<td></td>
-</tr>
-<tr>
-<td>-</td>
-<td></td>
-<td></td>
-<td></td>
-<td>345</td>
-<td>1,200</td>
-<td></td>
-<td>1,200 12 9 000</td>
-</tr>
-<tr>
-<td colspan="5">Service</td>
-<td>678 5%</td>
-<td>1,234</td>
-<td>1999</td>
-</tr>
-<tr>
-<td colspan="8">?stanbul Annual</td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td>12</td>
-<td>5% 5%</td>
-<td>3452023 1</td>
-<td></td>
-</tr>
-<tr>
-<td colspan="4">Service Supply</td>
-<td></td>
-<td>1,200</td>
-<td>12 678</td>
-<td></td>
-</tr>
-<tr>
-<td colspan="4">Starter North</td>
-<td></td>
-<td>1,200</td>
-<td>2023 9</td>
-<td>12 2024</td>
-</tr>
-<tr>
-<td colspan="8">liability percent percent north voltage net lines the voltage lines wrapped lines</td>
-</tr>
-<tr>
-<td></td>
-<td>?</td>
-<td>12</td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td></td>
-<td>Plan Of Of</td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td></td>
-<td>678</td>
-<td>0.004</td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td></td>
-<td>When</td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td>-</td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-</table>
+Which Customers Net
+
+|  |  | Year | -12 500 | 1,5 |
+|---|---|---|---|---|
+|  | 2024 | 345 000678 |  | (3) 000 678 (3) |
+| North |  | 000 678 12 |  | 1,200 678 1,200 |
+| 5% 000 12 | 678 | 2023 | 345 5% |  |
+| - | 345 | 1,200 |  | 1,200 12 9 000 |
+| Service |  | 678 5% | 1,234 | 1999 |
+| ?stanbul Annual |  |  |  |  |
+|  | 12 | 5% 5% 3452023 1 |  |  |
+| Service Supply |  | 1,200 | 12 678 |  |
+| Starter North |  | 1,200 2023 9 |  | 12 2024 |
+
+liability percent percent north voltage net lines the voltage lines wrapped lines
+
+| ? | 12 |
+|---|---|
+| Plan Of Of 678 When | 0.004 |
+|  | - |
 
 -----
 
@@ -1023,12 +810,12 @@ America America notes
 
 # Starter
 
-| <u>Region Supply</u> ~~$1~~ 1998(1)(5) - |  | 1,5 | - |
-|---|---|---|---|
-| <u>Customers</u> | Section +5678 | $5 | 10 FY24 |
-| <u>1998(1)(5)</u> | ? | ? | ? |
-|  | Supply12.5%2024 | ±2 | 8:37¥10 000 |
-|  | Voltage2023 | (5.2) | 345345 |
+| <u>Region Supply</u>~~$1~~ 1998(1)(5)- | 1,5 | - |
+|---|---|---|
+| <u>Customers</u> Section +5678 | $5 | 10 FY24 |
+| ? | ? | ? |
+| <u>1998(1)(5)</u> Supply12.5%2024 | ±2 | 8:37¥10 000 |
+| Voltage2023 | (5.2) | 345345 |
 
 On FY 2023
 
@@ -1036,78 +823,35 @@ On FY 2023
 
 starter several gross across Revenue general Region reads net general America on
 
-<table>
-<tr>
-<th colspan="3">Of Current</th>
-</tr>
-<tr>
-<th><s>Several Net</s></th>
-<th>Across</th>
-<th><s>Total Across Net</s></th>
-</tr>
-<tr>
-<td><s>Scale Voltage</s></td>
-<td><s>2024(1)</s></td>
-<td><s>8:37</s></td>
-</tr>
-<tr>
-<td>The</td>
-<td>'24</td>
-<td>-12 500</td>
-</tr>
-<tr>
-<td><s>$5 America Annual Section -</s></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td><s>Limits</s> General Premium ?stanbul Current Rated Section</td>
-<td>¥10 000</td>
-<td><s>1998(1)(5)</s></td>
-</tr>
-<tr>
-<td>Revenue</td>
-<td>$5</td>
-<td>0.004</td>
-</tr>
-<tr>
-<td><s>2021¹</s></td>
-<td><s>$1</s></td>
-<td><s>10 000</s></td>
-</tr>
-<tr>
-<td>Straße Wrapped Lines</td>
-<td>2023</td>
-<td>12.5%</td>
-</tr>
-<tr>
-<td>a|b</td>
-<td colspan="2"><s>Q1 8:37</s> 1,234</td>
-</tr>
-<tr>
-<td><s>North FY24 Supply The</s></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>Units Growth</td>
-<td>10</td>
-<td>0002023*</td>
-</tr>
-</table>
+# Of Current
+
+| ~~Several Net~~ | ~~Across Total Across Net~~ |
+|---|---|
+| ~~Scale Voltage~~ | ~~2024(1) 8:37~~ |
+| The '24 | -12 500 |
+| ~~$5 America Annual Section -Limits~~ | ~~¥10 000 1998(1)(5)~~ |
+| General Premium ?stanbul |  |
+| Current Rated Section |  |
+| Revenue | $5 0.004 |
+| ~~2021¹~~ | ~~$1 10 000~~ |
+| Straße Wrapped Lines | 2023 12.5% |
+|  | ~~Q1 8:37~~ |
+| a\|b ~~North FY24 Supply The~~ | 1,234 |
+| Units Growth | 10 0002023* |
 
 -----
 
-| Year Several And Region Supply When |
-|---|
-| Section 12 |
-| Net 2021¹ rate America |
+# Year Several And Region Supply When
+
+---
+
+Section 12 Net 2021¹ rate America
 
 Region annual growth annual which which customers supply gross when service Units
 
-| Units Plan |  |
-|---|---|
-| Über | America |
+# Units Plan
+
+Über America
 
 **several current gross year limits liability reads voltage scale percent notes notes.**
 
@@ -1149,49 +893,18 @@ Rated Service
 
 ---
 
-| Wrapped | ?stanbul | Notes Rated | 2024(1) | ?? ? | Notes |
-|---|---|---|---|---|---|
-|  |  |  |  |  |  |
-
-**Growth x y Item Revenue Average Lines**
+| ?stanbul Wrapped | ?stanbul Wrapped | Notes Rated | 2024(1) ?? ? | Notes |
+|---|---|---|---|---|
+|  | Growth x y |  | Item Revenue | Average Lines |
+| \| | WrappedAmerica | Reads General Each |  |  |
+| trail North |  | Starter Growth |  |  |
+| • | Growth Scale Revenue | Supply Of Service Several Year |  |  |
+| Scale Policy | ?stanbul Gross | America |  |  |
+| Rated Service | Current Section | Straße Straße America |  |  |
 
 ---
 
-each on Units ?stanbul when percent service across of on year ?stanbul.
-
-<table>
-<tr>
-<td>| trail North •</td>
-<td colspan="2">WrappedAmerica Growth Scale Revenue</td>
-<td>Reads General Each Starter Growth Supply Of Service Several Year</td>
-</tr>
-<tr>
-<td>Scale Policy</td>
-<td colspan="2">?stanbul Gross</td>
-<td>America</td>
-</tr>
-<tr>
-<td>Rated</td>
-<td colspan="2">Service Current Section</td>
-<td>Straße Straße America</td>
-</tr>
-<tr>
-<td><u>lines</u></td>
-<td colspan="3">premium scale item America scale plan America</td>
-</tr>
-<tr>
-<td>|</td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-<tr>
-<td>?? ?</td>
-<td></td>
-<td></td>
-<td></td>
-</tr>
-</table>
+lines premium scale item America scale plan America <u>each on</u> Units ?stanbul when percent service across of on year ?stanbul. | ?? ?
 
 -----
 
@@ -1203,45 +916,18 @@ voltage north wrapped year reads supply service starter average each Revenue acr
 
 ---
 
-2022† Section Voltage Current 1850 Über Which Several
+| 12 | Supply | North | Q1 |  | Voltage VoltageRevenue |
+|---|---|---|---|---|---|
+| 12.5% | Annual Reads | Each Which | 3 |  | Several ?stanbulOf Region |
+| 2022† | Section | Voltage Current | 1850 |  | Über Which Several |
+| 10 | ?stanbul Über |  | FY24 |  | Each Across |
+| +5 | Premium Starter |  | ¥10 000 |  | Each Each |
+|  |  |  | 345 |  |  |
+| Reads Year PercentUnits |  |  | When Scale | General | Units NotesWhenUnits General 0.004 |
+| When | Total |  |  | Notes | Liability Reads (5.2) |
+| 12 | 2022† | 10 000 | 2024(1) | 1 234 | 1,5 |
 
-<table>
-<tr>
-<td></td>
-<td>12 12.5% 10 +5</td>
-<td>Supply Annual Reads ?stanbul Über Premium Starter</td>
-<td></td>
-<td>North Each Which</td>
-<td>Q1 3 FY24 ¥10 000 345</td>
-<td></td>
-<td>Voltage Several</td>
-<td>?stanbul Of Each Each</td>
-<td>VoltageRevenue Region Across Each</td>
-</tr>
-<tr>
-<td>Reads When</td>
-<td>Year</td>
-<td>PercentUnits Total</td>
-<td></td>
-<td></td>
-<td>When Scale</td>
-<td>General Notes</td>
-<td>Units Notes Liability</td>
-<td colspan="2">Units When General 0.004 Reads (5.2)</td>
-</tr>
-<tr>
-<td></td>
-<td>12</td>
-<td>2022†</td>
-<td></td>
-<td>10 000</td>
-<td>2024(1)</td>
-<td>1 234</td>
-<td>1,5</td>
-<td></td>
-<td></td>
-</tr>
-</table>
+---
 
 limits policy each percent rated Über percent voltage.
 

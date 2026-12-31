@@ -6,7 +6,7 @@ registry, so a version is a Git tag, such as `v0.2.0`. [sample](sample) is a who
 ## What Blood doesn't do for you
 **It doesn't bring the native libraries.** bloodparse needs PDFium, Tesseract (with Leptonica) and resvg, all of them, also for
 documents that need no OCR. A Blood package can only name such libraries. It can't hold, download or build them. So get
-them once, from a checkout of the same version of this repository (Linux on x86-64 or macOS on
+them once, from a checkout of the same version of this repository (Linux on x86-64 or arm64, or macOS on
 Apple Silicon; needs CMake, a C++ compiler and Rust, and takes a few minutes):
 
 ```sh

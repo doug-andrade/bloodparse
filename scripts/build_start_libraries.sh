@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Makes the libraries in vendor/start/lib, for Linux. Programs built here are linked with them in place of the usual ones, so
 # that they start about a millisecond faster, which is a third of the time that a small Office file takes:
-# - libpdfium.a and libm.a load libpdfium.so and libm.so.6 when one of their functions is first called (start/late_library.S)
+# - libpdfium.a and libm.a load libpdfium.so and libm.so.6 when one of their functions is first called (start/late_library.S, or
+#   late_library_arm64.S)
 # - libtesseract.a and libstdc++.a prepare themselves when Tesseract is first used (start/tesseract_start.c)
 # - libstdc++.a and libgcc_s.a are in the program, and not files that the system loads
 # Needs GCC's libraries and binutils, which a C++ compiler brings.
@@ -22,7 +23,8 @@ to=$work/made/lib # moved to vendor/start when all of it is there
 mkdir -p "$to"
 cflags="-O2 -fPIC -Wall -Wextra -Werror"
 
-cp scripts/start/late_library.S "$work/jumps.S"
+case "$(uname -m)" in aarch64) jumps=late_library_arm64.S ;; *) jumps=late_library.S ;; esac
+cp "scripts/start/$jumps" "$work/jumps.S"
 nm -D --defined-only vendor/lib/libpdfium.so | awk '$2 == "T" && $3 ~ /^(FPDF|FORM_)/ { print "LATER 0, " $3 }' >>"$work/jumps.S"
 # functions that the C library has too, such as frexp, are taken from there
 libc() { nm -D --defined-only "$(gcc -print-file-name="$1")" | awk '$2 ~ /^[TWi]$/ && sub(/@@.*/, "", $3) { print $3 }' | LC_ALL=C sort -u; }

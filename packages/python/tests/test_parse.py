@@ -423,3 +423,11 @@ def test_ocria_nano_without_models(tmp_path, monkeypatch, sample_pdf):
     monkeypatch.setenv("LITEPARSE_MODEL_DIR", str(tmp_path))
     with pytest.raises(ParseError, match="ocria-nano models not found"):
         LiteParse(ocr_backend="ocria-nano", ocr_enabled=True, quiet=True).parse(sample_pdf)
+
+
+def test_the_old_way_to_find_tables(pdfs):
+    def read(**options):
+        parser = LiteParse(ocr_enabled=False, quiet=True, output_format="markdown", **options)
+        return parser.parse(pdfs.parent / "text_tables" / "borderless_tables.pdf").text
+
+    assert read() == read(old_tables=False) != read(old_tables=True)

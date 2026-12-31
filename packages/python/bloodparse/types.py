@@ -631,6 +631,8 @@ class LiteParseConfig:
     include_hidden_cells: bool = False
     #: What reads the text of PDFs: "auto", "pdfium" or "blood".
     pdf_reader: str = "auto"
+    #: Find tables as before 0.3.0, with the steps of LiteParse.
+    old_tables: bool = False
 
 
 class ParseError(Exception):

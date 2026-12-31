@@ -56,7 +56,7 @@ CONFIGS = [
 OWN_OPTIONS = {"svg_linked_pictures": "False", "svgLinkedPictures": False, "office_reader": "'auto'", "officeReader": "auto",
                "include_hidden_cells": "False", "includeHiddenCells": False,
                "pdf_reader": "'auto'", "pdfReader": "auto", "ocr_data": "'best'", "ocrData": "best",
-               "ocr_cache": "None"}
+               "ocr_cache": "None", "old_tables": "False", "oldTables": False}
 
 
 def camel(name):

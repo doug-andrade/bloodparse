@@ -1,0 +1,39 @@
+namespace bloodparse;
+
+priv fn sideways_name(text: str, x: f32) -> TextItem {
+    TextItem { text: text.clone(), x, y: 60.0, width: 8.0, height: 34.0, rotation: 270.0 }
+}
+
+priv fn plain_number_table(rows: Vec<Vec<str>>) -> NumberTable {
+    let cells: Vec<Vec<Cell>> = []
+    for r in 0..rows.len() {
+        let row: Vec<Cell> = []
+        for c in 0..rows[r].len() { row.push(Cell.sourced(rows[r][c].clone(), Rect { x: 50.0 + 40.0 * c.to_f32(), y: 100.0 + 14.0 * r.to_f32(), width: 20.0, height: 10.0 }, [])) }
+        cells.push(row)
+    }
+    NumberTable { block: PositionedBlock { block: plain_table_of(cells), bbox: .Some(Rect { x: 50.0, y: 100.0, width: 140.0, height: 14.0 * rows.len().to_f32() }) }, top: 100.0, words: [], items: Set.new() }
+}
+
+priv fn plain_table_of(cells: Vec<Vec<Cell>>) -> Block { .Table { header: .Some(cells[0].clone()), rows: cells[1..].to_vec() } }
+
+test "names set sideways above the columns make the header, with the lines of one name in order" {
+    let t = plain_number_table([["Tiny", "0.2", "4.9", "0.4"], ["Base", "1.2", "11.0", "0.5"]])
+    let left = add_turned_names(mut t, [sideways_name("Welsh", 138.0), sideways_name("Spoken", 92.0), sideways_name("Arabic", 102.0), sideways_name("Dutch", 176.0)].to_vec())
+    assert left.is_empty() && t.top == 60.0
+    assert cells_of_table([t.block.clone()]) == [["", "Spoken Arabic", "Welsh", "Dutch"], ["Tiny", "0.2", "4.9", "0.4"], ["Base", "1.2", "11.0", "0.5"]]
+}
+
+test "names set sideways go into the empty cells of a header" {
+    let t = plain_number_table([["Model", "", "", ""], ["Tiny", "0.2", "4.9", "0.4"], ["Base", "1.2", "11.0", "0.5"]])
+    let items = [sideways_name("Arabic", 96.0), sideways_name("Welsh", 136.0), sideways_name("Dutch", 176.0)].to_vec()
+    for it in mut items { it.y = 72.0 }
+    assert add_turned_names(mut t, items).is_empty()
+    assert cells_of_table([t.block.clone()])[0] == ["Model", "Arabic", "Welsh", "Dutch"]
+}
+
+test "the turned labels of a chart above a table are no names of its columns" {
+    let rows: Vec<Vec<str>> = [["Year", "2023", "2024", "2025"], ["Paid", "12", "14", "15"]]
+    let t = plain_number_table(rows)
+    let _ = add_turned_names(mut t, [sideways_name("Market risk", 84.0), sideways_name("Default risk", 106.0), sideways_name("Life risk", 136.0), sideways_name("Tax", 176.0)].to_vec())
+    assert cells_of_table([t.block.clone()]) == rows
+}

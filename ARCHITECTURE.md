@@ -230,6 +230,10 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | Tables with a line after every row, on the whole page | `ruled_rows.blood`, ours: the text between two lines is one row. It makes a grid that `closed_grids.blood` checks and writes |
 | Headings of tables of numbers | `table_headings.blood`, ours: after all tables are found it cuts the lines above the numbers into runs of words and gives each its columns, by one least cost |
 | Tables of text, read again as a whole | `whole_tables.blood`, ours: takes the region of a table that was found, with the lines and tables around it that belong to it, and looks for the rows and columns that cost least. It replaces what was found only where that is clearly better and no text gets lost |
+| Tables that none of these has found | `leftover_tables.blood`, ours: runs of lines with several parts are read with the least cost of `whole_tables.blood`, and what looks like running text, a list, an index or a chart is left out. LiteParse's steps for tables run only on what is left after that, on turned pages, and with `--old-tables` |
+| The last rows of our tables | `table_ends.blood`, ours: a row right below with a cell in each column, at the same edges, or a line that goes on with a sentence of the last row |
+| Drawn tables of whose text ours lack a good part | `take_better_grids` in `page_blocks.blood`: LiteParse's grid takes their place |
+| Column names set sideways | `turned_headers.blood`, ours: they go above their columns in the tables of our own finders, which read only level text |
 | Repairs to tables found either way | `table_cleanup.blood`, `table_split.blood`, `table_decorations.blood`, and of our own `table_joins.blood`, which joins cut tables and writes charts as text, `side_tables.blood`, which parts tables that stand side by side, and `table_repairs.blood`, which parts rows that share their cells and takes in names beside a table |
 | Running text that was taken for a table | `running_text.blood`, ours |
 | Links in cells | `cell_links.blood`, ours |

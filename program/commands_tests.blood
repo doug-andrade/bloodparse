@@ -152,6 +152,11 @@ test "help is a command, and the version belongs to the program" {
     assert usage_code([]) == 2
 }
 
+test "the old way to find tables" {
+    assert !parse_config([])?.old_tables && !batch_config([])?.old_tables
+    assert parse_config(["--old-tables"])?.old_tables && batch_config(["--old-tables"])?.old_tables
+}
+
 test "the limits come from the options, then from the environment" {
     assert usage_code(["parse", "a.pdf", "--timeout", "0", "--max-memory=900"]) == -1
     assert usage_code(["is-complex", "a.pdf", "--timeout", "0", "--max-memory=900"]) == -1

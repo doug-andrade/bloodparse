@@ -11,8 +11,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A document that takes longer than 5 minutes or more than 4 GB of memory is stopped, with an error that says so, and a batch goes on with
   the next file. Each page that OCR reads adds 60 seconds. `--timeout` and `--max-memory`, or `BLOODPARSE_TIMEOUT` and
   `BLOODPARSE_MAX_MEMORY`, set other limits, and 0 takes one away. The Python and Node packages have them too
+- bloodparse can be built on Linux on arm64, such as NVIDIA's Jetson and DGX Spark, and gives the same text, Markdown and JSON as
+  on x86-64. Only the last digit of a slanted text's angle, which `--extract-text-metadata` shows, depends on the C library, as it
+  does on x86-64. There is no download for it: [CONTRIBUTING.md](CONTRIBUTING.md#set-up) says how to build it
 
 ### Changed
+- Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
+  `--old-tables`, and `old_tables` or `oldTables` in the packages, brings back the tables of 0.2. A later version will drop it
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
 ### Fixed

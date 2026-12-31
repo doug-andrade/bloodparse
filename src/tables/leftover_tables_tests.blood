@@ -1,0 +1,277 @@
+/// Tests of our own, for tables of text that are found without LiteParse's steps. Characters are 5 points wide here.
+namespace bloodparse;
+
+/// The rows of the tables that are found in lines, as "a | b". Each line has its height and its pieces.
+priv fn leftover_rows(lines: [(f32, Vec<(str, f32)>)]) -> Vec<Vec<str>> {
+    let page = page_of(lines.to_vec().map { l => pieces_line(l.0, l.1) })
+    let found: Vec<NumberTable> = []
+    let _ = add_leftover_tables(mut found, page, number_pages(page.projected_lines, 612.0))
+    found.map { t => (plain_rows(t.block.block) ?? []).map { row => std.text.join(row_of_texts(row), " | ") } }
+}
+
+test "a table of text without lines is found, with a cell of two lines" {
+    assert leftover_rows([
+        (100.0, [("Name", 72.0), ("Office", 200.0), ("Town", 340.0)])
+        (118.0, [("Jo Smith", 72.0), ("President of", 200.0), ("Portland", 340.0)])
+        (130.0, [("the board", 200.0)])
+        (148.0, [("Al Jones", 72.0), ("Director", 200.0), ("San Mateo", 340.0)])
+        (166.0, [("Bo Lee", 72.0), ("Clerk", 200.0), ("Salem", 340.0)])
+    ]) == [["Name | Office | Town", "Jo Smith | President of the board | Portland", "Al Jones | Director | San Mateo", "Bo Lee | Clerk | Salem"]]
+}
+
+test "a table of two lines is found where it has three columns" {
+    assert leftover_rows([
+        (100.0, [("Year", 72.0), ("Approved", 200.0), ("Effective", 340.0)])
+        (114.0, [("Third", 72.0), ("November", 200.0), ("April", 340.0)])
+    ]) == [["Year | Approved | Effective", "Third | November | April"]]
+}
+
+test "running text in two columns is no table" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..8u64 {
+        lines.push((100.0 + 12.0 * i.to_f32(), [
+            ("the seller keeps parts ready for the buyer and", 60.0)
+            ("no other party may ask for them before the end", 320.0)
+        ]))
+    }
+    lines[3].1[0].0 = "of each month, which the buyer has to pay for"
+    assert leftover_rows(lines) == []
+}
+
+test "names with a colon and what they stand for are no table" {
+    assert leftover_rows([
+        (100.0, [("State:", 72.0), ("Texas", 200.0)])
+        (114.0, [("Kind of filing:", 72.0), ("New", 200.0)])
+        (128.0, [("Company:", 72.0), ("Monitor Life", 200.0)])
+        (142.0, [("Product:", 72.0), ("Group health", 200.0)])
+    ]) == []
+}
+
+test "the title of a table is cut off" {
+    assert leftover_rows([
+        (86.0, [("March", 72.0), ("Annals", 200.0), ("Page 11", 340.0)])
+        (100.0, [("Table 2. The people who hold an office in each of the towns", 72.0)])
+        (114.0, [("Name", 72.0), ("Office", 200.0), ("Town", 340.0)])
+        (128.0, [("Jo Smith", 72.0), ("President", 200.0), ("Portland", 340.0)])
+        (142.0, [("Al Jones", 72.0), ("Director", 200.0), ("San Mateo", 340.0)])
+    ]) == [["Name | Office | Town", "Jo Smith | President | Portland", "Al Jones | Director | San Mateo"]]
+}
+
+test "the numbers of the lines of a manuscript make no table" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..6u64 { lines.push((100.0 + 24.0 * i.to_f32(), [("the monkeys were awake while they were seen", 100.0), ("${453 + i}", 400.0)])) }
+    assert leftover_rows(lines) == []
+}
+
+test "the programmes of two days beside each other make no table" {
+    assert leftover_rows([
+        (100.0, [("12:16 Business News", 72.0), ("12:16 Business News", 300.0)])
+        (114.0, [("12:26 Sport", 72.0), ("12:26 Sport", 300.0)])
+        (128.0, [("12:34 Rural News", 72.0), ("12:40 Worldwatch", 300.0)])
+        (142.0, [("1:06 Afternoons with Jo", 72.0), ("1:06 Matinee", 300.0)])
+    ]) == []
+}
+
+test "lettered clauses make no table, but two parties that sign beside each other do" {
+    assert leftover_rows([
+        (100.0, [("a.", 72.0), ("Breach of the duty to keep secrets", 110.0)])
+        (114.0, [("b.", 72.0), ("Change of the purpose without consent", 110.0)])
+        (128.0, [("c.", 72.0), ("Failure to pay what was agreed", 110.0)])
+        (142.0, [("d.", 72.0), ("Any event outside of all control", 110.0)])
+    ]) == []
+    assert is_list_letter("VII.") && is_list_letter("a)") && !is_list_letter("Co.") && !is_list_letter("ab)")
+    assert leftover_rows([
+        (100.0, [("CORIO, INC.", 72.0), ("NORTHWIND, INC.", 300.0)])
+        (114.0, [("By:", 72.0), ("By:", 300.0)])
+        (128.0, [("Name:", 72.0), ("Name:", 300.0)])
+        (142.0, [("Title:", 72.0), ("Title:", 300.0)])
+    ]) == [["CORIO, INC. | NORTHWIND, INC.", "By: | By:", "Name: | Name:", "Title: | Title:"]]
+}
+
+test "the labels of a picture beside a column of text make no table" {
+    assert leftover_rows([
+        (100.0, [("k0", 72.0), ("the contacts are fixed so as to change the way they", 200.0)])
+        (112.0, [("k1", 72.0), ("point relative to the tip of the needle and the free", 200.0)])
+        (124.0, [("k2", 72.0), ("path of the carriers is a length that matters in this", 200.0)])
+        (136.0, [("k3", 72.0), ("problem since the way they turn is kept along all of", 200.0)])
+        (148.0, [("k4", 72.0), ("the surface and is bounded from below by the path in", 200.0)])
+        (160.0, [("k5", 72.0), ("the bulk of the same material as was shown before by", 200.0)])
+    ]) == []
+    assert has_formula("$-m_{0}$") && !has_formula("$1.0_{-0.2}$") && !has_formula("$75,000")
+}
+
+test "a register with pages, and the head of a page above a table" {
+    assert leftover_rows([
+        (100.0, [("Drying of hay in thin layers", 72.0), ("A", 300.0), ("S. 143/48", 340.0)])
+        (114.0, [("Heat pumps in stables", 72.0), ("A", 300.0), ("S. 113/23", 340.0)])
+        (128.0, [("Meeting of the society", 72.0), ("R", 300.0), ("S. 70", 340.0)])
+        (142.0, [("Dynamics of tyres", 72.0), ("A", 300.0), ("S. 101/106", 340.0)])
+    ]) == []
+    assert is_page_reference("p. 12") && is_page_reference("pp. 3-9") && !is_page_reference("p. m.") && !is_page_reference("12")
+}
+
+priv fn piece(x: f32, right: f32, mid: f32) -> TextPiece { TextPiece { x, right, mid, high: 10.0, words: [] } }
+
+test "columns of running text aren't read as a table, names beside long texts are" {
+    let columns: Vec<Vec<TextPiece>> = []
+    let names: Vec<Vec<TextPiece>> = []
+    for k in 0..8u64 {
+        let y = 12.0 * k.to_f32()
+        columns.push([piece(72.0, 280.0, y), piece(300.0, if k == 5 { 340.0 } else { 520.0 }, y)])
+        names.push(if k % 2 == 0 { [piece(72.0, 120.0, y), piece(200.0, 520.0, y)] } else { [piece(200.0, 520.0, y)] })
+    }
+    assert is_long_lines(columns, LineStretch { from: 0, to: 8, cuts: 0 }, 10.0)
+    assert !is_long_lines(names, LineStretch { from: 0, to: 8, cuts: 0 }, 10.0)
+}
+
+test "the middle of numbers in any order" {
+    assert median_of_all([]) == 0.0 && median_of_all([3.0]) == 3.0 && median_of_all([2.0, 1.0]) == 2.0
+    assert median_of_all([5.0, 1.0, 4.0, 1.0, 3.0, 9.0, 1.0]) == 3.0
+    assert median_of_all([1.0, 1.0, 1.0, 1.0]) == 1.0
+    assert median_of_all(Vec.from_fn(101) { k => ((k * 37) % 101).to_f32() }) == 50.0
+}
+
+priv fn small_word(x: f32, right: f32, top: f32, bottom: f32) -> PageWord { PageWord { x, right, top, bottom, space: 3.0, text: "x", is_value: false, is_bold: false, line: 0, span: 0, item: .None } }
+
+test "a small raised letter comes after its line" {
+    let words: Vec<PageWord> = [small_word(100.0, 110.0, 6.0, 12.0), small_word(80.0, 100.0, 9.0, 19.0), small_word(20.0, 78.0, 9.0, 19.0)]
+    assert with_raised_last(words, [[0], [2, 1]]) == [[2, 1, 0]]
+    // a small word above the start of a line stays above it
+    assert with_raised_last([small_word(20.0, 30.0, 6.0, 12.0), words[1].clone()], [[0], [1]]) == [[0], [1]]
+}
+
+test "two lists with marks beside each other are no table" {
+    let rows: Vec<Vec<Cell>> = []
+    let plain: Vec<Vec<Cell>> = []
+    let marks = ["©", "+", "<", "o", "="]
+    let rooms = ["hall", "kitchen", "cellar", "attic", "garage"]
+    for k in 0..5u64 {
+        let (left, right) = ("Paint on the ${rooms[k]}", "Tiles on the ${rooms[4 - k]}")
+        rows.push([Cell { text: marks[k].clone() }, Cell { text: left.clone() }, Cell { text: marks[4 - k].clone() }, Cell { text: right.clone() }])
+        plain.push([Cell { text: "${(k * 7) % 5 + 12} m" }, Cell { text: left }, Cell { text: "${(k * 13) % 7 + 34} m" }, Cell { text: right }])
+    }
+    assert is_other_text(rows, 4, 0.5)
+    assert !is_other_text(plain, 4, 0.5)
+}
+
+test "a row far below belongs to the table if it starts where the others do" {
+    let line: Vec<Vec<TextPiece>> = []
+    for y in [100.0f32, 114.0, 128.0, 180.0] { line.push([piece(72.0, 140.0, y), piece(200.0, 270.0, y), piece(330.0, 400.0, y)]) }
+    assert goes_on_below([], line, 0, 3, 10.0)
+    let other = line.clone()
+    other[3] = [piece(72.0, 140.0, 180.0), piece(215.0, 270.0, 180.0), piece(330.0, 400.0, 180.0)]
+    assert !goes_on_below([], other, 0, 3, 10.0)
+    assert line_stretches([], line, 10.0, []).len() == 1
+}
+
+test "a few high rows of a text are no table" {
+    let rows: Vec<Vec<Cell>> = []
+    for k in 0..4u64 { rows.push([Cell { text: "Every copy ${k * 7 % 4}" }, Cell { text: "published by" }, Cell { text: "the printer" }]) }
+    assert is_other_text(rows, 3, 2.0, 9)
+    assert !is_other_text(rows, 3, 2.0, 8)
+    assert !is_other_text(rows, 3, 1.5, 9)
+}
+
+test "the marks of a list at the end are no column" {
+    let rows: Vec<Vec<Cell>> = []
+    for name in ["How to take it", "Who should not", "What to look for"] { rows.push([Cell { text: name.clone() }, Cell { text: "•" }]) }
+    assert is_other_text(rows, 2, 0.5)
+    rows[1][1].text = "yes"
+    assert !is_other_text(rows, 2, 0.5)
+}
+
+test "a struck word in a cell is marked once" {
+    let lines: Vec<ProjectedLine> = []
+    for k in 0..4u64 { lines.push(line_with_spans([(["red", "green", "blue", "white"][k].clone(), 50.0), (["oak", "elm", "ash", "yew"][k].clone(), 200.0), (["north", "south", "east", "west"][k].clone(), 350.0)], 100.0 + k.to_f32() * 14.0, 10.0)) }
+    let page = page_of(lines.clone())
+    for l in lines { page.text_items.append_cloned(l.spans) }
+    page.text_items[4].strike = true
+    let text = render_blocks(blocks_of_page(page, BlockOptions {}), [])
+    assert text.contains("| green | ~~elm~~ | south |")
+}
+
+test "a column with the largest number there is doesn't stop the program" {
+    let lines: Vec<(f32, Vec<(str, f32)>)> = []
+    for i in 0..5u64 { lines.push((100.0 + 14.0 * i.to_f32(), [("18446744073709551615", 72.0), ("Name ${i}", 250.0), ("Town ${i}", 380.0)])) }
+    assert leftover_rows(lines).len() == 1
+}
+
+test "lists are no tables, whatever their marks" {
+    for marks in [["1)", "2)", "3)", "4)"], ["(i.)", "(ii.)", "(iii.)", "(iv.)"], ["(a).", "(b).", "(c).", "(d)."], ["9)", "10)", "11)", "12)"]] {
+        let lines: Vec<(f32, Vec<(str, f32)>)> = []
+        for i in 0..4u64 { lines.push((100.0 + 24.0 * i.to_f32(), [(marks[i].clone(), 72.0), ("By delivery of items or in writing", 120.0)])) }
+        assert leftover_rows(lines) == []
+    }
+}
+
+test "a list beside other text and one with marks on two levels are no tables" {
+    assert leftover_rows([
+        (100.0, [("•", 72.0), ("Commuting", 90.0), ("Account fees paid", 300.0)])
+        (114.0, [("•", 72.0), ("Licenses", 90.0), ("to a bank are not", 300.0)])
+        (128.0, [("•", 72.0), ("Fines", 90.0), ("part of this.", 300.0)])
+        (142.0, [("•", 72.0), ("Losses", 90.0), ("Club dues", 300.0)])
+    ]) == []
+    assert leftover_rows([
+        (100.0, [("(a)", 72.0), ("Either party may end this agreement", 160.0)])
+        (124.0, [("(i)", 110.0), ("Upon thirty days of notice", 160.0)])
+        (148.0, [("(ii)", 110.0), ("Upon sixty days of notice", 160.0)])
+        (172.0, [("(b)", 72.0), ("The seller may end it at once", 160.0)])
+    ]) == []
+}
+
+test "lines set further in below others are no second column of running text" {
+    let words = page_words([pieces_line(100.0, [("the text goes on", 72.0)])].to_vec(), 612.0)
+    for (second, is_text) in [(210.0f32, false), (420.0, true)] {
+        let lines: Vec<Vec<TextPiece>> = []
+        for k in 0..40u64 {
+            let p = if k % 2 == 0 { piece(190.0, 400.0, 6.0 * k.to_f32()) } else { piece(second, second + 180.0, 6.0 * k.to_f32()) }
+            p.words = [0, 1, 2, 3]
+            lines.push([p])
+        }
+        assert runs_in_columns(words, lines, LineStretch { from: 0, to: 40, cuts: 0 }, 10.0) == is_text
+    }
+}
+
+test "rows of many columns far apart are one table, with names set in the middle and one of two lines" {
+    assert leftover_rows([
+        (92.0, [("Patent", 375.0)])
+        (100.0, [("Filed", 65.0), ("Title", 160.0), ("Region", 264.0), ("Number", 375.0), ("Who", 480.0)])
+        (138.0, [("28-Apr", 60.0), ("Test of a device", 140.0), ("Japan", 260.0), ("2007-01", 370.0), ("Chen, Kim", 470.0)])
+        (176.0, [("24-Apr", 60.0), ("Line generator", 140.0), ("Spain", 260.0), ("2007-02", 370.0), ("Chuang, Lu", 470.0)])
+        (214.0, [("30-Oct", 60.0), ("Shift registers", 140.0), ("Japan", 260.0), ("2006-29", 370.0), ("Huang, Mu", 470.0)])
+    ]) == [["Filed | Title | Region | Patent Number | Who", "28-Apr | Test of a device | Japan | 2007-01 | Chen, Kim", "24-Apr | Line generator | Spain | 2007-02 | Chuang, Lu", "30-Oct | Shift registers | Japan | 2006-29 | Huang, Mu"]]
+}
+
+test "lines of two columns of set text stand apart, those of a table don't" {
+    let set: Vec<Vec<TextPiece>> = []
+    for k in 0..20u64 { set.push([piece(50.0, 300.0, 12.0 * k.to_f32()), piece(320.0, 570.0, 12.0 * k.to_f32())]) }
+    let all = LineStretch { from: 0, to: 20, cuts: 0 }
+    assert stand_apart(set, all, 310.0, 10.0) && !stand_apart(set, LineStretch { from: 0, to: 8, cuts: 0 }, 310.0, 10.0)
+    for k in 0..4u64 { set[3 * k].push(piece(305.0, 315.0, 36.0 * k.to_f32())) }
+    assert !stand_apart(set, all, 310.0, 10.0)
+    // shifted by a third of a line, with short texts
+    let shifted: Vec<Vec<TextPiece>> = []
+    for k in 0..25u64 {
+        shifted.push([piece(50.0, 90.0 + k.to_f32(), 12.0 * k.to_f32())])
+        shifted.push([piece(320.0, 360.0 + k.to_f32(), 12.0 * k.to_f32() + 4.0)])
+    }
+    assert stand_apart(shifted, LineStretch { from: 0, to: 50, cuts: 0 }, 310.0, 10.0)
+    let cells: Vec<Vec<TextPiece>> = []
+    for k in 0..20u64 { cells.push([piece(50.0, 90.0 + 3.0 * k.to_f32(), 12.0 * k.to_f32()), piece(320.0, 360.0, 12.0 * k.to_f32())]) }
+    assert !stand_apart(cells, all, 310.0, 10.0)
+}
+
+test "lines whose words are spread over the width of a text are no table" {
+    let line: Vec<(str, f32)> = [("Part one: The sea", 60.0), ("cable", 165.0), ("made", 210.0), ("of", 250.0), ("four", 280.0), ("pairs", 320.0)]
+    assert leftover_rows([(100.0, line.clone()), (110.0, [("between here and there;", 90.0)]), (148.0, line.clone()), (158.0, [("between there and here;", 90.0)])]) == []
+    // columns may have the same spaces
+    let words = [small_word(60.0, 145.0, 0.0, 10.0), small_word(165.0, 190.0, 0.0, 10.0), small_word(210.0, 235.0, 0.0, 10.0), small_word(255.0, 260.0, 0.0, 10.0)].to_vec()
+    let pieces: Vec<TextPiece> = []
+    for k in 0..4u64 { pieces.push(TextPiece { x: words[k].x, right: words[k].right, mid: 5.0, high: 10.0, words: [k] }) }
+    assert is_spread_text(words, pieces, 10.0)
+    words[2].text = "MADE"
+    assert !is_spread_text(words, pieces, 10.0)
+    words[2].text = "made"
+    for k in 1..4u64 { pieces[k].x += 15.0 * k.to_f32() * k.to_f32() }
+    assert !is_spread_text(words, pieces, 10.0)
+}

@@ -38,6 +38,12 @@ test("options", () => {
   assert.throws(() => new LiteParse({ onOcrPage: 3 }), /onOcrPage must be a function/);
 });
 
+test("the old way to find tables", async () => {
+  const read = async (options) => (await new LiteParse({ quiet: true, outputFormat: "markdown", ...options }).parse(fixture("text_tables/borderless_tables"))).text;
+  assert.equal(await read({}), await read({ oldTables: false }));
+  assert.notEqual(await read({}), await read({ oldTables: true }));
+});
+
 test("the reader of PDFs", async () => {
   assert.equal(new LiteParse().config.pdfReader, "auto");
   assert.throws(() => new LiteParse({ pdfReader: "mupdf" }), /^Error: invalid pdfReader: mupdf \(expected 'pdfium', 'auto', or 'blood'\)$/);

@@ -7,13 +7,15 @@ Rust bindings. They are for Linux on x86-64 with glibc 2.28 or later, or for mac
 the system it is made on. [docs/releasing.md](../docs/releasing.md) says how they are published.
 
 ```sh
-scripts/build_portable.sh    # makes ./bp in a container, for older systems too; on a Mac: scripts/build_release.sh
+scripts/build_portable.sh    # makes ./bp in a container, for older systems too; on arm64 or a Mac: scripts/build_release.sh
 scripts/build_packages.sh    # a wheel, two npm tarballs and an archive in packages/dist
 scripts/test_packages.sh     # installs them in new folders and runs their tests there
 ```
 
 For npm there is one package with the program for each system, `@bloodparse/linux-x64` and `@bloodparse/darwin-arm64`.
 `bloodparse` has the JavaScript and depends on both, and npm installs only the one that fits (`node/src/program.ts`).
+On Linux on arm64 the scripts build these packages too, but none is published, and `bloodparse` doesn't name
+`@bloodparse/linux-arm64`: give `npm install` both files.
 
 On a Mac, put `scripts/without_mac_fonts.sh` in front of the tests, which expect the measures of a system without its fonts.
 The programs in the packages are signed there by nobody (ad hoc), which
@@ -98,6 +100,7 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
 - `pdfReader` / `pdf_reader` is new: `auto` reads PDFs with bloodparse's own reader where it can, and PDFium
   does the rest. `blood` raises an error for a page or an option that needs PDFium. Pictures for OCR come from PDFium with
   each. The default is `auto`. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.
+- `oldTables` / `old_tables` is new, and will go again in a later version. It finds tables as before 0.3.0, with LiteParse's steps.
 - The command that comes with them is the program itself, so it has no `--config` in Node.
 - An option of the wrong type is refused in other words, and so is a number that isn't finite, such as `dpi` infinity,
   which LiteParse takes. JSON has no such numbers. `parsePages` in Node refuses them too.
