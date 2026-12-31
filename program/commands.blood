@@ -683,6 +683,8 @@ priv fn end_batch_file(files: [str], i: u64, failures: u64, messages: str) needs
     DrawGuard.next_place(std.bytes.of_str(place))
     // not `write_err_bytes`, which ends the program if nobody reads this any more
     if !messages.is_empty() { std.sys.Stdio.eprintln(messages) }
+    // the pages that were given up are of this file
+    DrawGuard.forget_undrawn()
     DrawGuard.reach_place()
 }
 
@@ -715,7 +717,6 @@ priv fn parse_batch_file(files: [str], i: u64, failures: u64, output: str, confi
             is_read = false
         }
     }
-    DrawGuard.forget_undrawn()
     is_read
 }
 
