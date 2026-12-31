@@ -9,7 +9,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `bloodparse mcp FOLDER...`, a [server for AI agents](docs/usage.md#for-ai-agents-an-mcp-server) by the Model Context Protocol. An agent can list,
   read and search the documents in the folders that you name, one by one or all at once, and look at their pages, but reach no other file. It works over stdin and stdout
 - A warning for each page of a scan that the built-in OCR was unsure of, so that many words may be wrong, and for one that shows
-  writing of which OCR could read hardly anything
+  writing of which OCR could read hardly anything. Old scans with many such pages take about 2% longer for it
 - A document that takes longer than 5 minutes or more than 4 GB of memory is stopped, with an error that says so, and a batch goes on with
   the next file. Each page that OCR reads adds 60 seconds. `--timeout` and `--max-memory`, or `BLOODPARSE_TIMEOUT` and
   `BLOODPARSE_MAX_MEMORY`, set other limits, and 0 takes one away. The Python and Node packages have them too
