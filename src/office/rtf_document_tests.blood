@@ -1,0 +1,105 @@
+/// Small RTF files made up here.
+namespace bloodparse;
+
+priv fn read_as(d: str, options: OfficeOptions) -> str {
+    match (try read_office(std.bytes.of_str(d), options)) {
+        .Ok(r) => r.pages[0].content.clone()
+        .Err(e) => "error: ${e.message()}"
+    }
+}
+
+/// A file with this text, as Markdown.
+priv fn rtf_text(body: str) -> str {
+    let fonts = r"{\fonttbl{\f0\fnil\fcharset0 Arial;}{\f1\fcharset204{\*\fname Arial;}Arial Cyr;}{\f2\ftech\fcharset2 Symbol;}{\f3\fcharset128 Mincho;}}"
+    let styles = r"{\stylesheet{\ql\f0 Normal;}{\s1\sbasedon0\outlinelevel0\b {\*\keycode x}heading 1;}{\*\cs2 Strong;}{\s3\b Loud;}}"
+    read_as("{\\rtf1\\ansi\\ansicpg1252\\deff0$fonts$styles$body}", OfficeOptions {})
+}
+
+test "text of an RTF file with its looks" {
+    assert rtf_text(r"\pard\plain\s1 Title\par\pard\plain a \b b\b0  {\i c} \strike d\strike0\par") == "# Title\n\na **b** *c* ~~d~~\n"
+    assert rtf_text(r"x{\super 2}{\sub 3}{\v secret} y\line z\par") == "x<sup>2</sup><sub>3</sub> y  \nz\n"
+    // line ends of the file are none of the text, and one after a backslash ends a paragraph
+    assert rtf_text("a\nb\r\nc\\\nd") == "abc\n\nd\n"
+    assert rtf_text(r"{\deleted gone }left \{\}\\ <b>\~x\_y\par") == "left {}\\\\ \\<b>\u{A0}x-y\n"
+    // what a group says ends with it, and \plain ends all
+    assert rtf_text(r"{\b a}{\i b {\b c}} d {\b e\plain f}") == "**a***b* ***c*** d **e**f\n"
+}
+
+test "letters of an RTF file in all the ways to write them" {
+    assert rtf_text(r"\'e9 {\f1\'e9} {\f2\'62b} \u8364? \uc0\u8364 \uc2\u8364\'80\'81 \u-10179??\u-8704??.") == "é й ββ € €€ 😀.\n"
+    assert rtf_text(r"\ldblquote a\rdblquote  \emdash  \bullet") == "“a” — •\n"
+    assert rtf_text(r"{\upr{ansi ?}{\*\ud{uni \u269\'63}}}") == "uni č\n"
+    // what LibreOffice has to read, only where such text is
+    assert rtf_text(r"{\f3 plain}") == "plain\n"
+    assert rtf_text(r"{\f3\'82\'a0}") == "error: the RTF file has text in an old encoding (932) that isn't supported"
+    // halves of characters without the other
+    assert rtf_text(r"a\u-10179?b\u-8704?c") == "abc\n"
+}
+
+test "tables of an RTF file" {
+    let row = r"\trowd\cellx1000\cellx2000 "
+    assert rtf_text(r"before\par ROW\pard\intbl a\cell b\par c\cell\row ROW\intbl d\cell\cell\row\pard after\par".replace("ROW", row))
+        == "before\n\n| a | b<br>c |\n|---|---|\n| d |  |\n\nafter\n"
+    // cells over several columns and rows, a row that starts further to the right, and edges that are almost the same
+    assert rtf_text(r"\trowd\cellx2010 wide\cell\row\trowd\clvmgf\cellx1000\cellx2000 a\cell b\cell\row\trowd\clvmrg\cellx1000\cellx2000\cell c\cell\row\trowd\trleft1000\cellx2000 d\cell\row")
+        == "| wide |  |\n|---|---|\n| a | b |\n|  | c |\n|  | d |\n"
+    // Word says what a row is like again at its end
+    assert rtf_text(r"\pard\intbl a\cell b\cell{\trowd\cellx1000\cellx2000\row}\pard x") == "| a | b |\n|---|---|\n\nx\n"
+    assert rtf_text(r"\trowd\cellx1000\cellx2000\pard\intbl a\cell\pard\intbl\itap2 i\nestcell j\nestcell{\*\nesttableprops\trowd\cellx300\cellx600\nestrow}{\nonesttables\par}\pard\intbl b\cell\row") == "| a | i \\| j<br>b |\n|---|---|\n"
+    // the row within says where it starts too
+    assert rtf_text(r"\trowd\trleft-108\cellx1000\cellx2000\pard\intbl a\cell b\cell\row\trowd\trleft-108\cellx1000\cellx2000\pard\intbl\itap2 in\nestcell{\*\nesttableprops\trowd\trleft0\cellx300\nestrow}\pard\intbl c\cell d\cell\row") == "| a | b |\n|---|---|\n| in<br>c | d |\n"
+    // a cell and a row without an end
+    assert rtf_text(r"\trowd\cellx1000\cellx2000\intbl a\cell b") == "| a | b |\n|---|---|\n"
+}
+
+test "lists of an RTF file" {
+    let lists = r"{\*\listtable{\list{\listlevel\levelnfc0\levelstartat3{\leveltext\'02\'00.;}{\levelnumbers\'01;}}{\listlevel\levelnfc23{\leveltext\'01\u8226 ?;}{\levelnumbers;}}{\listname x;}\listid-7}}{\*\listoverridetable{\listoverride\listid-7\listoverridecount0\ls1}{\listoverride\listid-7\listoverridecount1{\lfolevel\listoverridestartat\levelstartat9}\ls2}}"
+    assert rtf_text(r"LISTS\pard\ls1 a\par\ls1\ilvl1 b\par\pard\ls1 c\par\pard\ls2 d\par\pard e\par".replace("LISTS", lists)) == "3. a\n   - b\n4. c\n9. d\n\ne\n"
+    // older files only have the number or bullet as text
+    assert rtf_text(r"{\pntext\f0 1.\tab}{\*\pn\pnlvlbody\pndec{\pntxta .}}a\par{\pntext\f0 2.\tab}b\par\pard{\pntext\f2\'b7\tab}c\par d\par") == "1. a\n2. b\n- c\n\nd\n"
+    // others type it, and say the level only by how far from the edge the text is
+    let typed = r"{\pard\li360\fi-360 \bullet \tx360\tab one\par}{\pard\li720\fi-360 \endash \tx360\tab two\par}{\pard\li360\fi-360 \bullet \tx360\tab three\par}{\pard\li0\fi0 text\par}{\pard\li360\fi-360 a)\tx360\tab four\par}{\pard e.g.\tab no\par}{\pard\li360\fi-360 Word\tab no\par}{\pard\li360\fi-360 7.\tab\par}"
+    assert rtf_text(typed) == "- one\n  - two\n- three\n\ntext\n\n- a) four\n\ne.g.\tno\n\nWord\tno\n\n7\\.\n"
+}
+
+test "links, notes, comments and what lies beside the text of an RTF file" {
+    assert rtf_text(r"{\field{\*\fldinst{HYPERLINK Qhttps://a.b/cQ}}{\fldrslt{\ul here}}} {\field{\*\fldinst HYPERLINK Q#thereQ}{\fldrslt there}}".replace("Q", "\"")) == "[here](https://a.b/c) there\n"
+    // old files leave out the quotes, and a button shows what stands after the name of its macro
+    assert rtf_text(r"{\field{\*\fldinst HYPERLINK http://a.com }{\fldrslt b}} {\field{\*\fldinst HYPERLINK \ldblquote http://a.com/c\rdblquote}{\fldrslt c}} {\field{\*\fldinst MACROBUTTON NoMacro [Click here]}{\fldrslt }}") == "[b](http://a.com) [c](http://a.com/c) [Click here]\n"
+    assert rtf_text(r"a{\footnote \chftn  one\par two} b{\footnote\ftnalt end}.\par") == "a[^1] b[^i].\n\n[^1]: one\n\n    two\n\n[^i]: end\n"
+    assert rtf_text(r"{\*\atrfstart 5}words{\*\atrfend 5}{\*\atnid x}{\*\atnauthor Me}\chatn{\*\annotation{\*\atnref 5}{\*\atndate 1}Why?} end") == "words end\n\n- Comment on \"words\" by Me: Why?\n"
+    assert rtf_text(r"{\header Contract\tab {\field{\*\fldinst PAGE}{\fldrslt 1}}}{\headerl not shown}{\footer\chpgn}text\par\sect{\header Contract\par}more") == "Contract\n\ntext\n\nmore\n"
+    assert rtf_text(r"\facingp{\header odd}{\headerl even}{\footer foot}{\footerl other foot}text\par") == "odd\n\neven\n\ntext\n\nfoot\n\nother foot\n"
+    assert rtf_text(r"a{\pict{\*\picprop{\sp{\sn wzDescription}{\sv A cat}}}\pngblip 89504e47}{\*\shppict{\pict\pngblip 00}}{\nonshppict{\pict\wmetafile8 00}}b") == "ab\n\n*Picture: A cat*\n\n*Picture*\n"
+    assert rtf_text(r"a{\shp{\*\shpinst\shpleft1{\sp{\sn shapeType}{\sv 202}}{\shptxt boxed\par}}{\shprslt boxed}}b\par") == "ab\n\nboxed\n"
+    // for programs that don't know shapes, the text is there once more in a drawing of the old kind
+    let old = r"{\*\do\dobxcolumn\dptxbx{\dptxbxtext boxed\par}\dpx1}"
+    assert rtf_text("${r"a{\shp{\*\shpinst{\shptxt boxed\par}}{\shprslt"}$old}}b\\par") == "ab\n\nboxed\n" && rtf_text("a${old}b\\par") == "ab\n\nboxed\n"
+    assert rtf_text(r"{\field{\*\fldinst{FORMCHECKBOX{\*\formfield{\fftype1\ffres25\ffdefres1}}}}{\fldrslt}} yes") == "☒ yes\n"
+    assert rtf_text(r"{\field{\*\fldinst EQ \\* jc2 \\o\\ad(\\s\\up 9(up),down)}{\fldrslt}}") == "(up)down\n"
+    assert rtf_text(r"{\object\objemb{\*\objdata 0102{}}{\result{shown}}}{\*\unknown gone}{\info{\title gone}}{\xe gone}") == "shown\n"
+}
+
+test "equations of an RTF file" {
+    assert rtf_text(r"{\mmath{\*\moMath{\mf{\mfPr{\mctrlPr\f0}}{\mnum{\mr\mscr0\msty2 a+1}}{\mden{\mr b}}}{\md{\mdPr{\mbegChr [}{\mendChr ]}}{\me{\mr x}}}}{\mmathPict{\pict 00}}}") == "$\\frac{a+1}{b}[x]$\n"
+}
+
+test "RTF files of LibreOffice say looks only in their styles" {
+    let body = r"\pard\s3 loud {\b0 not}\par\pard\plain{\dbch\ab\dbch\u26085 ?}{\loch x}"
+    assert rtf_text(body) == "loud not\n\n**日**x\n"
+    assert rtf_text(r"{\*\generator LibreOffice/24.2}BODY".replace("BODY", body)) == "**loud** not\n\n**日**x\n"
+}
+
+test "damaged RTF files" {
+    let whole = "{\\rtf1 a{\\b b}\\par}"
+    for i in 5..whole.len() { assert read_as(whole[0..i], OfficeOptions {}) == "error: the RTF file ends too early" }
+    // the document ends with its group
+    assert read_as("$whole{\\b c}", OfficeOptions {}) == "a**b**\n"
+    assert read_as("{\\rtf1 a\\bin99999999999999999999 b}", OfficeOptions {}) == "error: the RTF file is damaged"
+    assert read_as("{\\rtf1 {\\pict\\bin3 }}}}a}", OfficeOptions { images: false }) == "a\n"
+    assert read_as("{\\rtf1 ${std.text.repeat("{", 30000)}", OfficeOptions {}) == "error: the RTF file is damaged"
+    // words that belong elsewhere
+    for word in ["\\row", "\\cell", "\\nestrow", "\\nestcell", "{\\sv x}", "{\\shptxt x}", "{\\fldrslt}", "{\\lfolevel\\listoverridestartat}", "{\\*\\ud}", "\\u", "\\ls-1", "\\f-99", "{\\*\\listtable{\\list{\\lfolevel\\listoverridestartat}}}"] {
+        assert rtf_text("$word z").contains("z")
+    }
+}

@@ -160,6 +160,9 @@ test "what is kept serves one page at a time and is closed" {
             for n in c.pages { read += n }
             assert read == 20 && c.pages.len() <= workers && c.closed.len() == c.pages.len() && c.mistakes == 0
         }
+        // more tasks than cores would only take memory
+        let cores = std.tasks.Tasks.width()
+        assert count_kept(cores + 3, .None).pages.len() <= cores
         // also when a page can't be rendered while others are read
         for sent in 0..12u64 {
             let c = count_kept(4, .Some(sent))
@@ -174,6 +177,8 @@ priv struct Reading { done: u64 = 0, now: u64 = 0, most: u64 = 0, room: bool = t
 
 /// Takes 20 ms a page.
 layer OcrEngine.Slow(move reading: std.sync.Shared<std.sync.Mutex<Reading>>): OcrEngine needs { std.tasks.Tasks } {
+    // so that the tests don't depend on the number of cores
+    fn waits_elsewhere() -> bool { true }
     fn recognize(_image: OcrPixels, _options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
         std.sync.Shared.with_mutex<Reading, ()>(reading, |mut r: Reading| {
             r.now += 1

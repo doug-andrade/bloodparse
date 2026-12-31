@@ -45,11 +45,17 @@ _engines: "weakref.WeakSet[Engine]" = weakref.WeakSet()
 class Engine:
     """One running program, which holds to ``config``. Not for use by two threads at once."""
 
-    def __init__(self, config: Dict[str, Any]):
+    def __init__(self, config: Dict[str, Any], has_deadline: bool = False):
+        """``has_deadline`` is whether the caller ends what takes too long, in
+        place of the program's own limit on time.
+        """
         # Its messages go where those of Python go. Without buffers, a process
         # that is forked in the middle of a request has nothing left to write.
         self._process = subprocess.Popen(
-            [PROGRAM, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0
+            [PROGRAM, "serve", *(["--timeout=0"] if has_deadline else [])],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
         )
         _engines.add(self)
         self._forked = False

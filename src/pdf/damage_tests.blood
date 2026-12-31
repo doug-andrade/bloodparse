@@ -9,13 +9,14 @@ priv const HELVETICA: str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica
 /// Four pages, each before its contents: the font is object 3, the pages 4, 6, 8 and 10.
 priv fn four_pages() -> Vec<u8> { four_pages_of("/F1 3 0 R", [stream_of(line_of(1)), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]) }
 
-/// The same with `fonts` for each page, and `contents` in place of the made-up text.
+/// The same with `fonts` for each page, and `contents` in place of the made-up text. More than four are streams that no page uses.
 priv fn four_pages_of(fonts: str, contents: [str]) -> Vec<u8> {
     let objects: Vec<str> = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R] /Count 4 >>", HELVETICA.clone()]
     for n in 1..5 {
         objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << $fonts >> >> /Contents ${n * 2 + 3} 0 R >>")
         objects.push(contents[n - 1].clone())
     }
+    for more in contents[4..] { objects.push(more.clone()) }
     pdf_of(objects)
 }
 
@@ -445,5 +446,131 @@ test "with few pages asked for, their damage is still found" {
         }
         assert !parse_bytes(data, LiteParseConfig { quiet: true, ocr_enabled: false, max_pages: 2 })?.warnings.is_empty()
         assert parse_bytes(data, LiteParseConfig { quiet: true, ocr_enabled: false, max_pages: 1 })?.warnings.is_empty()
+    }
+}
+
+/// Whether page 1 of `data` is proven sound by what it uses. Without `with_tags`, tags don't matter.
+priv fn is_first_page_sound(data: [u8], with_tags: bool) -> bool needs { std.sys.Fs } {
+    let .Ok(.Some(f)) = (try OwnFile.open(.Bytes(data), LiteParseConfig {})) else { return false }
+    f.has_sound_pages(.Bytes(data), .None, 1, with_tags) is .Sound
+}
+
+test "what one page uses is enough to know that it is sound" {
+    provide { std.sys.Host } {
+        let sound = four_pages()
+        assert is_first_page_sound(sound, true)
+        // what is damaged belongs to another page
+        assert is_first_page_sound(with_change(sound, "Page number 2", "Page \u{0}umber 2"), true)
+        assert is_first_page_sound(wiped_at(sound, "(Page number 3", 40), true)
+        assert is_first_page_sound(four_pages_of("/F1 3 0 R", [stream_of(line_of(1)), NOISE.clone(), stream_of(line_of(3)), stream_of(line_of(4))]), true)
+        // space at the end
+        for end in ["", "\n", "\r\n \n"] {
+            let data = sound.clone()
+            data.push_bytes(std.bytes.of_str(end))
+            assert is_first_page_sound(data, true)
+        }
+    }
+}
+
+test "damage to anything that a page uses is a reason to go through the whole file" {
+    provide { std.sys.Host } {
+        let sound = four_pages()
+        // its font, its own object, its contents, the list of pages, the catalog, and the table of contents
+        for mark in ["3 0 obj", "/BaseFont", "4 0 obj", "/MediaBox", "5 0 obj", "(Page number 1", "2 0 obj", "/Kids", "/Catalog", "xref", "trailer", "startxref"] {
+            let hurt = wiped_at(sound, mark, 64)
+            assert "$mark ${is_first_page_sound(hurt, false)}" == "$mark false"
+        }
+        // a packed stream that doesn't unpack, and one whose length is wrong
+        assert !is_first_page_sound(four_pages_of("/F1 3 0 R", [NOISE.clone(), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]), false)
+        assert !is_first_page_sound(with_change(sound, "/Length 6", "/Length 5"), false)
+        // an object that the table doesn't have
+        assert !is_first_page_sound(four_pages_of("/F1 3 0 R /F2 99 0 R", [stream_of(line_of(1)), stream_of(line_of(2)), stream_of(line_of(3)), stream_of(line_of(4))]), false)
+        // cut off, with something behind the end, and with a change that wasn't saved to its end
+        assert !is_first_page_sound(cut_before(sound, "11 0 obj"), false) && !is_first_page_sound(cut_before(sound, "%%EOF"), false)
+        let changed = with_saved_change(sound, [(5, stream_of("BT /F1 12 Tf 72 700 Td (Newer words) Tj ET"))])
+        assert is_first_page_sound(changed, false) && !is_first_page_sound(cut_before(changed, "(Newer"), false)
+        for end in ["\n42", "\n<html>Thanks</html>\n"] {
+            let data = sound.clone()
+            data.push_bytes(std.bytes.of_str(end))
+            assert !is_first_page_sound(data, false)
+        }
+    }
+}
+
+test "of a large file only what the asked pages use is held" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown, Resvg } {
+        // what isn't held starts behind the first 8 KB
+        let more = std.text.repeat("0 0 m ", 2000)
+        let contents: Vec<str> = []
+        for n in 1..4 { contents.push(stream_of("${line_of(n)} $more")) }
+        // too much for our reader
+        contents.push(stream_of("${line_of(4)} ${std.text.repeat("0 0 m ", 200_000)}"))
+        contents.push(stream_of(std.text.repeat("large ", 1_500_000)))
+        // the last streams of a file are held if they aren't that large
+        for _ in 0..2 { contents.push(stream_of(std.text.repeat("small ", 1000))) }
+        let objects = four_pages_of("/F1 3 0 R", contents)
+        let dir = std.r#test.TempDir.keep(std.r#test.TempDir.with_prefix("bloodparse")?)
+        let path = std.path.join(dir, "large.pdf")
+        for (hurts, asked, found, has_warning) in [
+            ("", "2", "sound", false), ("", "1-3", "sound", false), ("(Page number 3", "1-2", "sound", false), ("(Page number 2", "1-2", "odd", true)
+            ("0 0 595 842", "1", "odd", true), ("", "3-4", "heavy", false), ("(Page number 4", "3-4", "heavy", true), ("(Page number 2", "3-4", "heavy", false)
+        ] {
+            let data = if hurts.is_empty() { objects.clone() } else { wiped_at(objects, hurts, 64) }
+            std.sys.Fs.write(path, data)?
+            let config = LiteParseConfig { quiet: true, ocr_enabled: false, target_pages: .Some(asked.clone()) }
+            let what = "odd"
+            if (try OwnFile.open(.File(path.clone()), config, MOST_OBJECT_BYTES, true)) is .Ok(.Some(f)) {
+                assert f.held_len() < 100_000
+                match f.has_sound_pages(.File(path.clone()), target_pages(config)?, config.max_pages, false) {
+                    .Sound => what = "sound"
+                    .Heavy(_) => what = "heavy"
+                    .Odd => {}
+                }
+                assert f.held_len() < 100_000
+            }
+            assert "$hurts $asked $what" == "$hurts $asked $found"
+            let r = parse_file(path, config)?
+            assert pages_read(r) == pages_read(parse_bytes(data, config)?) && r.warnings.is_empty() != has_warning
+        }
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "a link that is lost and a picture without its end are damage too" {
+    provide { std.sys.Host } {
+        let picture = "<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 64 >>\nstream\n${std.text.repeat("x", 64)}\nendstream"
+        let objects: Vec<str> = [
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /X 6 0 R >> >> /Contents 4 0 R /Annots [5 0 R] >>"
+            stream_of("q 100 0 0 100 0 0 cm /X Do Q"), "<< /Type /Annot /Subtype /Link /Rect [0 0 100 100] /P 3 0 R >>", picture, "(the last)"
+        ]
+        let sound = pdf_of(objects)
+        assert is_first_page_sound(sound, false)
+        assert !is_first_page_sound(wiped_at(sound, "5 0 obj", 30), false)
+        // the end of the picture, and the start of the object behind it
+        assert !is_first_page_sound(wiped_at(sound, "xxxx\nendstream", 24), false)
+    }
+}
+
+test "tags matter only where they are read" {
+    provide { std.sys.Host } {
+        let objects: Vec<str> = [
+            "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 5 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << >> /Contents 4 0 R /StructParents 0 >>", stream_of("/H1 << /MCID 0 >> BDC EMC")
+            "<< /Type /StructTreeRoot /K [6 0 R] /ParentTree 7 0 R >>", "<< /Type /StructElem /S /H1 /P 5 0 R /Pg 3 0 R /K 0 >>", "<< /Nums [0 [6 0 R]] >>"
+        ]
+        let sound = pdf_of(objects)
+        let hurt = wiped_at(sound, "6 0 obj", 64)
+        assert is_first_page_sound(sound, true) && is_first_page_sound(hurt, false) && !is_first_page_sound(hurt, true)
+    }
+}
+
+test "a page whose text the table has as free is rescued if there is more damage" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let sound = four_pages()
+        let place = std.bytes.find(sound, 0, sound.len(), b"\n5 0 obj") + 1
+        let freed = with_change(sound, "${padded(place, 10)} 00000 n", "${padded(place, 10)} 00000 f")
+        let r = parse_bytes(wiped_at(freed, "9 0 obj", 64), LiteParseConfig { quiet: true, ocr_enabled: false, target_pages: .Some("1") })?
+        assert r.pages.len() == 1 && r.pages[0].text.contains("Page number 1")
     }
 }

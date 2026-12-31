@@ -11,7 +11,7 @@ if [ "${1:-}" = --libraries ]; then
   libraries=$(cd "$2" && pwd)
 fi
 cd "$(dirname "$0")/.."
-BLOOD=0.0.26
+BLOOD=0.0.28
 export PATH="$HOME/.blood/bin:$PATH"
 mkdir -p vendor
 if [ -z "$libraries" ] && [ "$(blood --version 2>/dev/null | awk '{print $2}')" != "$BLOOD" ]; then

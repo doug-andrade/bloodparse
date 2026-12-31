@@ -10,6 +10,8 @@ pub shareable service PageDrawing {
     fn begins(_page: u64) {}
     /// After `begins`, also when drawing failed.
     fn ends() {}
+    /// Told before a table model reads that many pages, which can take long too.
+    fn finds_tables(_pages: u64) {}
 }
 
 /// Every page is drawn.

@@ -142,3 +142,21 @@ test "the pages that OCR couldn't read are named" {
         assert doubtful_pages(pages, outcomes).is_empty()
     }
 }
+
+test "pages with the same picture are all named" {
+    let same = SamePictures {}
+    let outcomes: Vec<PageOcrOutcome> = []
+    for n in 1u64..=3 {
+        let page = OcrPage { outcome: PageOcrOutcome { page_number: n, dpi: 150.0 }, image: sheet(230), options: OcrOptions { language: "eng", dpi: 150.0 } }
+        if same.is_new(page) { outcomes.push(PageOcrOutcome { page_number: n, dpi: 150.0, looks_written: true }) }
+    }
+    assert outcomes.len() == 1
+    same.add_copies(mut outcomes)
+    assert outcomes.map { o => o.looks_written } == [true, true, true]
+}
+
+test "readings that were kept give the same warnings" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.Blind } {
+        provide { OcrEngine.Cached("/a", .Tesseract("/data"), true) } { assert OcrEngine.has_tested_confidence() }
+    }
+}

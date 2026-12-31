@@ -293,7 +293,7 @@ def badge(label, value, color):
 
 BADGES = {
     "version": ("version", None, RED),
-    "blood": ("written in", "Blood 0.0.26", RED),
+    "blood": ("written in", "Blood 0.0.28", RED),
     "reads": ("reads", "PDF | scans | Office", RED),
     "systems": ("runs on", "Linux x64 | macOS arm64", RULE),
     "agents": ("AI agents", "skill included", RULE),

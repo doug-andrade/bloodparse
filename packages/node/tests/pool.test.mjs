@@ -111,6 +111,25 @@ const WITHOUT_DESCRIPTORS = `
   assert.ok((await pooled.parse(sample)).text.length > 0);
   await pooled.close();`;
 
+test("the program's own limits are errors of the document", async (t) => {
+  const { options, scan } = await neverAnswers(t);
+  process.env.BLOODPARSE_TIMEOUT = "1";
+  t.after(() => delete process.env.BLOODPARSE_TIMEOUT);
+  const pooled = pool(t, { ...options, ocrEnabled: true, poolSize: 1 });
+  await assert.rejects(pooled.parse(scan), /takes longer than 1 s/);
+  const before = programs();
+  assert.ok((await pooled.parse(SAMPLE)).text.length > 0);
+  assert.deepEqual(programs(), before);
+});
+
+test("a deadline of the caller holds in place of the program's own", async (t) => {
+  const { options, scan } = await neverAnswers(t);
+  process.env.BLOODPARSE_TIMEOUT = "1";
+  t.after(() => delete process.env.BLOODPARSE_TIMEOUT);
+  const pooled = pool(t, { ...options, ocrEnabled: true, poolSize: 1, parseTimeoutMs: 2000 });
+  await assert.rejects(pooled.parse(scan), ParseTimeoutError);
+});
+
 test("a worker that can't start leaves its place to the next", async (t) => {
   const { options, scan } = await neverAnswers(t);
   const all = { ...options, ocrEnabled: true, quiet: true, poolSize: 1, parseTimeoutMs: 1000 };

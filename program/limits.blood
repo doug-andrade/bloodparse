@@ -1,0 +1,54 @@
+/// Limits on the time and memory that a document may take, so that a made-up or broken one ends with a message and not
+/// with a full memory, or never.
+///
+/// Nothing can stop PDFium or resvg while they work, so a thread of its own looks at the clock and the memory twenty times
+/// a second and ends the program. In a batch and in `serve` the program then starts itself again in its place, as in
+/// draw_guard.blood, and goes on with the next file or request. It is in C, `limits.c`, for the reason that
+/// caller_watch.blood gives.
+///
+/// While a batch reads files ahead (batch_ahead.blood), the time is that of the file whose turn it is. If the memory is over the
+/// limit, it can't be told whose it is. The program then starts again and reads one file after another, as after a crash.
+namespace bloodparse;
+
+shareable extern service Limits {
+    fn set(seconds: u64, megabytes: u64, grows: i32, shares: i32) = "bloodparse_set_limits";
+    /// The caller keeps `before` and `next` in place until `ends`, but for `NEXT_FILE`, which copies them.
+    fn begins(way: i32, before: [u8], next: [u8]) = "bloodparse_limits_begin";
+    fn ends() = "bloodparse_limits_end";
+    fn add_pages(count: u64) = "bloodparse_limits_add_pages";
+}
+
+/// Reading 1,000 pages takes seconds, and LibreOffice gets up to four minutes (office_files.blood).
+priv const MOST_SECONDS: u64 = 300
+/// Many times what ordinary documents need: 13 MB of PDF took 170 MB, and a picture of 507 MB of pixels 290 MB.
+priv const MOST_MEGABYTES: u64 = 4096
+
+/// What happens at a limit, by the numbers that limits.c has for it. The message goes to stderr, or is the answer.
+priv const END: i32 = 0
+priv const NEXT_FILE: i32 = 1
+priv const ANSWER: i32 = 2
+
+/// Sets the limits to those of the options, else of the environment, else to the usual ones. 0 is no limit. Numbers that
+/// someone chose hold as they are, however many pages there are and however little memory.
+fn set_limits(timeout: Option<u64>, max_memory: Option<u64>) needs { Limits, std.sys.Env } fails { CommandError } {
+    let seconds = if timeout.is_some() { timeout } else { limit_in("BLOODPARSE_TIMEOUT")? }
+    let megabytes = if max_memory.is_some() { max_memory } else { limit_in("BLOODPARSE_MAX_MEMORY")? }
+    Limits.set(seconds ?? MOST_SECONDS, megabytes ?? MOST_MEGABYTES, if seconds.is_none() { 1 } else { 0 }, if megabytes.is_none() { 1 } else { 0 })
+}
+
+/// The number in an environment variable. An empty one is as none.
+fn limit_in(name: str) -> Option<u64> needs { std.sys.Env } fails { CommandError } {
+    let .Some(text) = std.sys.Env.var(name) else { return .None }
+    if text.is_empty() { return .None }
+    let number: Option<u64> = try std.num.parse_u64(text)
+    if number.is_none() { fail .Usage("invalid value '$text' for the environment variable $name: expected a whole number") }
+    number
+}
+
+/// The same as options of a copy of this program.
+fn limit_options(timeout: Option<u64>, max_memory: Option<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    if timeout is .Some(n) { out.push("--timeout=$n") }
+    if max_memory is .Some(n) { out.push("--max-memory=$n") }
+    out
+}

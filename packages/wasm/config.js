@@ -106,7 +106,7 @@ const OPTIONS = {
   extractTextMetadata: [bool, false],
   renderFormFields: [bool, false],
   extractBlocks: [bool, false],
-  pdfReader: [pdfReader, "pdfium"],
+  pdfReader: [pdfReader, "auto"],
 };
 
 const snake = (name) => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

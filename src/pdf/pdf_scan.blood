@@ -332,7 +332,7 @@ fn is_text(d: [u8], from: u64, to: u64, what: [u8]) -> bool {
 
 /// What the dictionary of an object says of it.
 @derive(Copy)
-priv struct DictFacts {
+struct DictFacts {
     kind: ObjectKind = .Other
     length: Option<u64> = .None
     /// The number of the object that has the length.
@@ -399,7 +399,7 @@ fn kind_at(d: [u8], from: u64) -> ObjectKind {
 }
 
 /// The value at `from` and what it says, if it is a dictionary.
-priv fn read_value(d: [u8], from: u64) -> (ScanEnd, DictFacts) {
+fn read_value(d: [u8], from: u64) -> (ScanEnd, DictFacts) {
     let f = DictFacts {}
     if from + 1 >= d.len() { return (.Short, f) }
     if d[from] != '<' || d[from + 1] != '<' { return (skip_value(d, from), f) }
@@ -529,7 +529,7 @@ priv fn has_wiped_text(d: [u8]) -> bool {
 }
 
 /// What is needed to look into streams.
-priv struct StreamCheck {
+struct StreamCheck {
     left: u64 = UNPACK_LIMIT
     scratch: std.compress.deflate.InflateScratch = std.compress.deflate.InflateScratch.new()
     /// What the last stream unpacked to.
@@ -541,7 +541,7 @@ priv struct StreamCheck {
 }
 
 /// Whether the stream `d` of `o` is as it was written, as far as that can be told.
-priv fn StreamCheck.is_sound(mut c: StreamCheck, o: FoundObject, d: [u8]) -> bool {
+fn StreamCheck.is_sound(mut c: StreamCheck, o: FoundObject, d: [u8]) -> bool {
     if o.is_plain { return !has_wiped_text(d) }
     let is_sound = is_sound_stream(d, o.is_whole, mut c.left, mut c.scratch, mut c.unpacked)
     if o.kind == .XrefStream || d.len() < 2 || c.left == 0 { return is_sound }
@@ -554,8 +554,21 @@ priv fn StreamCheck.is_sound(mut c: StreamCheck, o: FoundObject, d: [u8]) -> boo
 /// Whether all that is packed looks as if it was encrypted, where the file no longer says so.
 priv fn StreamCheck.is_all_noise(c: StreamCheck) -> bool { c.sound == 0 && c.bad_starts >= 2 && c.good_starts <= c.bad_starts / 8 }
 
-priv fn FoundObject.can_be_checked(o: FoundObject) -> bool {
+fn FoundObject.can_be_checked(o: FoundObject) -> bool {
     o.stream_from > 0 && (o.is_flate || o.is_plain) && o.kind != .Picture && o.stream_to - o.stream_from <= LONGEST_PART
+}
+
+/// Where the value of object `num` ends, whose number starts at `at` or after spaces there. `None` if another object is there or none,
+/// or if the value can't be read to its end or a part of it was wiped.
+fn whole_value_end(d: [u8], at: u64, num: u32) -> Option<u64> {
+    let start = skip_space(d, std.num.min(at, d.len()))
+    let (n, _, after) = read_numbered(d, start, "obj")?
+    if n != num { return .None }
+    let from = skip_space(d, after)
+    if from >= d.len() || !starts_value(d, from) { return .None }
+    let .At(to) = read_value(d, from).0 else { return .None }
+    if wiped_place(d, from, to).is_some() { return .None }
+    .Some(to)
 }
 
 /// What `scan_pdf` does besides finding the objects.
