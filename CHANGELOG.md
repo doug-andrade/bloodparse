@@ -23,6 +23,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
 ### Fixed
+- Lines that were missing from all formats: one beside a line with a tall sign, such as a minus in a formula, was taken for a copy of it
+- Lines that were missing from Markdown and layout blocks near the top or foot of a page: footnotes, references, titles and contact details
+  with a web address, years or pages; titles such as "Step 3"; the numbers of charts and calendars; short titles in slanted
+  letters; and text from the middle of pages with turned text in the margin, as in the Code of Federal Regulations. The real running
+  headers and footers of such pages are left out now
 - Code in a font that joins signs, such as JetBrains Mono, Fira Code or Cascadia Code, keeps all its characters. Before, "!=" could read "=",
   and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
 - Python reports the directory name when given a folder instead of a document, before starting a parser process

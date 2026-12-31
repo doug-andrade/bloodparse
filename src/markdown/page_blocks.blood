@@ -62,15 +62,16 @@ priv fn running_lines_from_the_edges(page: ParsedPage, running: std.BTreeSet<str
     let dropped = chrome.clone()
     if running.len() == 0 { return dropped }
     let lines: view Vec<ProjectedLine> = page.projected_lines
+    let boxes = lines.map { l => shown_box(l, page) }
     let headers = open_lines(lines, dropped).filter { i => is_running_header(lines[i], page, running) }
-    headers.sort_by { a, b => total_cmp(lines[a].bbox.y, lines[b].bbox.y) }
+    headers.sort_by { a, b => total_cmp(boxes[a].y, boxes[b].y) }
     for i in headers {
-        if !(open_lines(lines, dropped).any { j => !is_blank(lines[j].text) && line_bottom(lines[j]) <= lines[i].bbox.y }) { dropped.insert(i) }
+        if !(open_lines(lines, dropped).any { j => !is_blank(lines[j].text) && share_frame(lines[i], lines[j], page) && boxes[j].y + boxes[j].height <= boxes[i].y }) { dropped.insert(i) }
     }
     let footers = open_lines(lines, dropped).filter { i => is_running_footer(lines[i], page, running) }
-    footers.sort_by { a, b => total_cmp(line_bottom(lines[b]), line_bottom(lines[a])) }
+    footers.sort_by { a, b => total_cmp(boxes[b].y + boxes[b].height, boxes[a].y + boxes[a].height) }
     for i in footers {
-        if !(open_lines(lines, dropped).any { j => !is_blank(lines[j].text) && lines[j].bbox.y >= line_bottom(lines[i]) }) { dropped.insert(i) }
+        if !(open_lines(lines, dropped).any { j => !is_blank(lines[j].text) && share_frame(lines[i], lines[j], page) && boxes[j].y >= boxes[i].y + boxes[i].height }) { dropped.insert(i) }
     }
     dropped
 }

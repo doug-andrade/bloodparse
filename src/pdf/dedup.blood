@@ -87,6 +87,9 @@ priv fn is_dropped_for(items: [TextItem], i: u64, j: u64) -> bool {
     let tall_j = items[j].height.abs().max(0.000001)
     if tall_i.max(tall_j) > 2.5 * tall_i.min(tall_j) && !is_same_line(items[i], items[j]) { return false }
     if items[i].text == items[j].text { return true }
+    // one tall sign, such as a minus from a font for formulas, makes the box of its whole line reach over the next one.
+    // LiteParse drops the line.
+    if !is_same_line(items[i], items[j]) { return false }
     // leader dots are decoration: items that differ without them are different content
     let a = strip_leader_runs(items[i].text)
     let b = strip_leader_runs(items[j].text)

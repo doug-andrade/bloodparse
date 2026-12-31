@@ -87,12 +87,13 @@ fn signal_lines(pages: Vec<ParsedPage>, outline: Vec<OutlineTarget>) -> Vec<str>
     let body = compute_body_size(pages)
     let sizes = build_heading_map(pages, body)
     let running = compute_header_footer_set(pages)
+    let chrome = repeated_chrome(pages)
     let keys = running.to_vec_cloned()
     keys.sort()
     let out = [std.json.encode(DocumentSignals { body_size: body, heading_sizes: sizes.clone(), running: keys })].to_vec()
     for page in pages {
         let own = outline.filter { o => o.page_index >= 0 && o.page_index.to_u64() + 1 == page.page_number }
-        out.push(std.json.encode(page_signals(page, body, sizes, running, own)))
+        out.push(std.json.encode(page_signals(page, body, sizes, running, chrome, own)))
     }
     out
 }
@@ -103,7 +104,7 @@ priv fn in_order(found: Set<u64>) -> Vec<u64> {
     out
 }
 
-priv fn page_signals(page: ParsedPage, body: f32, sizes: Vec<HeadingSize>, running: std.BTreeSet<str>, outline: Vec<OutlineTarget>) -> PageSignals {
+priv fn page_signals(page: ParsedPage, body: f32, sizes: Vec<HeadingSize>, running: std.BTreeSet<str>, chrome: std.BTreeSet<str>, outline: Vec<OutlineTarget>) -> PageSignals {
     let lines: view Vec<ProjectedLine> = page.projected_lines
     let rows = Vec.from_fn(lines.len()) { i => split_cells(lines[i]).map { c => Cell.of(c.text) } }
     let run = TableRun { start: 0, end: lines.len(), body_start: 0, block: .Table { header: .None, rows } }
@@ -121,7 +122,7 @@ priv fn page_signals(page: ParsedPage, body: f32, sizes: Vec<HeadingSize>, runni
     if !lines.is_empty() { paragraphs.push(paragraph_signals(p)) }
     PageSignals {
         page_number: page.page_number
-        chrome: in_order(detect_single_page_chrome(page, body))
+        chrome: in_order(detect_single_page_chrome(page, body, chrome))
         margin_numbers: in_order(detect_margin_line_numbers(page, body))
         rules: detect_horizontal_rules(page)
         is_toc: page_is_toc(page)

@@ -241,6 +241,17 @@ JSON, Markdown and `--extract-blocks` unless one is named:
   read one after the other. The lines of a chart are no table either.
 - **Paragraphs, footnotes and the end of a reference** at the top or bottom of a page are no longer dropped as running headers
   or footers when they look like one (Markdown). Slanted headings are kept.
+- **Lines at the edge of a page that only look like running ones** stay (Markdown, layout blocks; `running_lines.blood`). LiteParse
+  drops a line near the top or foot of a page if it has a web address, a range of years, or a volume with pages. Here it takes another
+  page with the same line there, or words that only running lines have, such as "Page 4 of 9", "©", or an address alone. A volume
+  with pages also goes on the first page. More than two numbers alone in one band belong to a chart or a calendar, and stay.
+- **Titles that count,** such as "Step 1", "Step 3" and "Step 5" at the top of pages 1 to 3, stay (Markdown, layout blocks). LiteParse
+  takes them for one running line with the number of the page.
+- **On pages with text turned in the margin** running lines are looked for where the page shows them (Markdown, layout blocks). Layout
+  stacks such text above the rest, which moves all other lines down, and LiteParse then takes text from the middle for the foot of the
+  page, and misses the real one. Nearly all pages of the Code of Federal Regulations and the Federal Register are like that.
+- **Short titles in slanted letters** are kept too (Markdown, layout blocks). LiteParse takes them for text turned by a few degrees, such
+  as a stamp, and leaves that out.
 - **The hidden text of a scan stays** if it has at least 85% as many letters as OCR reads, in words that look about as good
   (`hidden_text.blood`), and has 85% of the longer words that OCR is sure of. LiteParse always puts OCR's text in its place.
   Text that somebody covered in the picture shouldn't come out, so OCR reads the whole page if any hidden text lies on a black
@@ -329,6 +340,9 @@ Text, JSON and Markdown have these letters now, found on pages of the accuracy t
 - **Small capitals and old-style figures** with codes of their own, the codes that Word writes for the Symbol font, and the names and
   numbers of the Mathematical Pi fonts are read as the letters, digits and signs they show. Fonts of icons use some of the same
   codes: those keep theirs.
+- **The line above or below one with a tall sign** is kept (`dedup.blood`). A minus or an equals sign from a font for formulas can make
+  the box of its whole line reach over half of the next one. LiteParse takes one for a copy painted over the other, and drops the
+  earlier. Here only text in the same line can be painted over by another text.
 - **The line beside a large first letter** is kept. LiteParse gives its text the height of that letter, takes the next line for a
   second copy painted over it, and drops one of the two.
 

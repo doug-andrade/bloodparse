@@ -418,12 +418,18 @@ pub fn is_rotated_line(line: ProjectedLine) -> bool {
 }
 
 /// Whether only the letters slant while the text runs level: some files make italics by skewing a font, and PDFium
-/// gives that as an angle. Turned text rises by its width times the sine of the angle, so its box can't be flat.
-/// LiteParse takes such text for a stamp in the margin and leaves it out.
+/// gives that as an angle. The box of turned text holds its length and height, turned. If the height that leaves is too small
+/// for letters as wide as these, the text isn't turned. LiteParse takes such text for a stamp in the margin and leaves it out.
 priv fn has_slanted_letters(it: TextItem) -> bool {
     let r = it.rotation.rem_euclid(360.0)
     let off = r.min(360.0 - r)
-    off >= 5.0 && off <= 35.0 && it.height < it.width * (off * (std.f32.PI / 180.0)).sin() * 0.6
+    if off < 5.0 || off > 35.0 { return false }
+    let angle = off * (std.f32.PI / 180.0)
+    let (sin, cos) = (angle.sin(), angle.cos())
+    let height = it.height * cos - it.width * sin
+    let length = it.width * cos - it.height * sin
+    let letters = trim_both(it.text).char_count().to_f32()
+    height * letters < 0.8 * length
 }
 
 /// Whether text at `rotation` degrees is more than about 5° off the horizontal, either way up.

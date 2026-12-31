@@ -28,6 +28,15 @@ test "a tall line box doesn't drop the line above" {
     ]).len() == 3
 }
 
+test "a line a little taller than the next doesn't lose it, or go for it" {
+    // LiteParse drops the first line: a minus from a font for formulas makes its box reach over half of the second
+    let lines = [upright("states at time t - 1 with entropy S + 1 (but not at the end", 75.1, 651.4, 358.6, 18.7),
+        upright("points). As before, K will be 2, to keep all of this simple", 75.1, 663.4, 358.6, 12.0)]
+    assert deduped(lines).len() == 2 && deduped([lines[1].clone(), lines[0].clone()]).len() == 2
+    // the same text twice, a little lower, is still a copy
+    assert deduped([upright("Draft", 72.0, 100.0, 40.0, 12.0), upright("Draft", 72.0, 103.0, 40.0, 12.0)]).len() == 1
+}
+
 test "painting over means on the same line" {
     assert is_same_line(upright("old", 0.0, 0.0, 10.0, 5.0), upright("new", 0.0, 0.0, 10.0, 5.0))
     assert !is_same_line(upright("a", 72.0, 83.9, 325.6, 10.0), upright("b", 72.0, 74.4, 254.7, 50.2))

@@ -77,6 +77,21 @@ priv fn normalize_ascii(s: str) -> str {
 @derive(Copy)
 priv struct Repeats { pages: u64, last: Option<u64>, is_chrome: bool }
 
+/// Where `line` is on its page. Turned text in the margin is stacked above the rest for reading, which moves all level
+/// lines down, often by more than the page's height. LiteParse looks for running lines at the moved places, so on such
+/// pages text from the middle counts as the foot.
+fn shown_box(line: ProjectedLine, page: ParsedPage) -> Rect {
+    let box = line.bbox
+    let frames: view Vec<ItemFrame> = page.projected_item_frames
+    if frames.is_empty() || line.span_item_indices.is_empty() || line.span_item_indices[0] >= frames.len() || is_rotated_line(line) { return box }
+    let f: view ItemFrame = frames[line.span_item_indices[0]]
+    box.y += f.original.y - f.projected.y
+    box
+}
+
+/// Whether two lines stand in the same frame, so that one can be above the other.
+fn share_frame(a: ProjectedLine, b: ProjectedLine, page: ParsedPage) -> bool { page.projected_item_frames.is_empty() || is_rotated_line(a) == is_rotated_line(b) }
+
 /// The running lines of a document: their normalized text after "h:" for the top of the page or
 /// "f:" for the bottom, as a page number there must not remove a number elsewhere. `Map` and `Set` have no secret, so whoever
 /// makes a document could choose lines that make them slow.
@@ -84,6 +99,7 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
     let out: std.BTreeSet<str> = std.BTreeSet.new()
     if pages.len() < HEADER_FOOTER_MIN_PAGES { return out }
     let seen: std.BTreeMap<str, Repeats> = std.BTreeMap.new()
+    let numbered: std.BTreeMap<str, Vec<(u64, u64)>> = std.BTreeMap.new()
     for page in pages {
         for line in page.projected_lines {
             let at_top = is_in_header_band(line, page)
@@ -98,6 +114,11 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
                 if r.last != .Some(page.page_number) { r.pages += 1 }
                 r.last = .Some(page.page_number)
                 r.is_chrome = r.is_chrome || is_chrome
+                if !is_chrome && only_number(line.text) is .Some(n) {
+                    let numbers = numbered.get_cloned(key) ?? []
+                    numbers.push((page.page_number, n))
+                    numbered.insert(key.clone(), numbers)
+                }
                 seen.insert(key, r)
             }
         }
@@ -107,7 +128,7 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
         let others: u64 = 0
         let keys: Vec<str> = []
         seen.for_each { key, r =>
-            if key.starts_with(band) && r.pages.to_f32() >= enough {
+            if key.starts_with(band) && r.pages.to_f32() >= enough && !(numbered.get_view(key) is .Some(n) && is_count_of_titles(n)) {
                 if !r.is_chrome { others += 1 }
                 keys.push(key.clone())
             }
@@ -119,10 +140,44 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
     out
 }
 
-priv fn is_in_header_band(line: ProjectedLine, page: ParsedPage) -> bool { line.bbox.y <= page.page_height * HEADER_BAND_FRACTION }
+/// The number in a text that has letters and one number, such as "Step 3".
+priv fn only_number(text: str) -> Option<u64> {
+    let (found, in_number) = (false, false)
+    let (value, letters) = (0u64, 0u64)
+    for c in text.chars() {
+        let is_digit = is_ascii_digit(c)
+        if is_digit {
+            if found && !in_number || value > 99999 { return .None }
+            found = true
+            value = value * 10 + (c - '0').to_u64()
+        } else if is_alphabetic(c) { letters += 1 }
+        in_number = is_digit
+    }
+    if found && letters > 0 { .Some(value) } else { .None }
+}
+
+/// Whether a line that repeats but for its number, given with the page of each, counts something else than pages: "Step 1",
+/// "Step 3" and "Step 5" at the top of pages 1 to 3 are titles. LiteParse drops them.
+priv fn is_count_of_titles(numbers: Vec<(u64, u64)>) -> bool {
+    let sorted = numbers.map { n => n.1 }
+    sorted.sort()
+    for i in 1..sorted.len() { if sorted[i] == sorted[i - 1] { return false } }
+    // a page number stays as far ahead of the page
+    let ahead = numbers.map { n => n.1.to_i64() - n.0.to_i64() }
+    ahead.sort()
+    let same: u64 = 1
+    for i in 1..ahead.len() {
+        same = if ahead[i] == ahead[i - 1] { same + 1 } else { 1 }
+        if same * 2 > ahead.len() { return false }
+    }
+    ahead.len() > 1
+}
+
+priv fn is_in_header_band(line: ProjectedLine, page: ParsedPage) -> bool { shown_box(line, page).y <= page.page_height * HEADER_BAND_FRACTION }
 
 priv fn is_in_footer_band(line: ProjectedLine, page: ParsedPage) -> bool {
-    line.bbox.y + line.bbox.height >= page.page_height * (1.0 - FOOTER_BAND_FRACTION)
+    let box = shown_box(line, page)
+    box.y + box.height >= page.page_height * (1.0 - FOOTER_BAND_FRACTION)
 }
 
 /// Whether `text` can only be a running line: a web address, a journal's banner, a copyright
@@ -239,19 +294,133 @@ priv fn end_of_spaces(cs: Vec<u32>, from: u64) -> u64 {
     i
 }
 
+/// The texts at the top or foot of two pages or more that look like running lines, by their `band_key`.
+/// `compute_header_footer_set` asks for half of the pages, but one on every other page, or on the pages of one chapter,
+/// is a running line too.
+pub fn repeated_chrome(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
+    let out: std.BTreeSet<str> = std.BTreeSet.new()
+    let last: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    if pages.len() < 2 { return out }
+    for page in pages {
+        for i in 0..page.projected_lines.len() {
+            for at_top in [true, false] {
+                if !is_in_outer_band(page, i, at_top) || !needs_repetition(page.projected_lines[i].text) { continue }
+                let key = band_key(at_top, page.projected_lines[i].text)
+                if last.get_cloned(key) is .Some(n) && n != page.page_number { out.insert(key.clone()) }
+                last.insert(key, page.page_number)
+            }
+        }
+    }
+    out
+}
+
+priv fn needs_repetition(text: str) -> bool {
+    match chrome_kind(text) {
+        .Likely | .OnFirstPage => true
+        _ => false
+    }
+}
+
+/// The band and the text without the numbers at its start and end, as that of the page moves from side to side and can be roman.
+priv fn band_key(at_top: bool, text: str) -> str {
+    let words = normalize_for_repetition(text).split(" ")
+    let (from, to) = (0u64, words.len())
+    while to > 2 && is_page_mark(words[to - 1]) { to -= 1 }
+    while to - from > 2 && is_page_mark(words[from]) { from += 1 }
+    "${if at_top { "h" } else { "f" }}:${std.text.join(words[from..to].to_vec(), " ")}"
+}
+
+priv fn is_page_mark(word: str) -> bool { word == "#" || (!word.is_empty() && (to_chars(word).all { c => c == 'i' || c == 'v' || c == 'x' || c == 'l' })) }
+
+/// How surely a line at the top or foot of a page is a running line by its words.
+@derive(Copy)
+priv enum ChromeKind {
+    No
+    /// Text has such words too: a web address in a sentence or a list of contacts, or a year and pages as in a reference. It
+    /// takes another page with the same line to tell.
+    Likely
+    /// The same, but at the top or foot of a first page, it names the journal.
+    OnFirstPage
+    Sure
+}
+
+/// LiteParse drops every line for which `matches_chrome_pattern` holds.
+priv fn chrome_kind(text: str) -> ChromeKind {
+    if !matches_chrome_pattern(text) { return .No }
+    let t = trim_both(text).to_owned()
+    let lower = lower_text(t)
+    if (t.len() <= 4 && is_digits(t)) || (lower.starts_with("page ") && lower.len() > 5 && std.text.is_ascii_digit(lower.byte(5))) { return .Sure }
+    if has_rights(lower) { return .Sure }
+    // a note or an entry of a list, such as "(5) Report 2019, www.example.org"
+    if has_note_mark(t) { return .Likely }
+    if (["doi:", "doi.org/", "downloaded from", "downloaded free from", "please cite this article", "contents lists available at", "available online at"].any { p => lower.contains(p) }) { return .Sure }
+    let has_address = lower.contains("www.") || lower.contains("http://") || lower.contains("https://")
+    let is_citation = has_volume(lower) || (t.len() <= 120 && has_year(lower) && has_digit_range(t) && !has_range_of_years(t))
+    if has_address { return if is_citation || !t.contains(" ") { .Sure } else { .Likely } }
+    if is_citation { .OnFirstPage } else { .Likely }
+}
+
+/// Whether a line is a copyright notice from its start on, or ends with one.
+priv fn has_rights(lower: str) -> bool {
+    lower.starts_with("©") || lower.starts_with("copyright ") || lower.starts_with("(c) ") || lower.contains("all rights reserved") || lower.contains(" ©")
+}
+
+/// Whether a text starts as a footnote or an entry of a list: with a number, also in brackets, or with a sign for notes.
+priv fn has_note_mark(t: str) -> bool {
+    let cs = to_chars(t)
+    if cs.is_empty() { return false }
+    if cs[0] == '*' || cs[0] == '†' || cs[0] == '‡' { return true }
+    let from: u64 = if cs[0] == '(' || cs[0] == '[' { 1 } else { 0 }
+    let to = end_of_digits(cs, from)
+    if to == from || to - from > 3 || to == cs.len() { return false }
+    if from == 1 { cs[to] == ')' || cs[to] == ']' } else { cs[to] == ' ' || ((cs[to] == '.' || cs[to] == ')') && to + 1 < cs.len() && cs[to + 1] == ' ') }
+}
+
+/// Whether two years stand with a dash between them, as in "Annual report 2016-2017".
+priv fn has_range_of_years(t: str) -> bool {
+    let cs = to_chars(t)
+    let i: u64 = 0
+    while i < cs.len() {
+        let j = end_of_digits(cs, i)
+        if j == i {
+            i += 1
+            continue
+        }
+        let to = end_of_next_number(cs, j)
+        if to > j && is_year_at(cs, i, j) { return true }
+        i = j
+    }
+    false
+}
+
+priv fn is_year_at(cs: Vec<u32>, from: u64, to: u64) -> bool { to - from == 4 && ((cs[from] == '1' && cs[from + 1] == '9') || (cs[from] == '2' && cs[from + 1] == '0')) }
+
+/// More numbers than this alone in one band are those of a chart or table, and no page numbers.
+const MOST_PAGE_NUMBERS: u64 = 2
+
 /// The lines of one page that are running lines by their look: near its top or bottom, away from
-/// the rest, and in words that only such lines have. Adds the line numbers in its margin.
-pub fn detect_single_page_chrome(page: ParsedPage, body_size: f32) -> Set<u64> {
+/// the rest, and in words that only such lines have. `repeated` is from `repeated_chrome`. Adds the line numbers in the margin.
+pub fn detect_single_page_chrome(page: ParsedPage, body_size: f32, repeated: std.BTreeSet<str>) -> Set<u64> {
     let out: Set<u64> = Set.new()
     let lines: view Vec<ProjectedLine> = page.projected_lines
     if lines.is_empty() || page.page_height <= 0.0 { return out }
-    for i in 0..lines.len() {
-        let at_top = is_in_outer_band(page, i, true)
-        if !at_top && !is_in_outer_band(page, i, false) { continue }
-        // projection sets turned lines upright in a frame of their own
-        if !matches_chrome_pattern(lines[i].text) || is_rotated_line(lines[i]) { continue }
-        let gap = SP_ISOLATION_GAP_RATIO * (if body_size > 0.0 { body_size } else { lines[i].bbox.height.max(1.0) })
-        if is_isolated(page, i, at_top, gap) && trim_both(lines[i].text).char_count() <= 200 && !is_part_of_text(lines, i) { out.insert(i) }
+    for at_top in [true, false] {
+        let found: Vec<u64> = []
+        for i in 0..lines.len() {
+            // projection sets turned lines upright in a frame of their own
+            if out.contains(i) || !is_in_outer_band(page, i, at_top) || is_rotated_line(lines[i]) { continue }
+            let is_chrome = match chrome_kind(lines[i].text) {
+                .No => false
+                .Sure => true
+                .OnFirstPage => page.page_number == 1 || repeated.contains(band_key(at_top, lines[i].text))
+                .Likely => repeated.contains(band_key(at_top, lines[i].text))
+            }
+            if !is_chrome { continue }
+            let gap = SP_ISOLATION_GAP_RATIO * (if body_size > 0.0 { body_size } else { lines[i].bbox.height.max(1.0) })
+            if is_isolated(page, i, at_top, gap) && trim_both(lines[i].text).char_count() <= 200 && !is_part_of_text(lines, i) { found.push(i) }
+        }
+        let numbers = found.count { i => is_digits(trim_both(lines[i].text)) }
+        for i in found { if numbers <= MOST_PAGE_NUMBERS || !is_digits(trim_both(lines[i].text)) { out.insert(i) } }
     }
     for i in detect_margin_line_numbers(page, body_size).items_view() { out.insert(i) }
     out
@@ -293,8 +462,8 @@ priv fn line_bottom(line: ProjectedLine) -> f32 { line.bbox.y + line.bbox.height
 
 /// Whether all of line `i` is within the page's top or bottom band.
 priv fn is_in_outer_band(page: ParsedPage, i: u64, at_top: bool) -> bool {
-    let line: view ProjectedLine = page.projected_lines[i]
-    if at_top { line_bottom(line) <= page.page_height * SP_TOP_BAND_FRACTION } else { line.bbox.y >= page.page_height * (1.0 - SP_BOTTOM_BAND_FRACTION) }
+    let box = shown_box(page.projected_lines[i], page)
+    if at_top { box.y + box.height <= page.page_height * SP_TOP_BAND_FRACTION } else { box.y >= page.page_height * (1.0 - SP_BOTTOM_BAND_FRACTION) }
 }
 
 /// Whether the space from line `i` towards the middle of the page is at least `gap`. Running
@@ -305,7 +474,7 @@ priv fn is_isolated(page: ParsedPage, i: u64, at_top: bool, gap: f32) -> bool {
     while true {
         let next: Option<u64> = .None
         for j in 0..lines.len() {
-            if j == i || !(if at_top { lines[j].bbox.y > edge } else { line_bottom(lines[j]) < edge }) { continue }
+            if j == i || !share_frame(lines[i], lines[j], page) || !(if at_top { lines[j].bbox.y > edge } else { line_bottom(lines[j]) < edge }) { continue }
             if next is .Some(n) {
                 let is_closer = if at_top { total_cmp(lines[j].bbox.y, lines[n].bbox.y) == .Less } else { total_cmp(line_bottom(lines[j]), line_bottom(lines[n])) == .Greater }
                 if !is_closer { continue }

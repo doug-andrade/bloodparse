@@ -434,6 +434,10 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       paragraphs stay whole with their links, and rows with codes aren't dropped as running headers. On 1,180 pages of yearly
       reports that changed, numbers missing from Markdown fell from 2,896 to 1,199, and those in cells of their own rose from
       154,857 to 167,205. On 24 of these pages tables have at least five such cells fewer, on 356 more
+- [x] Lines that were missing from the output: beside a line with a tall sign (`dedup.blood`), and in Markdown near the edges of a
+      page (`running_lines.blood`). On 400 PDFs from the web that weren't looked at before (104,128 lines of 12 letters or more, as
+      `pdftotext` gives them), 46 missing lines came back and 7 went, 5 of them running heads. Still missing: text that is turned on its
+      side, and what stands at the edge of every page of a short document, such as a title block
 - [x] The signs that fonts for code join, such as "!=", keep all their characters (`covered_glyphs.blood`)
 - [x] All tables of a page found in one way (`leftover_tables.blood`), in place of LiteParse's steps and two of ours. On by default,
       with `--old-tables` for the way before. Pages set aside gain most, and tables of text. [DIFFERENCES.md](DIFFERENCES.md) has the
