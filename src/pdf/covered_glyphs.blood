@@ -286,7 +286,6 @@ priv fn is_on_line(c: RawChar, font_size: f32, middle: f32, is_level: bool) -> b
 // With PDFium -----------------------------------------------------------------------------------------------------------
 
 /// A `CoveredGlyph` with its object.
-@derive(Copy)
 pub struct CoveredObject {
     obj: ObjH
     glyph: CoveredGlyph
