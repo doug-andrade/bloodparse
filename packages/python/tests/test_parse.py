@@ -195,6 +195,26 @@ def test_dropped_batches_leave_no_program(pdfs, steps):
     assert children() == []
 
 
+def test_directory_is_rejected_before_starting_a_worker(tmp_path, monkeypatch):
+    def unexpected_worker(*args, **kwargs):
+        pytest.fail("a directory should not reach the engine")
+
+    monkeypatch.setattr(subprocess, "Popen", unexpected_worker)
+    parser = LiteParse(**QUIET)
+    for call in (parser.parse, parser.parse_batches, parser.is_complex, parser.screenshot):
+        with pytest.raises(ParseError, match="Expected a document, got a directory") as error:
+            call(tmp_path)
+        assert str(tmp_path) in str(error.value)
+
+
+def test_paths_that_lead_nowhere_are_not_found(tmp_path):
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    for path in (loop, tmp_path / "gone.pdf", "null\0character.pdf"):
+        with pytest.raises(FileNotFoundError, match="File not found"):
+            LiteParse(**QUIET).parse(path)
+
+
 def test_errors(tmp_path):
     broken = tmp_path / "broken.pdf"
     broken.write_bytes(b"%PDF-1.4 not actually a pdf")

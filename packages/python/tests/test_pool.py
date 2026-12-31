@@ -171,7 +171,8 @@ def runs(pid):
     if sys.platform == "darwin":
         return processes_of_mac().get(pid, ("", "Z", ""))[1] != "Z"
     try:
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+        # one that has ended is "Z", and then "X" for a moment while it is removed
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] not in ("Z", "X")
     except (FileNotFoundError, ProcessLookupError):  # the second when it goes while the file is read
         return False
 

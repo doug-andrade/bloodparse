@@ -170,7 +170,7 @@ def stopped(how, sent, ignored=False, mode="slow"):
         alive = []
         for pid in map(int, pids.read_text().split() if pids.exists() else []):
             state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
-            if state and state[0] != "Z":
+            if state and state[0] not in "ZX":  # it has ended, and is being removed
                 alive.append(pid)
                 os.kill(pid, signal.SIGKILL)
         wrong = [f"exit {p.returncode}"] if p.returncode != (0 if ignored else -sent) else []

@@ -84,7 +84,7 @@ class Server:
 
 def is_running(pid):
     state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return state != "" and not state.startswith("Z")
+    return state != "" and state[0] not in "ZX"  # it has ended, and is being removed
 
 
 def scanned_pdf(pages):

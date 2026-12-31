@@ -20,7 +20,8 @@ const CALLER = `
     await new LiteParse(options).parse(scan);
   }`;
 
-const runs = (pid) => ![undefined, "Z"].includes(stat(pid)?.state);
+// one that has ended is "Z", and on Linux then "X" for a moment while it is removed
+const runs = (pid) => ![undefined, "Z", "X"].includes(stat(pid)?.state);
 
 for (const poolSize of ["0", "1"]) {
   for (const how of ["SIGKILL", "SIGTERM", "SIGINT", "exit", "terminate"]) {
