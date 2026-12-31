@@ -7,7 +7,7 @@
    ],
    "markdown": [
     0,
-    "b890035d973da1eb02071e00a1aba30e8bb47367c7b3c4e91f0d02701a5ea637"
+    "dbcba3a959044ba996c74a173751df435c5210d7f8580420ccce0c3ffccfa37a"
    ],
    "text": [
     0,
@@ -21,7 +21,7 @@
    ],
    "markdown": [
     0,
-    "7e8ee8b49cb6f70573827aed31649bb365328dee93bf12ba56acf73999f5f0da"
+    "8addf99bab4e5142a926f54ebb0a04f2a026a970f058f59a021c72a41e39a938"
    ],
    "text": [
     0,
@@ -35,7 +35,7 @@
    ],
    "markdown": [
     0,
-    "1afae622bf337ef3eb17ba5d7c22034ffe5581aa0d9bca289e57fead6bec40c9"
+    "3c11c58a274c10130da68fc5093cb43c874c8ba932aeb47be4a31ae4d18cfd68"
    ],
    "text": [
     0,
@@ -49,7 +49,7 @@
    ],
    "markdown": [
     0,
-    "cb907ead74815b4ea07a390920f594d8f66700c57cf58e16f2cbf56f85b796ef"
+    "d32beabc63e43e84d4c0a2273627209c416ad76ea40e2dad3276c7a5c6ed066d"
    ],
    "text": [
     0,
@@ -63,7 +63,7 @@
    ],
    "markdown": [
     0,
-    "b311fb8f8e1a683a0769de63feff0130a7410a19f71105ed0bd1bcc820c7015f"
+    "4ac4b86f754bdfe9494508daebbecb89e605dbd872a2306ed0e3b5d1a37d2fb6"
    ],
    "text": [
     0,
@@ -132,6 +132,70 @@
    "markdown": [
     0,
     "4bd57e92d90cd463b80f4855f45aa5950f194153f145553451ac3ffbc1eacc36"
+   ]
+  }
+ },
+ "ocr_signals_1": {
+  "plain": {
+   "json": [
+    0,
+    "22ac54cb8a37edf87222c61822e3a8c4ceab47cca6cf6c2423c713a8f83f8d8c"
+   ],
+   "markdown": [
+    0,
+    "9fe66416f3b5b4f23182c84d985d6c6d592fad96059caa3b324a10b917e88b67"
+   ],
+   "text": [
+    0,
+    "f29ab8080f896037709af6eb21f5cfe145724612028acd6b1d221cbd758177c5"
+   ]
+  },
+  "layout": {
+   "json": [
+    0,
+    "22ac54cb8a37edf87222c61822e3a8c4ceab47cca6cf6c2423c713a8f83f8d8c"
+   ],
+   "text": [
+    0,
+    "f29ab8080f896037709af6eb21f5cfe145724612028acd6b1d221cbd758177c5"
+   ]
+  },
+  "layout_noisy": {
+   "json": [
+    0,
+    "22ac54cb8a37edf87222c61822e3a8c4ceab47cca6cf6c2423c713a8f83f8d8c"
+   ],
+   "markdown": [
+    0,
+    "db4daede61c94ce3a07519959bb9655d5bad54404b0a67bcb3b11addce2d868e"
+   ],
+   "text": [
+    0,
+    "f29ab8080f896037709af6eb21f5cfe145724612028acd6b1d221cbd758177c5"
+   ]
+  },
+  "picture": {
+   "json": [
+    0,
+    "22ac54cb8a37edf87222c61822e3a8c4ceab47cca6cf6c2423c713a8f83f8d8c"
+   ],
+   "text": [
+    0,
+    "f29ab8080f896037709af6eb21f5cfe145724612028acd6b1d221cbd758177c5"
+   ]
+  },
+  "two_scales": {
+   "json": [
+    0,
+    "22ac54cb8a37edf87222c61822e3a8c4ceab47cca6cf6c2423c713a8f83f8d8c"
+   ],
+   "markdown": [
+    0,
+    "f0811acbcfc4b4b649bb1d380be7384c6c6b4a4973cbb6efe138f55324945f48"
+   ],
+   "text": [
+    0,
+    "f29ab8080f896037709af6eb21f5cfe145724612028acd6b1d221cbd758177c5"
    ]
   }
  }
