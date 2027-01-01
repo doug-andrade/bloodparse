@@ -203,7 +203,11 @@ without, and each reads the page region by region. Those two no longer run first
    refused, and so is a reading that puts two amounts at one height into one cell. The title of a table is cut off. A form to fill in, with names of columns and rows
    and nothing in it, is a table.
    Justified lines, whose spaces are stretched to one width in each line, are no table where words happen to stand below each other. A table between
-   drawn lines that all end with its column of the page doesn't take in a figure beside it.
+   drawn lines that all end with its column of the page doesn't take in a figure beside it. Where a table is close to the text
+   above and below it and both were read as one, its lines are tried alone if they have as many parts each, with wide spaces between them.
+   These few lines give way to a larger table that goes on with them, and columns of text of the page are no such text. Lines that part a word at
+   their end, while the next one goes on with it at the left and below the space between two parts, are running text, so no small table is made of
+   them, and a larger one is cut there.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
 3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.

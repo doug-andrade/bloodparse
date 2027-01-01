@@ -466,10 +466,11 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         // what is left after that, by the space between columns, on parts of the page that may have any
         let left: Vec<NumberPage> = []
         for k in 0..parts.len() { if open[k] { left.push(parts[k].clone()) } }
+        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) }
+        give_way(mut found, all)
         let taken: Set<u64> = Set.new()
         for t in found { for w in t.words { taken.insert(w) } }
-        let all = if left.is_empty() { [] } else { aligned_tables_of(left) }
-        let more = all.filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) && !is_list_table(t) }
+        let more = all.filter { t => !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) }
         found.append_move(more)
         if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
         for i in 0..found.len() { take_leaders(mut found[i], parts[0].words, true) }
@@ -556,6 +557,16 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     found.append_move(grids)
     for i in 0..found.len() { take_leaders(mut found[i], parts[0].words) }
     (found, if rules.new_tables { .None } else { .Some(blocks) })
+}
+
+/// Takes out the tables of a few even lines that are only a part of one in `others`, which has more words and touches no other table.
+priv fn give_way(mut found: Vec<NumberTable>, others: Vec<NumberTable>) {
+    if !(found.any { t => t.is_even }) { return }
+    for t in others {
+        let near = found.filter { p => is_next_to(t, p) }
+        if near.is_empty() || !(near.all { p => p.is_even }) || near.fold(0u64, { n, p => n + p.words.len() }) >= t.words.len() { continue }
+        found.retain { p => !is_next_to(t, p) }
+    }
 }
 
 /// Whether two tables stand closer than two lines of text, one above the other.
