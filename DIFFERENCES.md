@@ -144,7 +144,7 @@ A second round, for Markdown and `--extract-blocks`:
 - **Tables are repaired** before their headings are read (`table_repairs.blood`): a row whose cells hold several lines of numbers
   at the same heights becomes a row for each. Latitudes and longitudes, ranges such as 3.5-3.6, marks of notes between them and names of several
   lines beside them count too, if two columns or more hold numbers. A row also becomes several where its names each start at the left
-  edge and go on in lines further in, or where entries beside one label start at the same heights. Numbers in one merged cell get the cells of the columns they stand in, and numbers
+  edge and go on in lines further in, or where entries beside one label start at the same heights. Running texts side by side stay in one row. Numbers in one merged cell get the cells of the columns they stand in, and numbers
   cut at the spaces between their thousands are whole again, unless they may be two columns of three digits. Names or numbers
   right beside a table of numbers, a line for each row, become a column of it, or several. Labels and values
   at the top of a form, such as "State: Texas Filing Company:", are lines of text, but not where two parties sign beside each

@@ -225,6 +225,25 @@ priv fn first_word_of(text: str) -> str {
     if words.is_empty() { "" } else { words[0].clone() }
 }
 
+/// Whether the lines at `starts` are those of texts side by side, and not names: half of them or more go on with a small letter in a
+/// column whose own text begins with a large one.
+priv fn is_text_beside_text(lines: Vec<Vec<PieceLine>>, goes_on: Vec<Vec<bool>>, starts: Vec<f32>, near: f32, items: Vec<TextItem>) -> bool {
+    let texts = (Vec.from_fn(lines.len()) { c => c }).filter { c =>
+        !lines[c].is_empty() && !starts_small(text_of_pieces(lines[c][0], items)) && 2 * lines[c].count({ l => words_of(text_of_pieces(l, items)).len() > 1 }) > lines[c].len()
+    }
+    let on = starts[1..].to_vec().count { h => texts.any { c => (Vec.from_fn(lines[c].len()) { i => i }).any { i =>
+        i > 0 && !goes_on[c][i] && (lines[c][i].mid - h).abs() <= near && starts_small(text_of_pieces(lines[c][i], items))
+    } } }
+    2 * on >= starts.len() - 1
+}
+
+/// Whether a text begins with a word in small letters, also in a bracket. Marks such as "(a)" and "n/a" are none.
+priv fn starts_small(text: str) -> bool {
+    let word = first_word_of(text)
+    let letters = to_chars(word.strip_prefix("(") ?? word)
+    !word.contains(")") && is_lowercase(first_char(word.strip_prefix("(") ?? word)) && !(letters.len() > 1 && !is_lowercase(letters[1]))
+}
+
 /// The rows that one row holds where each text begins at the left edge of its column and its further lines are indented, as in a table
 /// with lines drawn between its columns but none between its rows. `.None` without such lines.
 priv fn parted_at_names(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>, right: Vec<f32>) -> Option<Vec<Vec<Cell>>> {
@@ -240,7 +259,7 @@ priv fn parted_at_names(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, i
     let further: Vec<f32> = []
     for c in 1..row.len() { for i in 0..lines[c].len() { if goes_on[c][i] { further.push(lines[c][i].mid) } } }
     starts.retain { h => !(further.any { m => (h - m).abs() <= near }) }
-    if starts.len() < 2 || 3 * starts.len() < 2 * all { return .None }
+    if starts.len() < 2 || 3 * starts.len() < 2 * all || is_text_beside_text(lines, goes_on, starts, near, items) { return .None }
     let filled: Set<u64> = Set.new()
     let above = starts[0]
     for c in 1..row.len() { for i in 0..lines[c].len() {

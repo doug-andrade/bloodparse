@@ -250,6 +250,16 @@ test "names with their further lines indented each start a row" {
     assert text.repaired()[0].len() == 2
 }
 
+test "texts side by side stay in one row, also with a note further in below them" {
+    let page = RepairPage {}
+    page.hanging([0.0, 200.0], [["Plan A", "Plan B"], ["You can use any doctor\ntakes the plan, anywhere\nYou may pay more if\naccept it.\n>Also on the islands", "You may need to use\nproviders who are in the\nand near you (not for\ncare). Some plans pay"]])
+    assert page.repaired()[0].len() == 2
+    // marks in small letters, and values of one word, are no text
+    let marks = RepairPage {}
+    marks.hanging([0.0, 200.0, 340.0], [["Cargo", "Rate", "Kind"], ["All ships but\n>those below\n(a) Bulk cargo\n(b) Steel slab", "1.26\n\nn/a\nn/a", "MPE\n\nsf\nsf"]])
+    assert marks.repaired()[0].len() == 4
+}
+
 test "entries at the same heights beside one label each have a row" {
     let page = RepairPage {}
     page.hanging([0.0, 200.0, 340.0], [["Use", "Made from", "See"], ["To turn starch\n>into sugar\n>in juice\n", "the black mold or\n>barley malt\nthe bread mold\nthe hay germ", "Opinion of the\n>agency\nPart 173\nPart 184"]])

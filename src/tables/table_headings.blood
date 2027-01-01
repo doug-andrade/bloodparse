@@ -944,6 +944,8 @@ pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move w
         let left = heading_lines(state.words, rest.clone())
         if (left.any { l => close_runs(state.words, l, place.high).len() > 1 || box_of_words(state.words, l).bottom > highest + 0.3 * place.high }) { continue }
         let cells = heading_cells(state.words, runs[sizes..].to_vec(), place)
+        // entries of an index, which end with the number of their page
+        if needs_all && cells.any({ c => c.runs.count({ r => r.words.len() > 1 && is_value_cell(text_of_words(state.words, [r.words[r.words.len() - 1]])) }) > 1 }) { continue }
         if tears_names(state.words, named, cells) || cuts_names(state.words, lines, cells, old_spans(state.words, by_item, rows[..start].to_vec()), n, place.high) { continue }
         let top = heading_rows(state.words, cells, n)
         if start > 0 && sizes == 0 && is_same_heading(top, rows[..start].to_vec()) { continue }

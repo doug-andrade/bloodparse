@@ -178,6 +178,9 @@ test "a sentence, too few names and the head of the page are no names of a table
     // more rows of a list
     let more = [pieces_line(86.0, [("Texas", 72.0), ("Coyote", 200.0), ("Open", 330.0)]), pieces_line(100.0, [("Utah", 72.0), ("Elk", 200.0), ("Closed", 330.0)])]
     assert named_below(more.to_vec(), sorts, [72.0, 200.0, 330.0]) == first
+    // entries of an index with their pages
+    let entries = [pieces_line(86.0, [("Aliens 22", 72.0), ("Credits 25", 200.0)]), pieces_line(100.0, [("Annuities 12", 72.0), ("Crops 12", 200.0), ("Tips", 330.0)])]
+    assert named_below(entries.to_vec(), sorts, [72.0, 200.0, 330.0]) == first
 }
 
 test "a heading that asks for too much work stays as it was" {
