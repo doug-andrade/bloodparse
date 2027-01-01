@@ -114,8 +114,6 @@ Description ENFERMARIA Amount growth Amount due ward unit Amount growth Descript
 
 2019 growth Mean and of in of
 
----
-
 | and; | Terms with 2.1 ward |
 |---|---|
 |  | value due Hospital Nameper F1 RevenueQuantity |
@@ -132,8 +130,6 @@ F1 3% ééé
 
 Assets Year value Mean small model Note. Bold é large Region Terms ENFERMARIA Amount 1 10
 
----
-
 | Total | due |  |  |
 |---|---|---|---|
 | Net | Qty | VAT | VAT |
@@ -149,8 +145,6 @@ growth 240 model unit, 1,240 unit 1,240
 | Quantity price: | n/a | 1. | n/a Quarterly |
 | Assets Assets small growth city | 0.913 | ééé | - |
 | Item Revenue North large ward: | 12 |  |  |
-
----
 
 | Total Unit Price | due Amount | Total | Qty | VAT |
 |---|---|---|---|---|
@@ -665,8 +659,6 @@ Q1 Date ENFERMARIA n/a 240 ours 1 0.913 Item Share in ItemcostShare cost
 ---
 
 DateAmountMean Assets baseline Share <u>unit Date Share Terms in Description unit and Rate AmountNet Accuracy capita cost price model</u>
-
----
 
 | VAT | Item | Item | Item | Item | Amount |
 |---|---|---|---|---|---|
