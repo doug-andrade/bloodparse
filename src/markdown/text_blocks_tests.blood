@@ -192,6 +192,13 @@ test "a bold title of a law is one in the size of the text" {
     assert !is_law_title([body_line("§ 127.1313 Storage of hazardous materials.", 72.0, 100.0)], part)
 }
 
+test "the head of a page of laws is no title, as it names a section and not what it is about" {
+    for head in ["§ 150.506", "§172.510", "**§ 150.506**", "§§ 1.1–1.9", "§ 172.510 21 CFR Ch. I (4-1-23 Edition)"] { assert is_bare_section(head) }
+    for title in ["§ 127.1313 Storage", "§ 127.1313 Storage of hazardous materials.", "§ 1.5 CFR references", "Storage"] { assert !is_bare_section(title) }
+    let blocks_of_line = fn(text: str) { new_blocks([styled_line([(text, 72.0, "Arial-Bold")], 40.0, 10.0), body_line(FIRST_TALK[0], 72.0, 100.0), body_line(FIRST_TALK[1], 72.0, 112.0)]) }
+    assert blocks_of_line("§ 150.506")[0].starts_with("P ") && !blocks_of_line("§ 127.1313 Storage")[0].starts_with("P ")
+}
+
 test "a point of a text gives no names of columns to a table" {
     assert is_point_of_text(cut_paragraph("(c) The following segments are for command stations:"))
     assert is_point_of_text(cut_paragraph("[CGD 82-055, 48 FR 44535, as amended by USCG-2001-9286]"))

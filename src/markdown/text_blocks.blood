@@ -229,10 +229,22 @@ priv fn is_misread(lines: Vec<ProjectedLine>, p: TextPart, page: ParsedPage) -> 
 priv fn may_be_title(lines: Vec<ProjectedLine>, p: TextPart, score: f32, rules: PageRules) -> bool {
     let text = joined_part(lines, p)
     if text.char_count() > HEADING_MAX_TEXT_CHARS { return false }
+    if is_bare_section(text) { return false }
     if p.level is .Some(l) && l.is_named { return true }
     // the words of a chart are no titles, but some pages are one large drawing
     if lines[p.lines[0]].in_figure && !rules.styles.is_drawing && score < 1.0 { return false }
     !rules.is_toc && !(p.marker is .Some(m) && !m.ordered) && !is_caption_line(text) && !is_attribution_line(text)
+}
+
+/// Whether a text names a section without its title, as the head of a page of laws does: "§ 127.1313" or
+/// "§ 127.1313 33 CFR Ch. I (7-1-23 Edition)".
+priv fn is_bare_section(text: str) -> bool {
+    let plain = text.replace("*", "").replace("#", "")
+    let words = Vec<str>.new()
+    for w in plain.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() || !words[0].starts_with("§") { return false }
+    let at = if words[0] == "§" || words[0] == "§§" { 2 } else { 1 }
+    words.len() <= at || (words.len() > at + 2 && words[at + 1] == "CFR" && words[at + 2].starts_with("Ch"))
 }
 
 /// Whether a part is bold as a whole and starts as the sections of laws do, such as "§ 127.1313 Storage". Their titles are in

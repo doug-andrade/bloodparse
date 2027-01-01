@@ -232,7 +232,8 @@ gap between them become one. Here:
    (`paragraph_ends.blood`), such as the gap, the indent, the print, and whether the next word would have fit on the line above.
 2. What was cut is then looked at as a whole. Other trees weigh 40 facts (`title_signs.blood`) and say if it is a title, such as its print
    against that of the page, its length, and what stands around it. A tag or bookmark over a whole paragraph makes no title of it, and
-   neither do letters that OCR was unsure of, such as specks. A bold part that starts with "§" is a title even in the size of the text.
+   neither do letters that OCR was unsure of, such as specks. A bold part that starts with "§" is a title even in the size of the text,
+   but not the head of a page that only names a section, such as "§ 150.506".
 3. A paragraph or an item that goes on in the next column is joined with the rest in more cases, and not if the print is of another size,
    such as a caption and the text beside it.
 4. A point of a text, such as "(2) The buyer pays", gives no names of columns to a table below it, and two rows of names stay two.
