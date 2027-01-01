@@ -87,6 +87,18 @@ reader and PDFium took for each part.
 | `build_wasm.sh`, `check_wasm_browser.mjs` | Build `packages/wasm` (needs clang, lld and llvm, and `scripts/setup.sh` or its short form `scripts/setup.sh --wasm` first), and try it in Chromium. `node --test packages/wasm/package.test.mjs` tests it |
 | `check_docs.py` | Finds links and names of files in the docs that lead nowhere, files the docs don't mention, options in the agent skill (`skills/bloodparse/SKILL.md`) that the program doesn't have, and `Map` or `Set` in the Office reader |
 
+### What a person sees on the page
+`check_pages.py` tests `./bp` against facts that were read off the pictures of pages: a table's column names, two cells of one row, what comes
+first, where a paragraph ends, what is a title and what isn't, that there is no table. It doesn't see lost spaces between words. It takes a second, and CI runs it. A fact with `!` before it is known to be read
+wrongly; the check also fails when such a fact comes right, so that the mark is taken off. `--against OTHER_BP` says what reads worse and
+better than with another program. To add a fault, put its page and its facts into `pages`, if the page may be passed on.
+That folder isn't in `fixtures`, since several checks compare every PDF there with LiteParse.
+
+`judge_pages.py` is for what no script can tell. It finds the pages that two programs read in different ways, picks some to be judged by eye
+without saying which output is the new one. Verdicts on a set of pages are kept with a digest of the output, so that none is judged twice.
+It draws the pages with `pdftoppm` of Poppler.
+[releasing.md](releasing.md#check-the-accuracy) says how both are used before a release. `pages_test.py` tests the two.
+
 `blood test` leaves out one test on a Mac, as macOS allows no file names that aren't UTF-8.
 
 ## What is in `fixtures`

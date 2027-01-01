@@ -1,0 +1,311 @@
+# Facts read off pictures of these pages, for scripts/check_pages.py, which says what each kind means. `!`: known to be read wrongly.
+# The first ten pages and the last two had a fault in a version of 2026. The others were drawn at random from public documents, one of each.
+
+== cfr29-p43.pdf
+# Code of Federal Regulations 2023, title 29, volume 5, PDF page 43. Two columns of justified text, no table
+order | seek entry to a workplace | § 1903.5 | § 1903.6 | (b) In the situations described | identity of such representative | § 1903.7 | (b) Compliance Safety and Health Officers
+heading | § 1903.5 Entry not a waiver.
+heading | § 1903.7 Conduct of inspections.
+notables
+same | Any permission to enter, inspect, review records, or question any person, | authorized to grant any such waiver.
+! break | as quickly as possible; | (2) In circumstances where
+! break | or by both. | [36 FR 17850, Sept. 4, 1971
+break | to grant any such waiver. | § 1903.6 Advance notice of inspections.
+! break | except in the following situations: | (1) In cases of apparent imminent danger
+! break | an effective and thorough inspection. | (b) In the situations described
+break | and in other unusual circumstances. | (c) The Act provides
+break | additional records specified in § 1903.3. | (b) Compliance Safety and Health Officers
+notheading | In the situations described
+notheading | In circumstances where the inspection
+notheading | Subject to the provisions
+
+== cfr29-p217.pdf
+# The same volume, PDF page 217. A chart, and a small table that goes on in the second column
+row | 8 | 90
+row | 6 | 92
+row | 4 | 95
+row | 3 | 97
+! row | 1½ | 102
+row | ½ | 110
+! row | ¼ or less | 115
+! header | Duration per day, hours | Sound level dBA slow response
+notintable | When employees are subjected
+notintable | The employer shall administer a continuing
+notintable | The sampling strategy shall be designed
+order | (b)(1) When employees | (2) If the variations in noise level | (c) Hearing conservation program. | (d) Monitoring.
+! break | it is to be considered continuous. | TABLE G–16—PERMISSIBLE NOISE EXPOSURES
+! break | of personal protective equipment. | (2) For purposes of paragraphs (c)
+break | a monitoring program. | (i) The sampling strategy
+break | proper selection of hearing protectors. | (ii) Where circumstances
+notheading | When employees are subjected
+notheading | The sampling strategy shall be
+
+== cfr33-p1042.pdf
+# Title 33, volume 2, PDF page 1042. Ten small framed tables between the paragraphs
+row | 39°45.70′ N | 73°37.70′ W
+! row | 40°21.25′ N | 73°45.85′ W
+row | 40°20.53′ N | 73°49.65′ W
+row | 38°46.33′ N | 74°55.75′ W
+row | 38°49.80′ N | 74°34.60′ W
+! row | 38°45.45′ N | 74°56.20′ W
+! row | 38°44.45′ N | 74°34.35′ W
+row | 38°43.40′ N | 74°58.00′ W
+row | 38°45.10′ N | 74°56.60′ W
+row | 38°42.80′ N | 74°58.90′ W
+row | 38°48.32′ N | 74°55.30′ W
+row | 39°00.00′ N | 74°40.23′ W
+header | Latitude | Longitude
+! notintable | A traffic lane for southbound traffic
+notintable | A traffic lane for westbound traffic
+notintable | The Two-Way Traffic Route is recommended
+! has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
+heading | § 167.172 Off Delaware Bay: Southeastern approach.
+order | § 167.170 Off Delaware Bay | § 167.171 | § 167.172 | § 167.173
+! break | are described in §§ 167.171 through 167.174. | [CGD 97–004, 65 FR 12945, Mar. 10, 2000]
+break | from large, inbound vessel traffic. | (a) The Two-Way Traffic Route is bounded
+break | June 25, 2010] | § 167.170 Off Delaware Bay Approach
+notheading | A separation zone is established
+notheading | The Two-Way Traffic Route is recommended
+
+== cfr33-p982.pdf
+# The same volume, PDF page 982. A long table of five columns over two columns of text
+! header | Event name (typically) | Event location | Date of event | Latitude | Longitude
+! row | Waterfront Blues Festival Fireworks | Portland, OR | One day in July | 45°30′42″ N | 122°40′14″ W
+! row | Astoria-Warrenton 4th of July Fireworks. | Astoria, OR | One day in July | 46°11′34″ N | 123°49′28″ W
+! row | Yachats 4th of July | Yachats, OR | One day in July | 44°18′38″ N | 124°06′27″ W
+! row | Port of Cascade Locks 4th of July Fireworks. | Cascade Locks, OR. | One day in July | 45°40′15″ N | 121°53′43″ W
+! row | Huntington 4th of July | Huntington, OR | One day in July | 44°18′02″ N | 117°13′33″ W
+! row | The 4th of July at Pekin Ferry | Ridgefield, WA | Saturday before July 4th. | 45°52′07″ N | 122°43′53″ W
+row | Astoria Regatta | Astoria, OR | One day in August | 46°11′34″ N | 123°49′28″ W
+! row | Veterans Day Celebration | The Dalles, OR | One day in November. | 45°36′18″ N | 121°10′34″ W
+notintable | Special requirements
+order | 45°36′18″ N | (b) Special requirements. | This will provide on-scene notice that the safety zone is | placed above and below the word
+same | (b) Special requirements. | Fireworks barges or launch sites
+notheading | Fireworks barges or launch sites
+notheading | on-scene notice that the safety zone
+
+== crec-p46.pdf
+# Congressional Record of 14 June 2023, PDF page 46. Three columns of text, no table
+order | By Mr. MFUME: | H.R. 4122. | By Mrs. MILLER of Illinois: | By Mrs. MILLER-MEEKS: | By Mr. PANETTA: | H.R. 4132. | tion in the Government of the United States
+order | By Mr. RASKIN: | By Mr. SCHIFF: | By Ms. SCHRIER: | By Mr. SELF: | H.R. 4136. | By Ms. STEFANIK: | By Mr. TURNER: | By Mr. SOTO: | By Mr. CRANE:
+order | By Mr. CRANE: | H.J. Res. 71. | By Ms. WILLIAMS of Georgia: | By Mr. WOMACK: | ADDITIONAL SPONSORS | H.R. 33: Ms. HOYLE of Oregon. | H.R. 1122:
+notables
+has | This bill would rename a VA Clinic located in Plano, TX after Congressman Sam Johnson, an exemplary veteran
+has | H.R. 453: Mr. PERRY.
+! heading | ADDITIONAL SPONSORS
+! break | Article I, Section 8, clause 6 | The single subject of this legislation is:
+break | The right to access contraception. | By Mr. MFUME:
+! break | H.R. 4136. | Congress has the power to enact this legislation
+break | veteran, public servant, and American hero. | By Ms. STEFANIK:
+break | emergency proclamation in Iraw enacted in 2003. | By Ms. WILLIAMS of Georgia:
+! break | H.R. 453: Mr. PERRY. | H.R. 468: Mr. GRAVES of Louisiana and Mr. ROGERS of Alabama.
+notheading | Congress has the power to enact
+notheading | The single subject of this
+
+== cfr50-p823.pdf
+# Title 50, volume 9, PDF page 823. Two columns of text over a long table with groups
+header | Harvest limits | Open season
+row | Black Bear: 3 bears | July 1–June 30.
+row | Unit 26A remainder—1 bear by State subsistence registration permit | July 1–June 30.
+row | Unit 26B—1 bear | Jan. 1–Dec. 31.
+row | Unit 26C—1 bear | Aug. 10–June 30.
+row | Cows may be harvested | July 1–Apr. 30.
+row | Cows may be harvested | July 1–May 15.
+row | Unit 26C—10 caribou per day | July 1–Apr. 30.
+row | Unit 26A (excluding Anaktuvuk Pass residents), those portions within the Gates of the Arctic National Park—3 sheep. | Aug. 1–Apr. 30.
+notintable | In addition to other restrictions
+notintable | For the DeLong Mountain sheep
+order | (B) In addition | (C) In Kaktovik | two harvest limits in his/her possession at any one time. | (D) For the DeLong | TABLE 26 TO PARAGRAPH | Black Bear: 3 bears | Caribou: | Sheep: | Moose:
+break | with a firearm using rimfire cartridges. | (C) In Kaktovik, a federally
+! break | in his/her possession at any one time. | (D) For the DeLong Mountain sheep hunts
+break | in his/her possession at the same time. | TABLE 26 TO PARAGRAPH (n)(26)
+notheading | In Kaktovik, a federally
+notheading | For the DeLong Mountain sheep
+
+== cfr27-p787.pdf
+# Title 27, volume 1, PDF page 787. One table with sentences in its cells
+! header | Materials and use | Specific TTB limitation (if applicable) | FDA reference
+! row | Calcium sulfate (gypsum): To lower pH in sherry wine. | The sulfate content of the finished wine must not exceed 1.67 pounds per 1000 gallons (0.2 g/L), expressed as potassium sulfate. 27 CFR 24.214. | 21 CFR 184.1230.
+! row | See 27 CFR 24.245 | 21 CFR 184.1240.
+! row | See 27 CFR 24.243 | FDA advisory opinion dated September 8, 2016.
+! row | See 27 CFR 24.182 and 24.192 | 21 CFR 184.1033.
+row | from Rhizopus oryzae; or | 21 CFR 173.130.
+same | DMDC may be added to wine in a cumulative | 200 ppm (200 mg/L)
+has | Defoaming agents (polyoxyethylene 40 monostearate, silicon dioxide, dimethylpoly-siloxane, sorbitan monostearate, glyceryl mono-oleate and glyceryl dioleate): To control foaming, fermentation adjunct.
+order | Bakers yeast | Calcium carbonate | Calcium sulfate | Carbon dioxide | Casein | Chitosan | Citric acid | Copper sulfate | Defoaming | Dimethyl | Enzymatic
+
+== cfr29-p585.pdf
+# Title 29, volume 5, part 1910, PDF page 585. A small table that is cut in two by the end of the column
+! row | 4 to 6 inches from arc or torch | 150 | 3
+! row | 6 to 8 inches from arc or torch | 275 | 3½
+! row | 8 to 10 inches from arc or torch | 425 | 4½
+! row | 10 to 12 inches from arc or torch | 600 | 5½
+notintable | Freely movable hoods
+notintable | A fixed enclosure
+notintable | Do not take internally
+order | 3. Do not take internally. | (2) Ventilation for general welding and cutting | (3) Local exhaust hoods | 4 to 6 inches | 8 to 10 inches | (ii) Fixed enclosure. | (iv) Outside helper. | Oxygen shall never be used for ventilation.
+same | (A) In a space of less than 10,000 cubic | (284 m
+break | per welder. | (B) In a room having a ceiling height
+! break | 3. Do not take internally. | (2) Ventilation for general welding
+! break | significantly obstruct cross ventilation. | (ii) Minimum rate.
+! break | (c)(2)(i) of this section are not present. | (3) Local exhaust hoods and booths.
+break | 100 linear feet (30 m) per minute. | (4) Ventilation in confined spaces
+! break | under 42 CFR part 84 must be used. | (iii) Self-contained units.
+notheading | Freely movable hoods
+notheading | Where welding operations are carried
+
+== i1040-p94.pdf
+# IRS, Instructions for Form 1040 (2025), PDF page 94. A worksheet over three columns of text
+order | Before you begin: | 1. | Enter the total amount paid in 2025 | 2. | Enter your net profit | 3. | Self-employed health insurance deduction. | Earned income includes | Line 17 | One of the following statements must be true. | The insurance plan must be established | But if you were also eligible
+has | plan is established, minus any deductions on Schedule 1, lines 15 and 16. Don’t include Conservation Reserve Program payments exempt from self-employment tax
+heading | Line 17
+heading | Self-Employed Health Insurance Deduction
+notintable | You may be able to deduct the amount you paid
+notintable | If you are a partner, the policy can be
+! break | Schedule C or F. | • You were a partner with net earnings from self-employment.
+! break | the name of the business. | If you are a partner, the policy
+same | The insurance plan must be established under your business. | in the name of the business.
+has | tained by your spouse’s employer from September 30 through December 31, you can’t use
+! break | in the Instructions for Form 1040). | One of the following statements must
+break | on Form 1040 or 1040-SR, line 1a. | But if you were also eligible
+! break | as guaranteed payments. | If you are a more-than-2% shareholder
+break | health plan maintained by an employer. | Example. If you were eligible
+notheading | If you are a partner, the policy
+notheading | You were a partner with net earnings
+
+== bills118hr1-p60.pdf
+# H.R. 1 of the 118th Congress, PDF page 60. The lines are numbered
+! heading | SEC. 10023. DOMESTIC ENERGY INDEPENDENCE REPORT.
+! heading | SEC. 10024. GAO STUDY.
+! has | It is the sense of Congress that Congress disapproves of the proposed tax hike on the oil and natural gas industry in the President’s fiscal year 2024 budget request.
+! has | during the 15-year period preceding the date of enactment of this Act that have
+! break | reduced the energy independence of the United States; | (2) increased the regulatory burden
+! break | United States; or | (5) increased energy costs
+notables
+order | (b) SENSE OF CONGRESS. | SEC. 10023. | (1) reduced | (2) increased | (3) decreased | (4) reduced | (5) increased | SEC. 10024.
+notheading | Not later than 120 days
+notheading | It is the sense of Congress
+notheading | Not later than 1 year after
+
+== cfr50v12-p478.pdf
+# Title 50, volume 12, PDF page 478. Two tables of coordinates with lines of text between the rows
+header | Point number and reference location 1 | North lat. | West long.
+order | 18 East of South Pass | 19 South of Southwest Pass | 30 U.S. and Mexico EEZ boundary | Nearest identifiable landfall | TABLE 2 OF APPENDIX B | 1 Seaward limit | 9 Off Deadman Bay | 23 Seaward limit
+! row | 24 South of Freeport | 27°58.0′ | 95°00.0′
+! row | 26 Off Aransas Pass | 27°30.0′ | 96°23.5′
+! row | 2 North of Marquesas Keys | 24°48.0′ | 82°06.5′
+! row | 4 Off Sanibel Island—Inshore | 26°26.0′ | 82°29.0′
+! row | 11 Seaward limit of State and Federal Reef Fish Management Boundary south of Cape San Blas. | 29°32.2′ | 85°27.1′
+! row | 14 De Soto Canyon | 30°06.0′ | 86°55.0′
+! row | 20 Chandeleur Islands | 29°35.5′ | 88°37.0′
+
+== f1040-p2.pdf
+# IRS, Form 1040 (2026), page 2, without its fillable fields
+order | 11b | Amount from line 11a | 12e | Standard deduction or itemized deductions | 16 | 24c | Add lines 24a and 24b | Federal income tax withheld | 25d | 33 | Add lines 25d, 26, and 32c. | 37 | Subtract line 33 from line 24c. | Estimated tax penalty
+row | 14 | Add lines 12e, 12f, 13a, and 13b
+has | Add lines 22 and 23. This is your total tax
+has | Subtract line 14 from line 11b. If zero or less, enter -0-. This is your taxable income
+has | Refundable American opportunity credit from Form 8863, line 8
+has | Under penalties of perjury, I declare that I have examined this return and accompanying schedules and statements, and to the best of my knowledge and belief, they are true, correct, and complete.
+! order | Single or Married filing separately, $16,100 | Married filing jointly or Qualifying surviving spouse, $32,200 | Head of household, $24,150
+
+== f1065-p6.pdf
+# IRS, Form 1065 (2026), page 6, without its fillable fields
+order | Analysis of Net Income (Loss) per Return | General partners | Limited partners | Schedule L | Balance Sheets per Books | Inventories | Total assets | Liabilities and Capital | Accounts payable | Total liabilities and capital | Schedule M-1 | Schedule M-2
+has | Mortgages, notes, bonds payable in less than 1 year
+has | Income included on Schedule K, lines 1, 2, 3c, 5, 6a, 7, 8, 9a, 10, and 11, not recorded on books this year (itemize):
+has | Expenses recorded on books this year not included on Schedule K, lines 1 through 13e, and 21 (itemize):
+has | The partnership may be required to file Schedule M-3. See instructions.
+! header | (i) Corporate | (ii) Individual (active) | (iii) Individual (passive) | (iv) Partnership | (v) Exempt organization | (vi) Nominee/Other
+
+== fr2023-03-14-p182.pdf
+# Federal Register of 14 March 2023, PDF page 182. Three columns, a table across them, footnotes
+order | Later in 2020 | The proposed changes to the Fee Schedule | The Commission and the courts | Congress directed the Commission | would look at factors beyond | The Exchange believes the competing | The following table shows how | Monthly fee
+! header | Exchange | Type of connection or port | Monthly fee (per connection or per port)
+! row | 10Gb ULL connection | $13,500.
+! row | 10Gb Ultra fiber connection | $15,000 per connection.
+has | 3–4 ports: $200 each.
+has | 21 or more ports: $500 per port.
+notintable | Later in 2020, as the Exchange
+notintable | Congress directed the Commission
+! has | The Exchange experienced a monthly average trading volume of 3.43% for the month of October 2020.
+break | and other service offerings. | The proposed changes to the Fee
+break | supra note 19. | 78 See supra note 70.
+break | important to investors and listed companies.’’ 73 | Congress directed the Commission
+! break | by significant competitive forces.’’ 77 | The Exchange believes the competing
+break | infrastructure and other offerings. | The following table shows
+break | as unnecessary regulatory restrictions are removed.’’). | 75 See Securities Exchange Act
+notheading | The proposed changes to the Fee Schedule
+notheading | Congress directed the Commission
+notheading | The following table shows
+
+== nist-800-53r5-p388.pdf
+# NIST Special Publication 800-53, revision 5, PDF page 388
+heading | INFORMATION REFRESH
+heading | INFORMATION DIVERSITY
+heading | INFORMATION FRAGMENTATION
+same | SI-22 | INFORMATION DIVERSITY
+order | path by which it was exfiltrated or removed. | SI-21 | Retaining information for longer | SI-22 | Identify the following alternative sources | Use an alternative information source | Actions taken by a system service | SI-23
+! break | Related Controls: AU-13. | Control Enhancements: None.
+! break | Control Enhancements: None. | References:
+break | information sources]; and | b. Use an alternative
+same | Actions taken by a system service or a function | carried out, even in a degraded or debilitated manner.
+notintable | Identify the following alternative sources
+! break | by which it was exfiltrated or removed. | Related Controls: AU-13.
+! break | when no longer needed. | Discussion: Retaining information for longer
+! break | capture, and exfiltrate that information. | Related Controls: SI-14.
+! break | of information is corrupted or unavailable. | Discussion: Actions taken
+notheading | Retaining information for longer
+notheading | Related Controls
+
+== p946-p32.pdf
+# IRS, Publication 946 (2025), PDF page 32
+heading | What Is the Placed in Service Date?
+heading | What Is the Basis for Depreciation?
+heading | Which Recovery Period Applies?
+heading | Recovery Periods Under GDS
+! header | Property Class | Recovery Period
+row | 5-year property | 5 years
+row | 10-year property | 10 years
+row | 20-year property | 20 years
+! break | Nonresidential real property | Placed in service
+! break | Property class | Recovery period
+! break | Any special depreciation allowance. | • Basis adjustment for investment credit property
+order | Any deduction for removal of barriers to the disabled and the elderly. | Any disabled access credit | For additional credits and deductions | Which Recovery Period Applies? | Under GDS, property is depreciated
+same | The recovery period of property is the number of years | (GDS or ADS) used.
+break | constructed, or produced by you. | What Is the Placed in Service Date?
+break | when property is placed in service. | What Is the Basis for Depreciation?
+! break | see section 1016 of the Internal Revenue Code. | Enter the basis for depreciation
+break | (GDS or ADS) used. | Recovery Periods Under GDS
+notheading | You begin to claim depreciation
+! notheading | Any deduction for section 179 property
+
+== cfr33v3-p662.pdf
+# Code of Federal Regulations 2023, title 33, volume 3, PDF page 662. A table over the full width between two columns of text
+heading | § 401.63 Radio procedures.
+! once | C.I.P. No. 6-7 to C.I.P. No. 10-11
+! header | Station | Control sector number | Sector limits | Call in | Work | Listening watch
+row | Seaway Beauharnois | 1 | C.I.P No. 2 to C.I.P No. 6-7 | Ch. 14 | Ch. 14 | Ch. 14.
+row | Seaway Sodus | 4 | Cape Vincent to Mid Lake Ontario | Ch. 12 | Ch. 12 | Ch. 16.
+row | Seaway Long Point | 7 | C.I.P. No. 16 to Long Point | Ch. 11 | Ch. 11 | Ch. 16.
+order | VDX68 (Seaway Long Point) | § 401.63 | Seaway Welland | [75 FR 10690, Mar. 9, 2010] | § 401.64 | (e) When the downbound vessel
+same | and remain on that channel | St. Lambert Lock chamber.
+! break | The Seaway stations are located as follows: | VDX20 (Seaway Beauharnois)
+! break | Lock—Traffic Control Sector No. 2. | VDX21 (Seaway Iroquois)
+break | reported to the appropriate Seaway station. | (c) A down bound vessel
+! break | clear of St. Lambert Lock chamber. | (e) When the downbound vessel
+! break | but not yet at C.I.P. 2. | (g) In the event of an expected meeting
+notheading | Every vessel, intending to transit
+notheading | Seaway Beauharnois shall grant
+
+== cfr50v13-p148.pdf
+# Code of Federal Regulations 2023, title 50, volume 13, PDF page 148. A list of coordinates in two columns, no table
+! notables
+! order | (41) 46°53.32' N. lat. | (42) 46°51.55' N. lat. | (96) 42°34.78' N. lat. | (97) 42°31.47' N. lat. | (100) 42°28.48' N. lat. | (127) 39°54.98' N. lat.
+! same | (100) 42°28.48' N. lat., | 124°49.96' W. long.;
+! same | (127) 39°54.98' N. lat., | 124°08.71' W. long.;
+! break | (41) 46°53.32' N. lat., 125°00.00' W. long.; | (42) 46°51.55' N. lat.
+order | (38) 47°03.34′ N. lat. | (40) 46°55.00′ N. lat.
+has | 42°34.78′ N. lat., 124°46.56′ W. long.;
+! has | 40°17.17′ N. lat., 124°32.21′ W. long.;
+notheading | 47°03.34′ N. lat.

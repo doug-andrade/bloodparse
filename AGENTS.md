@@ -27,6 +27,8 @@ scripts/check_docs.py                  # after a change to the docs, or to which
 - On a Mac, put `scripts/without_mac_fonts.sh` in front of `blood test` and the checks.
 - Output that differs from LiteParse's on purpose needs `scripts/accuracy.py` before and after, an entry in
   `DIFFERENCES.md` and its own test.
+- `scripts/check_pages.py` checks what a person sees on a page, also where LiteParse is wrong. A fault you find gets its facts in
+  `pages`; take off a mark `!` when it says MENDED, and never set one on a fact that held.
 - Title pull requests `type(part): what changed` ([which](CONTRIBUTING.md#give-it-a-title)).
 - Claim no speedup without a measured comparison, and don't edit the numbers in `BENCHMARKS.md` or the
   pictures in `docs/images` by hand: scripts make them.
