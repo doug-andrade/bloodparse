@@ -16,6 +16,7 @@ const LEAST_BARS: u64 = 6
 const MOST_LINES_BELOW: u64 = 6
 
 /// A number that may stand at an axis. `at` is its middle along the axis, and `near` and `far` are its edges across it.
+@derive(Copy)
 priv struct Tick { value: f64, at: f32, near: f32, far: f32, high: f32, word: u64 }
 
 /// The edge that numbers below each other share: the far one, the near one or the middle.

@@ -7,7 +7,7 @@ priv fn down(x: f32, y1: f32, y2: f32) -> GraphicPrimitive { .Stroke { x1: x, y1
 
 /// The lines of text of each chart that is found.
 priv fn chart_lines(lines: Vec<ProjectedLine>, graphics: Vec<GraphicPrimitive>) -> Vec<Vec<str>> {
-    charts_of(page_words(lines, 612.0), extract_rule_segments(graphics), graphics).map { c => if c.block.block is .GridFallback { lines } { lines.clone() } else { [] } }
+    charts_of(page_words(lines, 612.0), extract_rule_segments(graphics), graphics).map { c => if c.block.block is .GridFallback { lines: own } { own.clone() } else { [] } }
 }
 
 /// A chart of two bars with the numbers 40 to 0 on its left, and what stands below it.
