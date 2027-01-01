@@ -58,7 +58,7 @@ header | Latitude | Longitude
 notintable | A traffic lane for southbound traffic
 notintable | A traffic lane for westbound traffic
 notintable | The Two-Way Traffic Route is recommended
-! has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
+has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
 heading | § 167.172 Off Delaware Bay: Southeastern approach.
 order | § 167.170 Off Delaware Bay | § 167.171 | § 167.172 | § 167.173
 break | are described in §§ 167.171 through 167.174. | [CGD 97–004, 65 FR 12945, Mar. 10, 2000]

@@ -1,0 +1,426 @@
+{
+  "total_pages": 2,
+  "pages": [
+    {
+      "page": 1,
+      "width": 100.0,
+      "height": 100.0,
+      "text": "  readable text both readable\nupper while\n      आ(का नमस्ते\n\n      and fictional",
+      "text_items": [
+        {
+          "text": "readable text both readable",
+          "x": 46.769997,
+          "y": 4.574005,
+          "width": 109.088005,
+          "height": 9.023994,
+          "font_name": "Pragmatica",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "upper while",
+          "x": 6.91,
+          "y": 24.030006,
+          "width": 42.520008,
+          "height": 11.689995,
+          "font_name": "Helvetica",
+          "font_size": 10.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "आ(का नमस्ते",
+          "x": 68.64,
+          "y": 40.266006,
+          "width": 60.36,
+          "height": 13.5359955,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "and fictional",
+          "x": 58.370003,
+          "y": 76.715,
+          "width": 50.399986,
+          "height": 10.521004,
+          "font_name": "Helvetica",
+          "font_size": 9.0,
+          "confidence": 1.0
+        }
+      ],
+      "complexity": {
+        "page_number": 1,
+        "text_length": 80,
+        "text_coverage": 0.28287593,
+        "has_substantial_images": true,
+        "image_block_count": 1,
+        "image_coverage": 0.81,
+        "largest_image_coverage": 0.81,
+        "full_page_image": false,
+        "uncovered_vector_area": null,
+        "is_garbled": false,
+        "page_area": 10000.0,
+        "needs_ocr": true,
+        "reasons": [
+          "embedded-images"
+        ],
+        "layout": {
+          "column_count": 1,
+          "ruled_table_count": 0,
+          "ruled_table_coverage": 0.0,
+          "text_table_run_count": 0,
+          "figure_count": 0,
+          "figure_coverage": 0.0,
+          "is_complex": false,
+          "reasons": []
+        }
+      }
+    },
+    {
+      "page": 2,
+      "width": 300.0,
+      "height": 200.0,
+      "text": "    are readable renders is report still renders a are renders a both\n    bViZgAVah hZeY OecutiMe maGor arXiv maGor iNdm;s;=udf iNdm;s;=udf\n    !\"# %&\"#&%' '(!\"#!%# '&)(*+\"'\n    renders    both\n        horiQon McDonald cVdaVTe iPhone\n        cVdaVTe horiQon bViZgAVah hZeY hZeY McDonald iPhone OecutiMe horiQon hZeY maGor McDonald\n    McDonald DataEncoder hZeY bViZgAVah iNdm;s;=udf bViZgAVah McDonald arXiv McDonald iNdm;s;=udf hZeY DataEncoder\n    !\"# 2!.%*)!(&# ! (1!( *' ! ! #!(&' ,!%'&% ! !' 71*'\n    bViZgAVah horiQon iNdm;s;=udf hZeY arXiv horiQon McDonald OecutiMe DataEncoder OecutiMe iNdm;s;=udf cVdaVTe\n\n    text        are\n   *' %+-(*\"3        ,-./*) 0*(1 2*)(*+\"!/ (1&\n    !%& %&!#!./& ! !%& 2!.%*)!(&# (1& !%& '(*//\n        cVdaVTe iPhone h\n  iNdm;s;=udf hZeY    McDonald cVdaVTe maGor arXiv\n        !\n\n  DataEncoder arXiv cVdaVTe DataEncoder      fictional while\n        fictional and\niNdm;s;=udf bViZgAVah hZeY iPhone McDonald bViZgAVah hZeY iPhone\n                          while report\n\n\n\n\n\n\n\n\n\n\n    2+\"( ,-./*) -,,&% %&!#!./& 01*/& 2+\"( *' '(*// !%& '(!\"#!%# \"!5&' (&6(\n\n\n\n\n\n\n\n\n    dates a\n\n! 2!.%*)!(&# ! \"!5&' 2+\"( 01*/& (1!( 71*' '(!\"#!%# 71*' !%&\n\n\n\n\n\n\n\n\n\n    maGor maGor\n    DataEncoder cVdaVTe cVdaVTe horiQon arXiv h\n        %&\"#&%' '&)(*+\" 4-!\"(*(*&' '&)(*+\"\n    cVdaVTe iPhone iPhone horiQon",
+      "text_items": [
+        {
+          "text": "are readable renders is report still renders a are renders a both",
+          "x": 58.61196,
+          "y": -135.28458,
+          "width": 279.38647,
+          "height": 279.38647,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "bViZgAVah hZeY OecutiMe maGor arXiv maGor iNdm;s;=udf iNdm;s;=udf",
+          "x": 80.76169,
+          "y": -84.370605,
+          "width": 309.34833,
+          "height": 120.18637,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 9.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "!\"# %&\"#&%' '(!\"#!%# '&)(*+\"'",
+          "x": 157.60114,
+          "y": -19.209167,
+          "width": 78.02939,
+          "height": 33.753006,
+          "font_name": "Webdings",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "renders",
+          "x": 140.72,
+          "y": 9.940002,
+          "width": 39.319992,
+          "height": 11.279999,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 10.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "both",
+          "x": 228.1,
+          "y": 6.9619904,
+          "width": 17.667007,
+          "height": 10.152008,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 9.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "horiQon McDonald cVdaVTe iPhone",
+          "x": 238.62,
+          "y": 10.643997,
+          "width": 120.512024,
+          "height": 9.024002,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "cVdaVTe horiQon bViZgAVah hZeY hZeY McDonald iPhone OecutiMe horiQon hZeY maGor McDonald",
+          "x": 230.19,
+          "y": 14.25,
+          "width": 430.47003,
+          "height": 11.279999,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 10.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "McDonald DataEncoder hZeY bViZgAVah iNdm;s;=udf bViZgAVah McDonald arXiv McDonald iNdm;s;=udf hZeY DataEncoder",
+          "x": 21.26,
+          "y": 18.248001,
+          "width": 331.44598,
+          "height": 6.76799,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "!\"# 2!.%*)!(&# ! (1!( *' ! ! #!(&' ,!%'&% ! !' 71*'",
+          "x": 40.67,
+          "y": 36.878006,
+          "width": 126.084,
+          "height": 6.76799,
+          "font_name": "Webdings",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "bViZgAVah horiQon iNdm;s;=udf hZeY arXiv horiQon McDonald OecutiMe DataEncoder OecutiMe iNdm;s;=udf cVdaVTe",
+          "x": 59.99,
+          "y": 42.25801,
+          "width": 335.95203,
+          "height": 6.76799,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "text",
+          "x": 33.591675,
+          "y": 65.12538,
+          "width": 19.314178,
+          "height": 15.280373,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 9.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "are",
+          "x": 224.05,
+          "y": 65.774,
+          "width": 9.776001,
+          "height": 9.023994,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "*' %+-(*\"3",
+          "x": 13.797962,
+          "y": 76.34456,
+          "width": 33.913383,
+          "height": 33.913383,
+          "font_name": "Webdings",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": ",-./*) 0*(1 2*)(*+\"!/ (1&",
+          "x": 172.31,
+          "y": 79.794,
+          "width": 90.91202,
+          "height": 9.023994,
+          "font_name": "Webdings",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "!%& %&!#!./& ! !%& 2!.%*)!(&# (1& !%& '(*//",
+          "x": 46.83,
+          "y": 83.31,
+          "width": 207.22993,
+          "height": 11.279999,
+          "font_name": "Webdings",
+          "font_size": 10.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "cVdaVTe iPhone h",
+          "x": 217.72,
+          "y": 83.954,
+          "width": 140.27402,
+          "height": 20.304,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 18.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "iNdm;s;=udf hZeY",
+          "x": 10.491952,
+          "y": 89.616066,
+          "width": 84.13584,
+          "height": 84.13584,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "McDonald cVdaVTe maGor arXiv",
+          "x": 154.29,
+          "y": 100.286,
+          "width": 179.304,
+          "height": 13.5359955,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "!",
+          "x": 55.24168,
+          "y": 119.449524,
+          "width": 5.6174393,
+          "height": 10.326233,
+          "font_name": "Webdings",
+          "font_size": 9.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "DataEncoder arXiv cVdaVTe DataEncoder",
+          "x": 10.74,
+          "y": 150.442,
+          "width": 175.869,
+          "height": 10.151993,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 9.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "fictional while",
+          "x": 221.11,
+          "y": 150.286,
+          "width": 89.17198,
+          "height": 13.5359955,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "fictional and",
+          "x": 152.72,
+          "y": 160.558,
+          "width": 37.997986,
+          "height": 6.7680054,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "iNdm;s;=udf bViZgAVah hZeY iPhone McDonald bViZgAVah hZeY iPhone",
+          "x": 169.95,
+          "y": 162.898,
+          "width": 184.41603,
+          "height": 6.7680054,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 6.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "while report",
+          "x": 233.06,
+          "y": 164.07,
+          "width": 58.080017,
+          "height": 11.279999,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 10.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "2+\"( ,-./*) -,,&% %&!#!./& 01*/& 2+\"( *' '(*// !%& '(!\"#!%# \"!5&' (&6(",
+          "x": 41.135998,
+          "y": -310.48584,
+          "width": 13.535999,
+          "height": 387.69583,
+          "font_name": "Webdings",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "dates a",
+          "x": 185.834,
+          "y": 36.949997,
+          "width": 9.024002,
+          "height": 25.880005,
+          "font_name": "TTE1A2B3C4t00",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "! 2!.%*)!(&# ! \"!5&' 2+\"( 01*/& (1!( 71*' '(!\"#!%# 71*' !%&",
+          "x": 208.974,
+          "y": -320.99402,
+          "width": 20.304,
+          "height": 484.43402,
+          "font_name": "Webdings",
+          "font_size": 18.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "maGor maGor",
+          "x": 52.002483,
+          "y": -22.609558,
+          "width": 127.33739,
+          "height": 66.55501,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 18.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "DataEncoder cVdaVTe cVdaVTe horiQon arXiv h",
+          "x": 73.50399,
+          "y": 6.128189,
+          "width": 239.03955,
+          "height": 145.82816,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 12.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "%&\"#&%' '&)(*+\" 4-!\"(*(*&' '&)(*+\"",
+          "x": 230.36598,
+          "y": 81.748795,
+          "width": 115.789536,
+          "height": 72.062775,
+          "font_name": "Webdings",
+          "font_size": 8.0,
+          "confidence": 1.0
+        },
+        {
+          "text": "cVdaVTe iPhone iPhone horiQon",
+          "x": 115.27359,
+          "y": 88.209305,
+          "width": 136.26149,
+          "height": 63.041504,
+          "font_name": "ABCDEF+Mathtime",
+          "font_size": 10.0,
+          "confidence": 1.0
+        }
+      ],
+      "complexity": {
+        "page_number": 2,
+        "text_length": 1097,
+        "text_coverage": 1.3515708,
+        "has_substantial_images": true,
+        "image_block_count": 2,
+        "image_coverage": 0.020833334,
+        "largest_image_coverage": 0.010416667,
+        "full_page_image": false,
+        "uncovered_vector_area": null,
+        "is_garbled": false,
+        "page_area": 60000.0,
+        "needs_ocr": true,
+        "reasons": [
+          "embedded-images"
+        ],
+        "layout": {
+          "column_count": 1,
+          "ruled_table_count": 0,
+          "ruled_table_coverage": 0.0,
+          "text_table_run_count": 0,
+          "figure_count": 0,
+          "figure_coverage": 0.0,
+          "is_complex": false,
+          "reasons": []
+        }
+      }
+    }
+  ],
+  "outline": []
+}

@@ -122,10 +122,27 @@ test "a page set sideways is content, a stamp in the margin is not" {
 test "slanted letters on a level line are no stamp" {
     // LiteParse leaves such headings out
     let page = stacked(["An italic heading made by slanting"], 10.0)
+    page.projected_lines[0].spans[0].text = page.projected_lines[0].text.clone()
     page.projected_lines[0].spans[0].rotation = 12.0
     page.projected_lines[0].spans[0].width = 200.0
     page.projected_lines[0].spans[0].height = 10.0
     assert !is_rotated_line(page.projected_lines[0])
-    page.projected_lines[0].spans[0].height = 45.0
+    // the same turned by 12 degrees: 200 long and 10 high
+    page.projected_lines[0].spans[0].width = 197.7
+    page.projected_lines[0].spans[0].height = 51.4
+    assert is_rotated_line(page.projected_lines[0])
+}
+
+test "a short title in slanted letters is no stamp either" {
+    // LiteParse leaves it out, and so did we: its box is as high as that of a short text that is really turned
+    let page = stacked(["SUMMARY"], 10.0)
+    page.projected_lines[0].spans[0].text = "SUMMARY"
+    page.projected_lines[0].spans[0].rotation = 12.0
+    page.projected_lines[0].spans[0].width = 45.0
+    page.projected_lines[0].spans[0].height = 9.0
+    assert !is_rotated_line(page.projected_lines[0])
+    // the same word turned: 45 long and 9 high, by 12 degrees
+    page.projected_lines[0].spans[0].width = 45.9
+    page.projected_lines[0].spans[0].height = 18.2
     assert is_rotated_line(page.projected_lines[0])
 }

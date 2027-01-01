@@ -233,8 +233,10 @@ priv fn follows_text(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: LineSt
             if !has_digit(words[w].text) && words[w].text.len() > 1 { plain += 1 }
         } }
         let (x, right) = (l[0].x, l[l.len() - 1].right)
+        // a note in brackets, such as where a rule was published, is text with many numbers
+        let is_note = plain > 1 && words[l[0].words[0]].text.starts_with("[")
         // text on one side of the spaces is a cell
-        if x < spaces[0].0 && right > spaces[spaces.len() - 1].1 && right - x > 0.8 * wide && all > 4 && 2 * plain > all { return true }
+        if x < spaces[0].0 && right > spaces[spaces.len() - 1].1 && right - x > 0.8 * wide && all > 4 && (2 * plain > all || is_note) { return true }
     }
     false
 }

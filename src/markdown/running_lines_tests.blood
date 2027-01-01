@@ -119,7 +119,7 @@ test "a date is no range of pages" {
 /// The running lines of one page, from each line's text, y and size.
 priv fn chrome_of(lines: [(str, f32, f32)]) -> Vec<u64> {
     let all = Vec.from_fn(lines.len()) { i => plain_line(lines[i].0, 50.0, lines[i].1, lines[i].2, lines[i].2) }
-    detect_single_page_chrome(page_of(all), 10.0).items_view().to_vec()
+    detect_single_page_chrome(page_of(all), 10.0, std.BTreeSet.new()).items_view().to_vec()
 }
 
 test "an address at the top or a citation at the bottom goes" {
@@ -137,7 +137,7 @@ test "a title, or an address close to the text, stays" {
 test "a list of references at the top stays" {
     let lines = [plain_line("References", 50.0, 20.0, 16.0, 16.0)].to_vec()
     for k in 0..12 { lines.push(plain_line("[${k + 1}] https://example.org/ref/$k", 50.0, 46.0 + 17.0 * k.to_f32(), 14.0, 11.0)) }
-    assert detect_single_page_chrome(page_of(lines), 11.0).len() == 0
+    assert detect_single_page_chrome(page_of(lines), 11.0, std.BTreeSet.new()).len() == 0
 }
 
 test "two running lines close to each other go together" {
@@ -158,7 +158,7 @@ test "line numbers in the margin go, also when they start again" {
         body.bbox.width = 350.0
         lines.push(body)
     }
-    let found = detect_single_page_chrome(page_of(lines), 10.7)
+    let found = detect_single_page_chrome(page_of(lines), 10.7, std.BTreeSet.new())
     assert found.len() == 8
     for i in 0..8 { assert found.contains(i * 2) }
 }
@@ -185,5 +185,100 @@ test "the last line of the page's first reference stays after an abbreviation" {
         plain_line("based on upper gradients. New Mathematical Monographs", 60.5, 106.0, 10.0, 10.0)].to_vec()
     lines[0].bbox.width = 370.0
     lines[1].bbox.width = 170.0
-    assert detect_single_page_chrome(page_of(lines), 10.0).len() == 0
+    assert detect_single_page_chrome(page_of(lines), 10.0, std.BTreeSet.new()).len() == 0
+}
+
+/// Whether `text` at `y` on page 4 looks like a running line, with the same line on page 6 too if it `repeats`.
+priv fn goes_as_chrome(text: str, y: f32, repeats: bool) -> bool {
+    let pages = Vec.from_fn(3) { k =>
+        let lines = [plain_line("Body line.", 50.0, 300.0, 10.0, 10.0), plain_line("More body.", 50.0, 312.0, 10.0, 10.0)].to_vec()
+        if k == 0 || (k == 2 && repeats) { lines.push(plain_line(text, 50.0, y, 10.0, 10.0)) }
+        let page = page_of(lines)
+        page.page_number = 4 + k
+        page
+    }
+    detect_single_page_chrome(pages[0], 10.0, repeated_chrome(pages)).len() == 1
+}
+
+test "a note or title with an address, years or pages stays at the edge of a page" {
+    // LiteParse drops each of these
+    for foot in ["(5) Annual catch report 2019, www.example.org/reports", "3 Smith, Rivers of the North, 2004, 12-19, https://example.org/a",
+        "Apply on the loan portal at https://example.org/loans", "* Data for 2001, pages 12-15", "Budget 2016-2017",
+        "Smith, J. (2004). Rivers of the North. Hydrology Letters, 12-19."] {
+        assert !goes_as_chrome(foot, 770.0, false)
+    }
+    assert !goes_as_chrome("Annual report 2016-2017", 20.0, false)
+}
+
+test "the same line goes where another page has it too, and what only running lines say goes at once" {
+    for foot in ["Visit us at www.example.org today", "Hydrology Letters 12, 41-49, 2004", "Budget 2016-2017"] {
+        assert goes_as_chrome(foot, 770.0, true)
+    }
+    for foot in ["17", "Page 4 of 9", "© 2023 Acme Corp", "www.example.org", "doi:10.1000/182", "www.example.org Letters 12, 41-49, 2004"] {
+        assert goes_as_chrome(foot, 770.0, false)
+    }
+}
+
+test "a running line is the same with another page's number on either side" {
+    for text in ["Federal Notices / Vol. 12, No. 4", "IV Federal Notices / Vol. 12, No. 4", "Federal Notices / Vol. 12, No. 4 VII", "212 Federal Notices / Vol. 12, No. 4"] {
+        assert band_key(true, text) == "h:federal notices / vol. #, no."
+    }
+    assert band_key(false, "Civil notices 3") == "f:civil notices" && band_key(false, "IV 3") == "f:iv #"
+}
+
+test "numbers of a chart at the foot of a page are no page numbers" {
+    let lines: Vec<ProjectedLine> = [plain_line("Body line.", 50.0, 300.0, 10.0, 10.0)]
+    for k in 0..5 { lines.push(plain_line("${k * 20}", 50.0 + 60.0 * k.to_f32(), 740.0, 10.0, 10.0)) }
+    assert detect_single_page_chrome(page_of(lines), 10.0, std.BTreeSet.new()).len() == 0
+    // the number of the page, on the left and on the right
+    let two = [plain_line("Body line.", 50.0, 300.0, 10.0, 10.0), plain_line("7", 50.0, 740.0, 10.0, 10.0), plain_line("7", 500.0, 740.0, 10.0, 10.0)].to_vec()
+    assert detect_single_page_chrome(page_of(two), 10.0, std.BTreeSet.new()).len() == 2
+}
+
+/// How many running lines pages have whose first line is `word` and a number each.
+priv fn heads(numbers: [u64], word: str) -> u64 {
+    let pages = Vec.from_fn(numbers.len()) { i => header_footer_page(i + 1, "$word ${numbers[i]}", "", "Body ${i + 1}.") }
+    compute_header_footer_set(pages).len()
+}
+
+test "titles that count something else than pages stay" {
+    // LiteParse drops them, as they are the same but for the number
+    assert heads([1, 3, 5, 7], "Step") == 0
+    // the numbers of the pages, also from another start and with one that was read wrongly, and a chapter over several pages
+    assert heads([1, 2, 3, 4], "Report") == 1
+    assert heads([211, 212, 213, 214], "Report") == 1
+    assert heads([11, 12, 73, 14], "Report") == 1
+    assert heads([2, 2, 2, 3], "Chapter") == 1
+    // pages taken out of a longer document, and only its odd ones
+    for word in ["Manual", "Operations Manual", "Página |", "Seite"] { assert heads([3, 17, 42, 88], word) == 1 && heads([1, 4, 5, 9], word) == 1 }
+    for word in ["Operations Manual", "Página |", "Seite"] { assert heads([1, 3, 5, 7], word) == 1 }
+}
+
+/// A page with text turned in its margin, which layout stacks above the rest: every level line comes `down` lower.
+priv fn page_with_turned_margin(lines: [(str, f32)], down: f32) -> ParsedPage {
+    let all = Vec.from_fn(lines.len()) { i => line_of_item(lines[i].0, 50.0, lines[i].1 + down, 10.0, i) }
+    let page = page_of(all)
+    page.projected_item_frames = Vec.from_fn(lines.len()) { i =>
+        let box = Rect { x: 50.0, y: lines[i].1, width: 100.0, height: 10.0 }
+        ItemFrame { projected: Rect { x: 50.0, y: lines[i].1 + down, width: 100.0, height: 10.0 }, original: box }
+    }
+    page
+}
+
+test "beside turned text in the margin, lines are where the page shows them" {
+    // LiteParse takes the note in the middle for the foot of the page
+    let note = "[CGD 12-345, 49 FR 12345, Jan. 5, 1984, 12-19]"
+    for down in [0.0f32, 400.0, 780.0] {
+        let page = page_with_turned_margin([("Coast Guard, DHS", 40.0), ("Body line.", 200.0), (note.clone(), 370.0), ("More body.", 420.0), ("981", 750.0)], down)
+        assert detect_single_page_chrome(page, 10.0, std.BTreeSet.new()).items_view().to_vec() == [4]
+        let pages = Vec.from_fn(3) { i =>
+            let p = page.clone()
+            p.page_number = i + 1
+            p
+        }
+        let running = compute_header_footer_set(pages)
+        assert running.len() == 2 && running.contains("h:coast guard, dhs") && running.contains("f:#")
+        assert is_running_header(page.projected_lines[0], page, running) && is_running_footer(page.projected_lines[4], page, running)
+        assert !is_running_footer(page.projected_lines[2], page, running)
+    }
 }

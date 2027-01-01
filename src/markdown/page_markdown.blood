@@ -11,6 +11,8 @@ priv struct DocumentRules {
     body: f32
     sizes: Vec<HeadingSize>
     running: std.BTreeSet<str>
+    /// What `repeated_chrome` found.
+    chrome: std.BTreeSet<str>
 }
 
 priv fn document_rules(mut pages: Vec<ParsedPage>, config: LiteParseConfig) -> DocumentRules {
@@ -20,6 +22,7 @@ priv fn document_rules(mut pages: Vec<ParsedPage>, config: LiteParseConfig) -> D
         body
         sizes: build_heading_map(pages, body)
         running: if config.keep_headers_footers { std.BTreeSet.new() } else { compute_header_footer_set(pages) }
+        chrome: if config.keep_headers_footers { std.BTreeSet.new() } else { repeated_chrome(pages) }
     }
 }
 
@@ -49,7 +52,7 @@ priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: V
     let options = BlockOptions {
         sizes: rules.sizes.clone()
         running: rules.running.clone()
-        chrome: page_chrome(page, rules.body, config.keep_headers_footers)
+        chrome: page_chrome(page, rules, config.keep_headers_footers)
         outline: outline.filter { o => o.page_index >= 0 && o.page_index.to_u64() + 1 == page.page_number }
         image_mode: config.image_mode
         old_tables: config.old_tables
@@ -78,9 +81,9 @@ priv fn joined_markdown(pages: Vec<ParsedPage>, markdown: bool) -> str {
 
 /// The lines that look like running headers and footers on the page alone, and the line numbers in
 /// its margin.
-priv fn page_chrome(page: ParsedPage, body: f32, keep_running: bool) -> Set<u64> {
+priv fn page_chrome(page: ParsedPage, rules: DocumentRules, keep_running: bool) -> Set<u64> {
     // the lines that look like running ones come with the numbers, on a page with a height
-    let out = if keep_running || page.page_height <= 0.0 { detect_margin_line_numbers(page, body) } else { detect_single_page_chrome(page, body) }
+    let out = if keep_running || page.page_height <= 0.0 { detect_margin_line_numbers(page, rules.body) } else { detect_single_page_chrome(page, rules.body, rules.chrome) }
     if !keep_running {
         for i in model_chrome(page).items_view() { out.insert(i) }
     }
