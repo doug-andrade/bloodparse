@@ -435,3 +435,96 @@ test "a narrow justified column makes no table" {
         (133.0, [("level,", 72.0), ("and", 116.0), ("the", 145.0), ("rest", 174.0), ("fed", 208.0), ("nothing", 237.0), ("at", 286.0), ("all.", 311.0)])
     ]) == []
 }
+
+test "numbers that are all followed by the same sign are a table and no two lists" {
+    assert leftover_rows([
+        (100.0, [("Latitude", 72.0), ("Longitude", 240.0)])
+        (112.0, [("40°32'20\" N", 72.0), ("73°04'57\" W", 240.0)])
+        (124.0, [("40°30'58\" N", 72.0), ("72°58'25\" W", 240.0)])
+        (136.0, [("40°34'07\" N", 72.0), ("70°19'23\" W", 240.0)])
+    ]) == [["Latitude | Longitude", "40°32'20\" N | 73°04'57\" W", "40°30'58\" N | 72°58'25\" W", "40°34'07\" N | 70°19'23\" W"]]
+}
+
+/// Which lines `even_lines` takes out of `rows` to read alone, from and to.
+priv fn even_places(rows: [(f32, Vec<(str, f32)>)]) -> Vec<(u64, u64)> {
+    let page = number_pages(rows.to_vec().map { l => pieces_line(l.0, l.1) }, 612.0)[0].clone()
+    let own = Vec.from_fn(page.words.len()) { w => w }
+    let high = letters_high(page.words, own)
+    let (space, number_space) = usual_spaces(page.words, own)
+    let state = WholePage { words: page.words.clone(), own, space, number_space, lines: [], rules: [], down: [], looks: 0, may_go_across: false }
+    let lines = pieces_of_words(state, state.own)
+    lines.sort_by { a, b => total_cmp(a[0].mid, b[0].mid) }
+    even_lines(page.words, lines, LineStretch { from: 0, to: lines.len(), cuts: 0 }, high).map { s => (s.from, s.to) }
+}
+
+test "a few even lines close to the text around them are tried alone" {
+    assert even_places([
+        (100.0, [("the area is closed by", 72.0), ("lines that join the points", 190.0)])
+        (111.0, [("and by no other line, as is shown", 72.0), ("upon all of them", 247.0)])
+        (122.0, [("Part", 100.0), ("Place", 280.0)])
+        (133.0, [("Bow", 100.0), ("Front", 280.0)])
+        (144.0, [("Keel", 100.0), ("Below", 280.0)])
+        (155.0, [("Stern", 100.0), ("Back", 280.0)])
+        (166.0, [("which holds until the owner", 72.0), ("has it changed by us", 217.0)])
+        (177.0, [("and has paid", 72.0), ("for all of the work that is done", 142.0)])
+    ]) == [(2u64, 6u64)]
+    // text in two columns of the page, with the same space in each line
+    assert even_places([
+        (100.0, [("the area is closed by these", 72.0), ("lines that join the points", 217.0)])
+        (111.0, [("and by no other line, as is", 72.0), ("shown upon all of the maps", 217.0)])
+        (122.0, [("Part", 100.0), ("Place", 280.0)])
+        (133.0, [("Bow", 100.0), ("Front", 280.0)])
+        (144.0, [("Keel", 100.0), ("Below", 280.0)])
+        (155.0, [("Stern", 100.0), ("Back", 280.0)])
+        (166.0, [("which holds until the owner", 72.0), ("has it changed by all of us", 217.0)])
+        (177.0, [("and has paid for the work", 72.0), ("that is done in this harbour", 217.0)])
+    ]) == []
+}
+
+test "text in several columns above and below a few even lines is no text around a table" {
+    // three columns of text, with a list in the first two
+    let rows: Vec<(f32, Vec<(str, f32)>)> = [
+        (100.0, [("the House considers the", 72.0), ("bill that was sent here", 197.0), ("by the other committee", 322.0)])
+        (111.0, [("and all of its members", 72.0), ("have voted on it before", 197.0), ("the end of that session", 322.0)])
+        (122.0, [("By Mrs. Lee", 72.0), ("By Mr. Payne", 240.0)])
+        (133.0, [("By Ms. Hoyle", 72.0), ("By Mr. Trone", 240.0)])
+        (144.0, [("By Mr. Davis", 72.0), ("By Ms. Adams", 240.0)])
+        (155.0, [("By Mr. Byrne", 72.0), ("By Mrs. Cole", 240.0)])
+        (166.0, [("By Mr. Diaz", 72.0), ("By Ms. Evans", 240.0)])
+        (177.0, [("By Mrs. Fox", 72.0), ("By Mr. Grant", 240.0)])
+        (188.0, [("so that the clerk reads", 72.0), ("the names of the others", 197.0), ("who had asked to speak", 322.0)])
+        (199.0, [("in the order that they", 72.0), ("were written down first", 197.0), ("in the book of the day", 322.0)])
+    ]
+    assert leftover_rows(rows) == []
+}
+
+test "text between two lists of numbers with the same sign is in no table" {
+    assert leftover_rows([
+        (100.0, [("40°32'20\" N", 72.0), ("73°04'57\" W", 240.0)])
+        (112.0, [("40°30'58\" N", 72.0), ("72°58'25\" W", 240.0)])
+        (124.0, [("40°34'07\" N", 72.0), ("70°19'23\" W", 240.0)])
+        (136.0, [("40°36'11\" N", 72.0), ("70°21'44\" W", 240.0)])
+        (148.0, [("The other waters are closed by these points:", 72.0)])
+        (160.0, [("41°32'20\" N", 72.0), ("71°04'57\" W", 240.0)])
+        (172.0, [("41°30'58\" N", 72.0), ("71°58'25\" W", 240.0)])
+        (184.0, [("41°34'07\" N", 72.0), ("71°19'23\" W", 240.0)])
+        (196.0, [("41°36'11\" N", 72.0), ("71°21'44\" W", 240.0)])
+    ]).map({ t => t.len() }) == [4u64, 4u64]
+}
+
+test "text that parts a word at the end of a line is no table" {
+    assert leftover_rows([
+        (100.0, [("SEC.", 72.0), ("12. HELP", 110.0), ("FOR THE", 180.0), ("LAND", 250.0)])
+        (111.0, [("(a)", 76.0), ("GOALS.The", 110.0), ("House makes", 180.0), ("the fol-", 250.0)])
+        (122.0, [("lowing findings on what the land needs", 72.0)])
+    ]) == []
+    // in a table the rest stands below its own cell
+    assert leftover_rows([
+        (100.0, [("Part", 72.0), ("Made of", 180.0), ("Comes from", 290.0)])
+        (118.0, [("Bow", 72.0), ("Oak", 180.0), ("the old ship-", 290.0)])
+        (130.0, [("yard", 290.0)])
+        (148.0, [("Keel", 72.0), ("Steel", 180.0), ("a mill", 290.0)])
+        (166.0, [("Stern", 72.0), ("Pine", 180.0), ("the woods", 290.0)])
+        (184.0, [("Mast", 72.0), ("Ash", 180.0), ("the north", 290.0)])
+    ]) == [["Part | Made of | Comes from", "Bow | Oak | the old ship-yard", "Keel | Steel | a mill", "Stern | Pine | the woods", "Mast | Ash | the north"]]
+}
