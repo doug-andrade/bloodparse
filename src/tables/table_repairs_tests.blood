@@ -57,6 +57,43 @@ test "rows of numbers in one row get a row each" {
     assert page.repaired() == [["Name | 2024 | 2023", "Lowest fifth | 3.0 | 2.9", "Second fifth | 8.2 | 8.0", "Third fifth | 14.0 | 13.9", "Highest fifth | 52.2 | 52.7"]]
 }
 
+test "rows of coordinates in one row get a row each, with the notes among them" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 100.0, 200.0], [["Point", "North", "West"], ["A1\nA2\nA3\nA4", "42°10'\n41/40'\n40°32'20\" N\n(1)", "67°40'\n(2)\n66° 50.1' W\n66°24'"]])
+    assert page.repaired() == [["Point | North | West", "A1 | 42°10' | 67°40'", "A2 | 41/40' | (2)", "A3 | 40°32'20\" N | 66° 50.1' W", "A4 | (1) | 66°24'"]]
+    // fewer names than rows, each at the height of its own
+    let gaps = RepairPage {}
+    gaps.table(100.0, [0.0, 100.0, 200.0], [["Point", "North", "West"], ["\nA2\n\nA4", "42°10'\n41°40'\n40°32'\n40°10'", "67°40'\n67°10'\n66°50'\n66°24'"]])
+    assert gaps.repaired() == [["Point | North | West", " | 42°10' | 67°40'", "A2 | 41°40' | 67°10'", " | 40°32' | 66°50'", "A4 | 40°10' | 66°24'"]]
+}
+
+test "texts of several lines stay with their numbers where a row is parted" {
+    let places = ["40°45'\n\n42°21'\n41°29'", "73°59'\n\n71°03'\n81°41'"]
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 200.0, 300.0], [["Area", "North", "West"], ["New York and New\nJersey\nBoston\nCleveland", places[0].clone(), places[1].clone()]])
+    let wanted = ["Area | North | West", "New York and New Jersey | 40°45' | 73°59'", "Boston | 42°21' | 71°03'", "Cleveland | 41°29' | 81°41'"]
+    assert page.repaired()[0][..] == wanted
+    // a note goes on below its coordinate
+    let noted = RepairPage {}
+    noted.table(100.0, [0.0, 200.0, 300.0], [["Area", "North", "West"], ["A1\n\nA2\nA3\nA4", "42°30'\n\n42°10'\n41°50'\n41°10'", "70°50' (MA\nshoreline)\n70°10'\n69°50'\n69°10'"]])
+    assert noted.repaired()[0][1] == "A1 | 42°30' | 70°50' (MA shoreline)"
+    assert noted.repaired()[0].len() == 5
+    // dots lead from the last line of a name to its number
+    let dotted = RepairPage {}
+    dotted.table(100.0, [0.0, 200.0, 300.0], [["Area", "North", "West"], ["Boston ......\nNew York and New\nJersey ......\nCleveland ......", "42°21'\n\n40°45'\n41°29'", "71°03'\n\n73°59'\n81°41'"]])
+    assert dotted.repaired()[0][1..] == ["Boston ...... | 42°21' | 71°03'", "New York and New Jersey ...... | 40°45' | 73°59'", "Cleveland ...... | 41°29' | 81°41'"]
+}
+
+test "ranges of numbers in one row get a row each, with stars and the marks after them" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 100.0, 200.0, 300.0, 400.0], [["Band", "One", "Two", "Three", "See"], ["80 m\n75 m\n60 m\n40 m", "3.5-3.6\n3.7-3.8\nnone\n7.0-7.2", "3.5-3.6\n3.7-4.0\nSee § 97\n7.0-7.3", "* * *\n* * *\n* * *\n* * *", "(a)\n\n(h)"]])
+    assert page.repaired() == [["Band | One | Two | Three | See", "80 m | 3.5-3.6 | 3.5-3.6 | * * * | (a)", "75 m | 3.7-3.8 | 3.7-4.0 | * * * | ", "60 m | none | See § 97 | * * * | (h)", "40 m | 7.0-7.2 | 7.0-7.3 | * * * | "]]
+    // one text of three lines beside four rows isn't the name of three of them
+    let beside = RepairPage {}
+    beside.table(100.0, [0.0, 200.0, 300.0], [["Name", "2024", "2023"], ["Income of\nall the\nhouseholds", "3.0-3.1\n4.0-4.1\n5.0-5.1\n6.0-6.1", "2.9-3.0\n3.9-4.0\n4.9-5.0\n5.9-6.0"]])
+    assert beside.repaired()[0].len() == 2
+}
+
 test "lines that say more than a number are no rows of numbers" {
     let page = RepairPage {}
     page.table(100.0, [0.0, 200.0, 300.0], [["Name", "2024", "2023"], ["Rent\nFood", "12 paid in May\n14 paid late", "13 paid in June\n15 not paid"]])
