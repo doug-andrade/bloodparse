@@ -89,8 +89,8 @@ struct ParseCommand {
     extract_blocks: bool
     /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
-    /// Cut text into paragraphs, titles and lists in the new way, for Markdown and --extract-blocks. Being tried
-    new_paragraphs: bool
+    /// Cut text into paragraphs, titles and lists as before 0.3.0, with the rules of LiteParse. A later version will drop this
+    old_paragraphs: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -179,8 +179,8 @@ struct BatchParseCommand {
     extract_blocks: bool
     /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
-    /// Cut text into paragraphs, titles and lists in the new way, for Markdown and --extract-blocks. Being tried
-    new_paragraphs: bool
+    /// Cut text into paragraphs, titles and lists as before 0.3.0, with the rules of LiteParse. A later version will drop this
+    old_paragraphs: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -438,7 +438,7 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
         old_tables: c.old_tables
-        new_paragraphs: c.new_paragraphs
+        old_paragraphs: c.old_paragraphs
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity
@@ -482,7 +482,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
         old_tables: c.old_tables
-        new_paragraphs: c.new_paragraphs
+        old_paragraphs: c.old_paragraphs
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity

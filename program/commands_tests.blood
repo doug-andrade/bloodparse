@@ -157,9 +157,9 @@ test "the old way to find tables" {
     assert parse_config(["--old-tables"])?.old_tables && batch_config(["--old-tables"])?.old_tables
 }
 
-test "the new way to cut text into paragraphs" {
-    assert !parse_config([])?.new_paragraphs && !batch_config([])?.new_paragraphs
-    assert parse_config(["--new-paragraphs"])?.new_paragraphs && batch_config(["--new-paragraphs"])?.new_paragraphs
+test "the old way to cut text into paragraphs" {
+    assert !parse_config([])?.old_paragraphs && !batch_config([])?.old_paragraphs
+    assert parse_config(["--old-paragraphs"])?.old_paragraphs && batch_config(["--old-paragraphs"])?.old_paragraphs
 }
 
 test "the limits come from the options, then from the environment" {

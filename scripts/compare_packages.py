@@ -57,7 +57,7 @@ OWN_OPTIONS = {"svg_linked_pictures": "False", "svgLinkedPictures": False, "offi
                "include_hidden_cells": "False", "includeHiddenCells": False,
                "pdf_reader": "'auto'", "pdfReader": "auto", "ocr_data": "'best'", "ocrData": "best",
                "ocr_cache": "None", "old_tables": "False", "oldTables": False,
-               "new_paragraphs": "False", "newParagraphs": False}
+               "old_paragraphs": "False", "oldParagraphs": False}
 
 
 def camel(name):

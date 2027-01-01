@@ -1,4 +1,4 @@
-/// Tests of the way `--new-paragraphs` cuts text: where a part ends, what it is, and what goes on in the next column.
+/// Tests of the way text is cut: where a part ends, what it is, and what goes on in the next column.
 namespace bloodparse;
 
 priv fn body_line(text: str, x: f32, y: f32) -> ProjectedLine { plain_line(text, x, y, 10.0, 10.0) }
@@ -7,7 +7,7 @@ priv fn body_line(text: str, x: f32, y: f32) -> ProjectedLine { plain_line(text,
 priv fn new_blocks(lines: Vec<ProjectedLine>) -> Vec<str> {
     let page = page_of(lines.clone())
     let body = compute_body_size([page.clone()])
-    let blocks = blocks_of_page(page, BlockOptions { sizes: build_heading_map([page.clone()], body), new_paragraphs: true, body })
+    let blocks = blocks_of_page(page, BlockOptions { sizes: build_heading_map([page.clone()], body), body })
     blocks.map { b => match b.block {
         .Paragraph { text, .. } => "P ${text}"
         .Heading { text, .. } => "H ${text}"
@@ -84,13 +84,13 @@ test "a tag or bookmark over a whole paragraph makes no title of it" {
     for line in mut lines { line.mcid = .Some(7) }
     let page = page_of(lines)
     page.struct_nodes = [StructNode { role: "H2", mcids: [7], bbox: .None, alt_text: .None }]
-    let blocks = blocks_of_page(page, BlockOptions { new_paragraphs: true })
+    let blocks = blocks_of_page(page, BlockOptions {})
     assert blocks.len() == 1 && blocks[0].block is .Paragraph { .. }
     // but a short line in the print of the text is one if the file says so
     page.projected_lines = [body_line("What the committee heard", 72.0, 80.0), page.projected_lines[0].clone()]
     page.projected_lines[0].mcid = .Some(7)
     page.projected_lines[1].mcid = .None
-    assert blocks_of_page(page, BlockOptions { new_paragraphs: true })[0].block is .Heading { level: 2, .. }
+    assert blocks_of_page(page, BlockOptions {})[0].block is .Heading { level: 2, .. }
 }
 
 test "code, rules and blank lines stand between parts" {

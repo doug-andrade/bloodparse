@@ -15,9 +15,10 @@ const MAX_CUT_TITLE_CHARS: u64 = 90
 /// A part of the text: its `lines` and what was measured of them. `level` is that of its first line, by tags, bookmarks or size.
 struct TextPart { lines: Vec<u64>, shapes: Vec<LineShape>, level: Option<LineLevel>, marker: Option<ListMarker> = .None }
 
-/// What makes a line one of a title. `is_named` if the file says so by a tag or a bookmark, not only its size.
+/// What makes a line one of a title. `is_named` if the file says so by a tag or a bookmark, not only its size. `is_later` if it is a
+/// later line of a bookmark's title.
 @derive(Copy)
-struct LineLevel { level: u8, is_named: bool, bookmark: Option<u64> = .None }
+struct LineLevel { level: u8, is_named: bool, bookmark: Option<u64> = .None, is_later: bool = false }
 
 /// The levels of the lines, where they have one.
 priv struct LevelFinder {
@@ -25,6 +26,8 @@ priv struct LevelFinder {
     has_toc_title: bool = false
     /// The lines of a bookmark's title.
     title: Option<TitleLines> = .None
+    /// That bookmark.
+    bookmark: u64 = 0
 }
 
 /// The level of line `i`. `above` is the line before it, if the text goes on from there.
@@ -36,10 +39,12 @@ priv fn LevelFinder.level_of(mut f: LevelFinder, lines: Vec<ProjectedLine>, i: u
     if rules.is_toc && !is_title { return .None }
     if outline_heading_match(line, page.page_height, rules.outline, text, .None) is .Some(b) {
         let level = rules.outline[b].level
+        if f.bookmark == b && f.title is .Some(t) && i > t.first && i <= t.last { return .Some(LineLevel { level, is_named: true, bookmark: .Some(b), is_later: true }) }
+        f.bookmark = b
         if end_of_outline_title(lines, i, b, page, rules.outline, covered, interruptions) is .Some(last) { f.title = .Some(TitleLines { first: i, last, level }) }
         return .Some(LineLevel { level, is_named: true, bookmark: .Some(b) })
     }
-    if f.title is .Some(t) && i > t.first && i <= t.last { return .Some(LineLevel { level: t.level, is_named: true }) }
+    if f.title is .Some(t) && i > t.first && i <= t.last { return .Some(LineLevel { level: t.level, is_named: true, is_later: true }) }
     let learned = model_heading(page, line)
     let is_denied = learned is .Some(m) && m.is_none() && line.font_size_is_estimated
     let level: Option<u8> = .None
@@ -184,6 +189,8 @@ fn text_parts(lines: Vec<ProjectedLine>, texts: Vec<u64>, interruptions: Vec<Int
         let goes_on = is_next && !are_names_of_table(shapes, lines, texts, k, covered, interruptions) && (is_cut_title(shapes, lines, texts, k, rules.styles.body) || !starts_block(shapes, lines, texts, k))
         let level = finder.level_of(lines, i, if goes_on { .Some(texts[k - 1]) } else { .None }, page, rules, covered, interruptions)
         let marker = item_marker(lines[i], listed.contains(i))
+        // a bookmark says how far its title goes
+        if is_next && level is .Some(l) && l.is_later { goes_on = true }
         if marker is .Some(m) && (listed.contains(i) || is_sure_marker(m)) { goes_on = false }
         if goes_on {
             // what the file names a title is one as a whole
