@@ -4,6 +4,8 @@ namespace bloodparse;
 
 /// So near do two pieces of a line follow each other.
 const STEP_BREAK_PT: f32 = 0.6
+/// So many columns of numbers in one between two lines are seen without a text that goes over all of them.
+const FEWEST_PACKED_COLUMNS: u64 = 4
 /// How many such breaks a table has at least.
 const FEWEST_STEPS: u64 = 2
 /// The title above a table, between two lines across, is at most this high.
@@ -274,6 +276,11 @@ priv fn has_names_above(words: Vec<PageWord>, down: Vec<Rule>, left: f32, right:
     parts > 1
 }
 
+/// Whether nothing stands between two lines across, the second at `bottom`, and no line closes this space at its sides.
+priv fn is_open_space(top: f32, bottom: f32, left: f32, right: f32, own: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> bool {
+    (own.any { h => (h.at - bottom).abs() < 2.0 }) && !(down.any { v => v.from < top + 2.0 && v.to > bottom - 2.0 && ((v.at - left).abs() < 3.0 || (v.at - right).abs() < 3.0) }) && words_between(words, left, right, top, bottom).is_empty()
+}
+
 /// The sides of a frame and the places of the lines down in it, from the left.
 priv fn frame_edges(f: SteppedFrame, down: Vec<Rule>) -> Vec<f32> {
     let edges: Vec<f32> = [f.left, f.right]
@@ -316,7 +323,7 @@ priv fn stepped_frames(hs: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> 
                 }
                 // a taller space may hold text, and what follows it names its columns again
                 // and a line above its title starts the next table, if nothing is between
-                let is_apart = own.any { h => h.at > a + 8.0 && h.at < b - 4.0 && strip_text(words, bands[i - 1].at, left, right, a, h.at) == .Empty }
+                let is_apart = own.any { h => h.at > a + 8.0 && h.at < b - 4.0 && (strip_text(words, bands[i - 1].at, left, right, a, h.at) == .Empty || is_open_space(h.at, b, left, right, own, down, words)) }
                 // a white row between shaded ones may have many lines of text, but a table that starts below it has several rows
                 let is_framed = own.any { h => (h.at - a).abs() < 2.0 } && own.any({ h => (h.at - b).abs() < 2.0 }) && !(own.any { h => h.at > a + 2.0 && h.at < b - 2.0 })
                 if is_framed && b - a < MOST_WHITE_ROW_PT && has_same_lines(bands[i - 1], bands[i]) && stands_in_parts(box_lines(words_between(words, left, right, a, b), words), words, bands[i - 1].at) && bands[i].breaks.is_empty() && !(own.any { h => h.at > b + 2.0 && h.at < bands[i].bottom - 2.0 }) {
@@ -463,17 +470,17 @@ priv fn open_spaces(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<P
 }
 
 /// The lines down that are missing between columns of numbers, at `.0` in the boxes `.1`: as many numbers as names stand in four rows or more,
-/// and any other row has one text in the middle of all.
+/// and any other row has one text in the middle of all. Four names or more with as many numbers in every other row, two at least, need no such text.
 priv fn lines_between_numbers(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> Vec<(f32, Vec<u64>)> {
     let out: Vec<(f32, Vec<u64>)> = []
     for c in 0..grid.xs.len() - 1 {
         let own: Vec<u64> = (Vec.from_fn(grid.boxes.len()) { b => b }).filter { b => grid.boxes[b].left == c && grid.boxes[b].right == c + 1 && !lines[b].is_empty() }
-        if own.len() < 5 || grid.boxes[own[0]].top != 0 || lines[own[0]].len() != 1 { continue }
+        if own.len() < 3 || grid.boxes[own[0]].top != 0 || lines[own[0]].len() != 1 { continue }
         let name: view BoxTextLine = lines[own[0]][0]
         let n = name.words.len()
         if n < 2 { continue }
         let (full, rest) = (own.filter { b => is_row_of_numbers(b, own[0], n, lines, words) }, own.filter { b => !is_row_of_numbers(b, own[0], n, lines, words) })
-        if full.len() < 5 || rest.is_empty() { continue }
+        if if rest.is_empty() { n < FEWEST_PACKED_COLUMNS } else { full.len() < 5 } { continue }
         let middle = (grid.xs[c] + grid.xs[c + 1]) / 2.0
         let is_one = rest.all { b =>
             let (from, to) = grid.boxes[b].words.fold((std.f32.INFINITY, -std.f32.INFINITY)) { m, w => (m.0.min(words[w].x), m.1.max(words[w].right)) }

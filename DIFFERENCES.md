@@ -228,6 +228,7 @@ across are its header. Many papers made with LaTeX draw their tables the same wa
   come again, a new table starts.
 - A column whose first row has two names, with a clear space between them through all rows, is two. Many papers part some columns only so.
   Numbers below as many names are parted too where the other rows have one text in the middle of all, which then goes over them (`colspan`).
+  Four columns or more of numbers, as many in each row as names, need no such text, such as the scores of 20 classes side by side.
 - Names that repeat on other pages, and numbers that look like the page's or a line's, stay in the table if they stand inside its lines.
   Before, they were taken for running headers and left out, with an empty cell in their place.
 - Where three lines or more across are drawn over the columns on the right only, and the first column has one label between two lines over
@@ -239,7 +240,7 @@ across are its header. Many papers made with LaTeX draw their tables the same wa
   title above the names belongs to it, and so does one between its rows. A row with several texts and no lines down, as where every other row is shaded, leaves it to the other rules.
   Such a white row isn't taken for a title, also where its columns stand close together.
 - So is a table of one row below its names, unless that row may hold several: short texts of two lines or more in every column.
-- A line across after an empty strip starts a second table, also if its columns are the same.
+- A line across after an empty strip starts a second table, also if its columns are the same. So does an empty strip with no line at its sides.
 - A grid that is mostly empty is a table if it has eight rows or more and two full columns, such as names and sums with few marks between.
 - White space through all of a drawn row parts it where a label and text beside it stand below each time.
 - Text set sideways in an empty cell of a drawn grid is the text of that cell.

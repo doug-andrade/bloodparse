@@ -284,6 +284,30 @@ test "an empty strip and a title of its own start a second table with the same c
     assert tables.len() == 2 && tables[0] == open_sided_result() && tables[1].len() == 5
 }
 
+test "a box with names and one text below it starts anew after an open space" {
+    let (lines, drawn): (Vec<ProjectedLine>, Vec<GraphicPrimitive>) = ([], [])
+    for i in 0u64..4 {
+        let y = 100.0 + 50.0 * i.to_f32()
+        lines.push(texts_at(y + 2.0, ["Number", "Title", "Date"]))
+        lines.push(wide_line("[***]", 200.0, y + 16.0))
+        for h in [0.0f32, 14.0, 30.0] { drawn.push(rule(72.0, y + h, 372.0, y + h)) }
+        for x in [172.0f32, 272.0] { drawn.push(rule(x, y, x, y + 14.0)) }
+        for x in [72.0f32, 372.0] { drawn.push(rule(x, y, x, y + 30.0)) }
+    }
+    assert !(stepped_rows(lines, drawn).any { t => t.len() > 2 })
+}
+
+test "four columns of numbers or more with no line between are parted without a text over all" {
+    let lines = [row_of_words(104.0, "Net", [("bike", 275.0), ("bird", 300.0), ("boat", 325.0), ("bus", 350.0)])].to_vec()
+    for i in 1u64..4 { lines.push(row_of_words(104.0 + 20.0 * i.to_f32(), "Deep", [("7${i}.5", 275.0), ("8${i}.0", 300.0), ("6${i}.9", 325.0), ("5${i}.1", 350.0)])) }
+    let drawn = stepped_lines([100.0, 120.0, 180.0], [100.0, 120.0, 140.0, 160.0, 180.0])
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0][0] == "Net | Daily | bike | bird | boat | bus" && tables[0][3] == "Deep | Daily | 73.5 | 83.0 | 63.9 | 53.1"
+    // a row with fewer numbers leaves it open which are missing
+    lines[3] = row_of_words(164.0, "Deep", [("73.5", 275.0), ("83.0", 300.0), ("53.1", 350.0)])
+    assert !(stepped_rows(lines, drawn).any { t => t[0].contains("bike | bird") })
+}
+
 test "wide spaces in the titles of groups are no columns" {
     let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"])].to_vec()
     let drawn = stepped_lines([100.0, 120.0], [100.0, 120.0])
