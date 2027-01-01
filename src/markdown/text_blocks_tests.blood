@@ -137,3 +137,63 @@ test "a caption isn't joined with the larger print of the next column, and a rai
     blocks[0].text_item_indices = [0, 2]
     assert stitch_regions(blocks.clone(), [0, 1], [item.clone(), item.clone(), raised], true).len() == 1
 }
+
+test "a number too large for any list is read, and starts no item" {
+    let blocks = new_blocks([body_line("12345678901.1.1.1.1 is the number of the file", 72.0, 100.0), body_line("4294967296.... and so on", 72.0, 130.0)])
+    assert blocks.len() == 2 && blocks[0] == "P 12345678901.1.1.1.1 is the number of the file"
+}
+
+test "a title of the greatest length keeps the end of a word cut at the end of a line" {
+    let first = "Annual report on the state of public roads and bridges in the north-"
+    let last = "ern counties with notes on costs and plans for repair until the end of th"
+    // as long as a title may be once they are one, and longer before
+    assert first.char_count() + last.char_count() - 1 == HEADING_MAX_TEXT_CHARS
+    let size: f32 = 20.0
+    let blocks = new_blocks([plain_line(first, 72.0, 80.0, size, size), plain_line(last, 72.0, 103.0, size, size)
+        body_line(FIRST_TALK[0], 72.0, 160.0), body_line(FIRST_TALK[1], 72.0, 172.0), body_line(FIRST_TALK[2], 72.0, 184.0)])
+    assert blocks[0].contains("northern counties") && blocks[0].ends_with("the end of th")
+}
+
+test "a title is where the page shows it, and not where turned text in the margin moved it" {
+    let line = body_line("Storage", 72.0, 900.0)
+    line.span_item_indices = [0]
+    let page = page_of([line.clone()])
+    assert shown_top(line, page) == 900.0
+    page.projected_item_frames = [ItemFrame { original: Rect { x: 72.0, y: 100.0, width: 40.0, height: 10.0 }, projected: Rect { x: 72.0, y: 850.0, width: 40.0, height: 10.0 } }]
+    assert shown_top(line, page) == 150.0
+}
+
+test "two rows of names at the end of a region stay apart" {
+    let names = styled_line([("Method", 72.0, "Arial"), ("Edit Score", 167.0, "Arial"), ("Overall Score", 251.0, "Arial"), ("Entropy", 342.0, "Arial")], 80.0, 7.0)
+    let more = body_line("Llama2-7B Llama3-8B Llama2-7B Llama3-8B", 148.0, 91.0)
+    assert new_blocks([names, more]).len() == 2
+}
+
+test "what OCR was unsure of is no title" {
+    let line = body_line("oe 3", 72.0, 100.0)
+    line.span_item_indices = [0]
+    let part = TextPart { lines: [0], shapes: [line_shape(line)], level: .None }
+    let page = page_of([line.clone()])
+    page.text_items = [TextItem { text: "oe 3", confidence: .Some(0.8) }]
+    assert is_misread([line.clone()], part, page)
+    // words need less, and the file's own text is never in doubt
+    line.text = "Technical bulletin"
+    assert !is_misread([line.clone()], part, page)
+    page.text_items[0].confidence = .Some(0.5)
+    assert is_misread([line.clone()], part, page)
+    page.text_items[0].confidence = .None
+    assert !is_misread([line], part, page)
+}
+
+test "a bold title of a law is one in the size of the text" {
+    let line = styled_line([("§ 127.1313 Storage of hazardous materials.", 72.0, "Arial-Bold")], 100.0, 10.0)
+    let part = TextPart { lines: [0], shapes: [line_shape(line)], level: .None }
+    assert is_law_title([line.clone()], part)
+    assert !is_law_title([body_line("§ 127.1313 Storage of hazardous materials.", 72.0, 100.0)], part)
+}
+
+test "a point of a text gives no names of columns to a table" {
+    assert is_point_of_text(cut_paragraph("(c) The following segments are for command stations:"))
+    assert is_point_of_text(cut_paragraph("[CGD 82-055, 48 FR 44535, as amended by USCG-2001-9286]"))
+    assert !is_point_of_text(cut_paragraph("(1) (2) (3) (4)")) && !is_point_of_text(cut_paragraph("Time (ms) Peak moment (Nm)"))
+}

@@ -440,7 +440,7 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       scores. Still weak: the order on the pages of olmOCR-bench set aside (84.1 to 83.3), and tables whose rows stand far apart
   - [ ] Take out `--old-tables` with the finders behind it that turned pages don't need
 - [x] Text cut into paragraphs, titles and lists in our own way (`text_blocks.blood`), behind `--new-paragraphs`. On pages set aside, those with every
-      paragraph cut right rise from 58 to 232 of 426 and from 225 to 584 of 993. [DIFFERENCES.md](DIFFERENCES.md) has the scores
+      paragraph cut right rise from 58 to 229 of 426 and from 225 to 583 of 993. [DIFFERENCES.md](DIFFERENCES.md) has the scores
   - [ ] Make it the default, if people call clearly more whole pages right with it, and then take out LiteParse's way
   - [ ] Titles whose lines are read together with the text beside them
 - [x] A README with pictures, drawn by `scripts/readme_images.py` from `benchmarks/results.json` and from bp's own output.

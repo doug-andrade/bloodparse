@@ -111,7 +111,8 @@ priv fn mark_order(cs: [u32], kind: u64) -> (u32, u32) {
     for i in 0..cs.len() {
         let c = cs[i]
         if is_whitespace(c) { break }
-        if is_ascii_digit(c) { value = value * 10 + (c - '0') } else if is_ascii_letter(c) { letters.push(c) } else if c == '.' && i + 1 < cs.len() && !is_whitespace(cs[i + 1]) {
+        // no list counts this far, and more would not fit
+        if is_ascii_digit(c) { if value < 100_000_000 { value = value * 10 + (c - '0') } } else if is_ascii_letter(c) { letters.push(c) } else if c == '.' && i + 1 < cs.len() && !is_whitespace(cs[i + 1]) {
             dots += 1
             value = 0
         } else { form = form * 3 + (if c == '(' { 1 } else if c == ')' { 2 } else { 0 }) + 1 }

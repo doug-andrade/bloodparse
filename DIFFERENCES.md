@@ -231,20 +231,22 @@ gap between them become one. Here:
    bullets, tags and bookmarks of the file decide alone. For the rest, small decision trees weigh 47 facts
    (`paragraph_ends.blood`), such as the gap, the indent, the print, and whether the next word would have fit on the line above.
 2. What was cut is then looked at as a whole. Other trees weigh 40 facts (`title_signs.blood`) and say if it is a title, such as its print
-   against that of the page, its length, and what stands around it. A tag or bookmark over a whole paragraph makes no title of it.
+   against that of the page, its length, and what stands around it. A tag or bookmark over a whole paragraph makes no title of it, and
+   neither do letters that OCR was unsure of, such as specks. A bold part that starts with "§" is a title even in the size of the text.
 3. A paragraph or an item that goes on in the next column is joined with the rest in more cases, and not if the print is of another size,
    such as a caption and the text beside it.
+4. A point of a text, such as "(2) The buyer pays", gives no names of columns to a table below it, and two rows of names stay two.
 
 The numbers of the trees were learned from two kinds of pages: 2,700 tagged PDFs from the web, and 5,800 pages of DocLayNet whose
-blocks people marked. `scripts/train_paragraph_ends.py` makes them, and `scripts/score_paragraphs.py` scores. On pages that were never looked at on the way, scored once:
+blocks people marked. `scripts/train_paragraph_ends.py` makes them, and `scripts/score_paragraphs.py` scores. On pages that nothing was tuned on:
 
 | Pages | | LiteParse's way | `--new-paragraphs` |
 | --- | --- | --- | --- |
-| 426 tagged, of the web | every paragraph cut right | 58 | 232 |
-| | of 5,168 ends, missed / too many | 2,036 / 399 | 429 / 414 |
-| 993 marked by people | every paragraph cut right | 225 | 584 |
-| | of 9,082 ends, missed / too many | 3,234 / 705 | 356 / 831 |
-| | of 1,744 titles, missed / too many | 463 / 164 | 264 / 127 |
+| 426 tagged, of the web | every paragraph cut right | 58 | 229 |
+| | of 5,168 ends, missed / too many | 2,036 / 399 | 427 / 418 |
+| 993 marked by people | every paragraph cut right | 225 | 583 |
+| | of 9,082 ends, missed / too many | 3,234 / 705 | 356 / 834 |
+| | of 1,744 titles, missed / too many | 463 / 164 | 264 / 126 |
 
 Whole pages were judged too, 100 random ones of the web that nobody had looked at, without knowing which output was which: 13 are right in LiteParse's
 way and 37 with the option, and none got worse. 28 have serious faults in both, from tables, scans, charts and the reading order.
@@ -253,7 +255,7 @@ The scores of `scripts/accuracy.py` for words, order and tables are the same wit
 takes 11% more processor time and 1% more memory.
 
 Not solved: the lines of a title beside other text may be read across both, as the lines are made before. A title in two colours may come apart, and
-each line of an address or a chart's label may be a paragraph. Some bold titles in the size of the text are missed while others of the same page are found.
+each line of an address or a chart's label may be a paragraph.
 The tests are in `text_blocks_tests.blood` and `paragraph_ends_tests.blood`.
 
 ## Reading order, read better

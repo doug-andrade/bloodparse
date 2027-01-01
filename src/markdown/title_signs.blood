@@ -138,8 +138,17 @@ priv fn part_shape(lines: Vec<ProjectedLine>, p: TextPart, styles: PageStyles) -
     s
 }
 
+/// Where the top of `line` is on its page. Turned text in the margin is stacked above the rest for reading, which moves all
+/// level lines down, often by more than the page's height.
+fn shown_top(line: ProjectedLine, page: ParsedPage) -> f32 {
+    let frames: view Vec<ItemFrame> = page.projected_item_frames
+    if line.span_item_indices.is_empty() || line.span_item_indices[0] >= frames.len() || is_rotated_line(line) { return line.bbox.y }
+    let f: view ItemFrame = frames[line.span_item_indices[0]]
+    line.bbox.y + f.original.y - f.projected.y
+}
+
 /// The facts about each part of a region. Their order is that of the trees.
-pub fn title_facts(lines: Vec<ProjectedLine>, parts: Vec<TextPart>, styles: PageStyles) -> Vec<Vec<f32>> {
+pub fn title_facts(lines: Vec<ProjectedLine>, parts: Vec<TextPart>, styles: PageStyles, page: ParsedPage) -> Vec<Vec<f32>> {
     let shapes = parts.map { p => part_shape(lines, p, styles) }
     let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
     for s in shapes {
@@ -182,7 +191,7 @@ pub fn title_facts(lines: Vec<ProjectedLine>, parts: Vec<TextPart>, styles: Page
             (c.right - c.left) / width
             (c.left - left) / size
             ((c.left + c.right) - (left + right)).abs() / 2.0 / width
-            c.top / styles.page_height.max(1.0)
+            shown_top(lines[parts[k].lines[0]], page) / styles.page_height.max(1.0)
             if above is .Some(a) { std.num.clamp((c.top - a.bottom) / size, -5.0, 10.0) } else { 10.0 }
             if below is .Some(b) { std.num.clamp((b.top - c.bottom) / size, -5.0, 10.0) } else { 10.0 }
             if above is .Some(a) { std.num.min(a.chars, 300).to_f32() } else { -1.0 }

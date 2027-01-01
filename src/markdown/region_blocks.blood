@@ -108,15 +108,23 @@ fn Flow.push_heading(mut f: Flow, line: ProjectedLine, level: u8) {
 /// Adds `line` to the last block, a heading, or answers false when that makes it too long.
 fn Flow.extend_heading(mut f: Flow, line: ProjectedLine) -> bool {
     let last = f.blocks.len() - 1
-    let .Heading { level, text } = f.blocks[last].block else { return false }
+    let .Heading { text, .. } = f.blocks[last].block else { return false }
     let more = trim_both(line.text).to_owned()
     if text.char_count() + 1 + more.char_count() > HEADING_MAX_TEXT_CHARS { return false }
+    f.add_to_heading(line)
+    true
+}
+
+/// Adds `line` to the last block, if it is a heading, however long that gets.
+fn Flow.add_to_heading(mut f: Flow, line: ProjectedLine) {
+    let last = f.blocks.len() - 1
+    let .Heading { level, text } = f.blocks[last].block else { return }
+    let more = trim_both(line.text).to_owned()
     let joined = text.clone()
     append_inline_continuation(mut joined, more, collapse_whitespace(more))
     f.blocks[last].block = .Heading { level, text: joined }
     Rect.extend(mut f.blocks[last].bbox, line.bbox)
     f.blocks[last].text_item_indices.append_copy(line.span_item_indices)
-    true
 }
 
 /// Whether the last block is a heading of `level`.

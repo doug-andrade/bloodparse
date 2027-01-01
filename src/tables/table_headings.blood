@@ -770,6 +770,13 @@ priv fn block_without(block: Block, gone: str) -> Option<Block> {
     }
 }
 
+/// Whether a block is a point of a text, such as "(2) The buyer pays the price", and no names of columns, such as "(1) (2) (3)".
+priv fn is_point_of_text(block: Block) -> bool {
+    let .Paragraph { text, .. } = block else { return false }
+    let first = first_char(text)
+    (first == '[' || (first == '(' && mark_kind(to_chars(text)) > 0)) && (to_chars(text).count { c => is_alphabetic(c) }) >= 8
+}
+
 priv fn is_empty_block(block: Block) -> bool {
     match block {
         .Heading { text, .. } | .Paragraph { text, .. } => is_blank(text)
@@ -827,8 +834,8 @@ priv fn order_by_rows(rules: Vec<Rule>) -> Vec<u64> {
 
 /// The tables of numbers among a page's blocks with their headings read anew. Words of a heading that stand in a text above the
 /// table are taken from it, and those that were in the old heading and are no part of the new one become a text. `words` are
-/// those of all lines of the page.
-pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move words: Vec<PageWord>) -> Vec<PositionedBlock> {
+/// those of all lines of the page. With `is_new`, the blocks come from `text_blocks`, where a point of a text stands by itself.
+pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move words: Vec<PageWord>, is_new: bool = false) -> Vec<PositionedBlock> {
     if !(blocks.any { b => b.block is .Table { .. } }) { return blocks }
     let (across, down) = heading_rules(page.graphics)
     let state = HeadingPage { words, across, down, looks: 0 }
@@ -850,6 +857,8 @@ pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move w
         for i in blocks[b].text_item_indices {
             let own = owners.remove(i) ?? []
             if own.is_empty() || own[own.len() - 1] != b { own.push(b) }
+            // nothing is taken from a text that has an item twice
+            if is_new && is_point_of_text(blocks[b].block) { own.push(b) }
             owners.insert(i, own)
         }
     }

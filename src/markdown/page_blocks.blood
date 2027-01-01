@@ -708,7 +708,7 @@ priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>, item
         if may_join && (!is_new || has_one_size(out[out.len() - 1], pb, items)) {
             let last: view Block = out[out.len() - 1].block
             joined = joined_across(last, pb.block)
-            if joined.is_none() && is_new { joined = part_joined_across(last, pb.block) }
+            if joined.is_none() && is_new { joined = part_joined_across(last, pb.block, is_line_high(out[out.len() - 1], items)) }
         }
         if joined is .Some(block) {
             let last = out.len() - 1
@@ -719,6 +719,10 @@ priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>, item
         out.push(pb)
     }
     out
+}
+
+priv fn is_line_high(b: PositionedBlock, items: Vec<TextItem>) -> bool {
+    b.bbox is .Some(r) && !b.text_item_indices.is_empty() && items.get_view(b.text_item_indices[0]) is .Some(it) && it.height > 0.0 && r.height < 1.6 * it.height
 }
 
 /// Whether the print of `a` and `b` is about as tall, as far as the last three `items` of `a` and the first three of `b`

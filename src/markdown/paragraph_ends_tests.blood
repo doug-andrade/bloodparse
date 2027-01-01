@@ -44,7 +44,7 @@ test "a font whose size is off is measured by its line" {
 test "every part has all facts of titles" {
     let lines = [plain_line("A title", 72.0, 100.0, 20.0, 20.0), plain_line("and its text", 72.0, 130.0, 10.0, 10.0)].to_vec()
     let parts = [TextPart { lines: [0], shapes: [line_shape(lines[0])], level: .None }, TextPart { lines: [1], shapes: [line_shape(lines[1])], level: .None }].to_vec()
-    let facts = title_facts(lines, parts, page_styles(lines, 0.0, 792.0))
+    let facts = title_facts(lines, parts, page_styles(lines, 0.0, 792.0), page_of(lines.clone()))
     assert facts.len() == 2 && (facts.all { f => f.len() == TITLE_FACTS && (f.all { x => x == x }) })
     // the text has more letters, so its size is that of the page
     assert facts[0][0] == 2.0 && facts[1][0] == 1.0

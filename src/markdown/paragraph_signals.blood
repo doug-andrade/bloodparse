@@ -52,7 +52,7 @@ fn paragraph_ends_line(page: ParsedPage) -> str {
             out.ends.push(EndSigns { above: own[texts[k - 1]].text.clone(), text: own[texts[k]].text.clone(), box_above: own[texts[k - 1]].bbox, box: own[texts[k]].bbox, facts: end_facts(shapes, own, texts, k) })
         }
         let parts = text_parts(own, texts, [], page, rules, none, none)
-        let facts = title_facts(own, parts, styles)
+        let facts = title_facts(own, parts, styles, page)
         for i in 0..parts.len() {
             let text = ""
             for l in parts[i].lines {
