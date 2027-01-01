@@ -31,7 +31,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
 - The numbers and names of a drawn chart are written as a few lines of text in Markdown and layout blocks. Before, they often became tables,
   titles and rules, and could take in the text beside the chart
-- Drawn tables on pages with text turned in the margin, such as those of the US Code of Federal Regulations, keep their names, columns and rows
+- Drawn tables on pages with text turned in the margin, such as those of the US Code of Federal Regulations, keep their names, columns and rows,
+  and pictures there keep their place in the text. Before, they came first
 - In tables, names of groups of rows ("Unpaid obligations:") have a row of their own, names with years above financial tables are their header,
   rows that were packed into one are parted, and words that a line end had cut ("re-sponse") are whole
 - Running text beside lists of names, such as in the Congressional Record, and lists of places no longer become tables

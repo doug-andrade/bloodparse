@@ -233,6 +233,7 @@ without, and each reads the page region by region. Those two no longer run first
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
    On a page with text turned in its margin, drawn lines are looked for where its level text is: layout moves that text down below the turned one,
    and LiteParse leaves the lines where they were, so that it finds no drawn table there.
+   Pictures move with the text too. LiteParse writes a picture from further down such a page before the page's text.
 3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.
 4. The columns of white space (`aligned_tables.blood`) in what is still left, and then LiteParse's drawn grids, for more than two columns or three rows.
 
