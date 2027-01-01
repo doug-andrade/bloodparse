@@ -14,10 +14,14 @@ the version is set, with the program of the last release beside its `libpdfium.s
    otherwise than before, and picks 40 of them: 20 with the clearest signs of a fault, and 20 at random. Judge them by eye,
    without looking up which output is the new one, then run `scripts/judge_pages.py add OUT`.
 3. **New pages.** Draw about 50 pages at random from documents that nobody has used yet, and make a [set](../scripts/judge_pages.py)
-   of them. `judge_pages.py set FOLDER OUT --against OLD` lays both outputs beside the picture, and `judge_pages.py score FOLDER OLD ./bp`
+   of them: a folder with the files and `pages.tsv`, whose first line is `name`, `file`, `page`, `kind` with tabs between.
+   `judge_pages.py set FOLDER OUT --against OLD` lays both outputs beside the picture, and `judge_pages.py score FOLDER OLD ./bp`
    counts them once they are judged.
 4. **Pages set aside.** The same two commands for the set whose folder is named `held`. Only outputs that nobody has seen yet need a judge.
    Whoever changes how bloodparse reads must not look into it.
+
+All of them stop with an error when a program doesn't run, and end with exit code 1 when only the new one fails on a file. Such a
+page counts as `serious`.
 
 The sets and the 61 documents for step 2 aren't in this repository, as most of them may not be passed on.
 

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import check_pages
 import judge_pages
 from check_pages import KINDS, ROOT, Page, holds, read_facts
 
@@ -63,6 +64,55 @@ class Facts(unittest.TestCase):
         self.assertFalse(says("First ends. Second begins.", "break | First ends. | Second begins."))
         self.assertFalse(says("First ends.", "break | First ends. | Second begins."), "a lost paragraph is no break")
         self.assertFalse(says("One sen-\n\ntence.", "same | One | tence."))
+
+    def test_torn_text_does_not_pass(self):
+        cut = "# You were a partner with net earn-\n\nings from self-employment.\n\nA word.\n\nYou were paid."
+        self.assertFalse(says(cut, "has | partner with net earnings"))
+        self.assertFalse(says(cut, "break | ings from self-employment. | You were paid."), "another paragraph stands between")
+        self.assertFalse(says(cut, "break | You were paid. | A word."), "the wrong order")
+        two_columns = "| The unfinished | | NOES-223 |\n|---|---|---|\n| business is the demand | Adams | Mrvan |\n"
+        self.assertFalse(says(two_columns, "notintable | The unfinished business is the demand"), "another column between")
+        self.assertFalse(says("Something else.", "notintable | The unfinished business"), "lost text")
+        self.assertFalse(says("", "notables"), "an empty page")
+
+    def test_titles_and_column_names(self):
+        swallowed = "# Scope. " + "This part applies to all vessels in the Gulf and to their owners. " * 2
+        self.assertFalse(says(swallowed, "heading | Scope."))
+        self.assertFalse(says(swallowed, "notheading | This part applies"))
+        table = "| Name | Age |\n|---|---|\n| Ann | 5 |\n| Bo | 6 |\n| Cy | 7 |\n"
+        self.assertTrue(says(table, "header | Name | Age"))
+        self.assertFalse(says(table, "header | Bo | 6"))
+
+    def test_signs_and_small_numbers(self):
+        for degree in "°◦º˚":
+            self.assertTrue(says(f"| 1 | 27{degree}58.0' |\n|---|---|\n", "row | 1 | 27°58.0′"))
+        for right in ("1½", "1 1/2", "1<sup>1/2</sup>", "1 1⁄2"):
+            self.assertTrue(says(right, "has | 1½"), right)
+        for wrong in ("11/2", "11⁄2"):
+            self.assertFalse(says(wrong, "has | 1½"), wrong)
+        self.assertTrue(says("10<sup>2</sup>", "has | 10²"))
+        self.assertFalse(says("102", "has | 10²"))
+
+    def test_a_program_that_fails_is_no_worse_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "facts.txt").write_text("== a.pdf\nhas | one\n== b.pdf\nhas | one\n")
+            for name in ("a.pdf", "b.pdf", "good", "bad"):
+                (folder / name).write_text("")
+
+            def check(*answers):
+                texts = dict(zip([(p, f) for p in ("good", "bad") for f in ("a.pdf", "b.pdf")], answers))
+                with mock.patch.object(check_pages, "read", lambda program, file, options: texts[str(program), file.name]), \
+                        mock.patch("sys.argv", ["check_pages.py", str(folder), "--bp", "good", "--against", "bad"]), \
+                        contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as end:
+                    check_pages.main()
+                return end.exception.code
+            self.assertFalse(check("one", "one", "one", "one"))
+            self.assertIn("fails on every page", check("one", "one", None, None))
+            self.assertIn("fails on every page", check(None, None, "one", "one"))
+            self.assertEqual(check("one", None, "one", "one"), True)
+            with self.assertRaises(SystemExit):
+                check_pages.read(folder / "missing", folder / "a.pdf", [])
 
     def test_merged_cells_count_wherever_they_stand(self):
         table = ("<table><tr><th rowspan=2>Name</th><th colspan=2>2024</th></tr><tr><th>Q1</th><th>Q2</th></tr>"
@@ -137,6 +187,52 @@ class Judging(unittest.TestCase):
     def test_unknown_verdicts_are_refused(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(SystemExit):
             self.judged(folder, "open", "")
+
+    def test_a_verdict_left_out_is_refused(self):
+        with tempfile.TemporaryDirectory() as out:
+            out = pathlib.Path(out)
+            case = {"file": "a.pdf", "page": 1, "why": "random", "outputs": {"old": "1", "new": "2"}, "sides": ["old", "new"]}
+            (out / "key.json").write_text(json.dumps({"001": case, "002": case}))
+            for lines in ("001\tright\tright\t\n", "001\tright\tright\t\n" * 2, "001\tright\tright\t\n003\tright\tright\t\n"):
+                (out / "verdicts.tsv").write_text(lines)
+                with self.assertRaises(SystemExit):
+                    judge_pages.add(argparse.Namespace(out=out))
+
+    def test_a_set_needs_the_names_of_its_columns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            for text in ("", "a\ta.pdf\t1\tweb\n", "name\tfile\tpage\tkind\na\ta.pdf\t1\n"):
+                (folder / "pages.tsv").write_text(text)
+                with self.assertRaises(SystemExit):
+                    judge_pages.read_set(folder)
+
+    def test_a_program_that_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            for name in ("held", "open"):
+                (folder / name).mkdir()
+                (folder / name / "pages.tsv").write_text("name\tfile\tpage\tkind\nfirst\ta.pdf\t1\tweb\npage-b\tb.pdf\t1\tweb\n")
+            texts = {("old", "a.pdf"): "one", ("old", "b.pdf"): "two", ("new", "a.pdf"): "one", ("half", "a.pdf"): "one"}
+            with mock.patch.object(judge_pages, "run", lambda program, file, *options: texts.get((program, file.name))), mock.patch.object(judge_pages, "picture"):
+                for name in ("held", "open"):
+                    with contextlib.redirect_stdout(io.StringIO()) as said:
+                        self.assertTrue(judge_pages.score(argparse.Namespace(folder=folder / name, programs=["old", "half"])))
+                        self.assertTrue(judge_pages.judge_set(argparse.Namespace(folder=folder / name, bp="half", against=None, out=folder / name / "out", seed=1)))
+                    self.assertIn("can't read 1 pages", said.getvalue())
+                    self.assertEqual("page-b" in said.getvalue(), name == "open")
+                    self.assertEqual(len(json.loads((folder / name / "out/key.json").read_text())), 1, "an empty output isn't to be judged")
+                    with self.assertRaises(SystemExit):
+                        judge_pages.score(argparse.Namespace(folder=folder / name, programs=["old", "broken"]))
+                files = [folder / "a.pdf", folder / "b.pdf"]
+                change = lambda old, new, out: judge_pages.changed(argparse.Namespace(old=old, new=new, out=folder / out, files=files, ocr=False, pick=4, seed=1))
+                with mock.patch.object(judge_pages.concurrent.futures, "ProcessPoolExecutor", judge_pages.concurrent.futures.ThreadPoolExecutor), \
+                        contextlib.redirect_stdout(io.StringIO()) as said:
+                    self.assertTrue(change("old", "half", "1"))
+                    self.assertIn("b.pdf: FAIL the new program can't read it", said.getvalue())
+                    self.assertFalse(change("half", "old", "2"))
+                    for pair in (("old", "broken"), ("broken", "old")):
+                        with self.assertRaises(SystemExit):
+                            change(*pair, "3")
 
 
 if __name__ == "__main__":

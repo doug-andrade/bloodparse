@@ -89,13 +89,14 @@ reader and PDFium took for each part.
 
 ### What a person sees on the page
 `check_pages.py` tests `./bp` against facts that were read off the pictures of pages: a table's column names, two cells of one row, what comes
-first, where a paragraph ends, that there is no table. It takes a second, and CI runs it. A fact with `!` before it is known to be read
+first, where a paragraph ends, what is a title and what isn't, that there is no table. It doesn't see lost spaces between words. It takes a second, and CI runs it. A fact with `!` before it is known to be read
 wrongly; the check also fails when such a fact comes right, so that the mark is taken off. `--against OTHER_BP` says what reads worse and
 better than with another program. To add a fault, put its page and its facts into `pages`, if the page may be passed on.
 That folder isn't in `fixtures`, since several checks compare every PDF there with LiteParse.
 
 `judge_pages.py` is for what no script can tell. It finds the pages that two programs read in different ways, picks some to be judged by eye
-without saying which output is the new one, and remembers each verdict with a digest of the output, so that nothing is judged twice.
+without saying which output is the new one. Verdicts on a set of pages are kept with a digest of the output, so that none is judged twice.
+It draws the pages with `pdftoppm` of Poppler.
 [releasing.md](releasing.md#check-the-accuracy) says how both are used before a release. `pages_test.py` tests the two.
 
 `blood test` leaves out one test on a Mac, as macOS allows no file names that aren't UTF-8.

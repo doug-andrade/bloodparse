@@ -16,9 +16,10 @@ rules at its top. The judge has to look at the picture first.
 new, order changed, titles changed. The other half is drawn at random from the pages that changed, and only that half says how
 often a change is for the better.
 
-A set is a folder with pages.tsv (name, file, page or 0 for the whole file, kind) and judged.jsonl, which has the verdicts by the digest of
-the output. For a set in a folder whose name begins with `held`, nothing says which pages fail: whoever changes how
-bloodparse reads must not look into it. The sets are not in this repository, as most of their files may not be passed on."""
+A set is a folder with pages.tsv and judged.jsonl. The first is a table with tabs between, whose first line has to be `name file page kind`;
+page is 0 for the whole file. The second is written by `add`, which has the verdicts by the digest of
+the output. A program that fails on a page is named, and the exit code is 1 then. For a set in a folder whose name begins with `held`, nothing says which pages fail: whoever changes how
+bloodparse reads must not look into it. The pictures need `pdftoppm` of Poppler. The sets are not in this repository, as most of their files may not be passed on."""
 import argparse, collections, concurrent.futures, difflib, hashlib, json, os, pathlib, random, re, shutil, subprocess, sys
 from accuracy import tables_in
 from check_pages import cell_key, key
@@ -41,6 +42,8 @@ def digest(text):
 
 def run(program, file, *options):
     """The Markdown of a file, or None if the program fails."""
+    if not pathlib.Path(program).is_file() or not pathlib.Path(file).is_file():
+        sys.exit(f"there is no {file if pathlib.Path(program).is_file() else program}")
     program = pathlib.Path(program).resolve()
     lib = os.pathsep.join(str(p) for p in (program.parent, ROOT / "vendor/lib") if list(p.glob("libpdfium.*")))
     done = subprocess.run([program, "parse", file, "--quiet", "--format", "markdown", *options], capture_output=True,
@@ -95,7 +98,7 @@ def changed(args):
         options = ["--max-pages", "5000", "--num-workers", "1"] + ([] if args.ocr else ["--no-ocr"])
         found = [run(program, file, *options) for program in (args.old, args.new)]
         if None in found:
-            return file, None if found == [None, None] else "only one of the programs can read it", []
+            return file, [text is None for text in found], []
         pages = [text.rstrip("\n").split("\n\n-----\n\n") for text in found]
         if len(pages[0]) != len(pages[1]):
             return file, "another number of pages", []
@@ -103,9 +106,13 @@ def changed(args):
 
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         results = list(pool.map(both, args.files))
+    for side, program in enumerate((args.old, args.new)):
+        if all(isinstance(count, list) and count[side] for _, count, _ in results):
+            sys.exit(f"{program} fails on every file: it can't be compared")
+    says = {(True, True): "neither program can read it", (True, False): "only the new program can read it", (False, True): "FAIL the new program can't read it"}
     for file, count, _ in results:
         if not isinstance(count, int):
-            print(f"{file}: {count or 'neither program can read it'}")
+            print(f"{file}: {says[tuple(count)] if isinstance(count, list) else count}")
     pages = [page for _, _, found in results for page in found]
     with concurrent.futures.ProcessPoolExecutor() as pool:
         found = list(pool.map(signs, [p[2] for p in pages], [p[3] for p in pages], chunksize=16))
@@ -134,6 +141,7 @@ def changed(args):
         cases.append({"file": str(file), "page": page, "why": why, "outputs": {"old": old, "new": new}})
     draw.shuffle(cases)
     packet(args.out, cases, draw)
+    return any(count == [False, True] for _, count, _ in results)
 
 
 def packet(out, cases, draw):
@@ -161,7 +169,10 @@ def packet(out, cases, draw):
 # ---- Sets of pages, and verdicts
 
 def read_set(folder):
-    pages = [line.split("\t") for line in (folder / "pages.tsv").read_text(encoding="utf-8").splitlines()[1:]]
+    first, *lines = (folder / "pages.tsv").read_text(encoding="utf-8").splitlines() or [""]
+    pages = [line.split("\t") for line in lines if line.strip()]
+    if first.split("\t") != ["name", "file", "page", "kind"] or any(len(page) != 4 for page in pages):
+        sys.exit(f"{folder / 'pages.tsv'}: the first line has to be name, file, page, kind with tabs between, and each other line a page with these four")
     judged = {}
     if (folder / "judged.jsonl").exists():
         for line in (folder / "judged.jsonl").read_text(encoding="utf-8").splitlines():
@@ -171,8 +182,19 @@ def read_set(folder):
 
 
 def outputs(folder, pages, program):
+    """What the program prints for each page of a set, None where it fails."""
     with concurrent.futures.ThreadPoolExecutor(max(1, os.cpu_count() // 2)) as pool:
-        return list(pool.map(lambda p: run(program, folder / p[1], *(["--target-pages", p[2]] if p[2] != "0" else [])) or "", pages))
+        texts = list(pool.map(lambda p: run(program, folder / p[1], *(["--target-pages", p[2]] if p[2] != "0" else [])), pages))
+    failed = [page[0] for page, text in zip(pages, texts) if text is None]
+    if len(failed) == len(pages):
+        sys.exit(f"{program} fails on every page of {folder}" if pages else f"{folder} has no pages")
+    if failed:
+        print(f"FAIL {program} can't read {len(failed)} pages" + ("" if is_held(folder) else ": " + ", ".join(failed)))
+    return texts
+
+
+def is_held(folder):
+    return pathlib.Path(folder).resolve().name.startswith("held")
 
 
 def judge_set(args):
@@ -182,26 +204,31 @@ def judge_set(args):
         texts["old"] = outputs(args.folder, pages, args.against)
     cases = []
     for i, (name, file, page, _) in enumerate(pages):
-        new = {digest(texts[side][i]): side for side in texts if (name, digest(texts[side][i])) not in judged}
+        got = {side: texts[side][i] for side in texts if texts[side][i] is not None}
+        new = {digest(text): side for side, text in got.items() if (name, digest(text)) not in judged}
         if new:
             cases.append({"file": str(args.folder / file), "page": int(page), "name": name, "set": str(args.folder.resolve()),
                           "outputs": {side: texts[side][i] for side in new.values()}})
     packet(args.out, cases, random.Random(args.seed))
+    return any(None in got for got in texts.values())
 
 
 def add(args):
     keys = json.loads((args.out / "key.json").read_text(encoding="utf-8"))
-    kept, sides, bad, ways = [], collections.Counter(), [], collections.Counter()
+    kept, sides, bad, ways, seen = [], collections.Counter(), [], collections.Counter(), set()
     for line in (args.out / "verdicts.tsv").read_text(encoding="utf-8").splitlines():
         if line.startswith(("#", "number")) or not line.strip():
             continue
         number, a, b, why = (line.split("\t") + ["", "", ""])[:4]
+        if number not in keys or number in seen:
+            sys.exit(f"{number}: {'it has two lines' if number in seen else 'key.json has no such page'}")
+        seen.add(number)
         case, given = keys[number], [v for v in (a.strip(), b.strip()) if v != "-"]
         if len(given) != len(case["sides"]) or any(v not in VERDICTS for v in given):
             sys.exit(f"{number}: give each output one of {', '.join(VERDICTS)}")
         verdict = dict(zip(case["sides"], given))
         if "set" in case:
-            reason = {} if pathlib.Path(case["set"]).name.startswith("held") else {"why": why}
+            reason = {} if is_held(case["set"]) else {"why": why}
             kept += [(case["set"], {"name": case["name"], "output": case["outputs"][side], "verdict": verdict[side], **reason}) for side in verdict]
             continue
         half = "drawn at random" if case["why"] == "random" else "with the clearest signs"
@@ -211,6 +238,8 @@ def add(args):
         sides[half, "serious now"] += verdict["new"] == "serious"
         if way < 0:
             bad.append((verdict["new"] != "serious", f"{verdict['old']} to {verdict['new']}: {case['file']} page {case['page']} ({case['why']}): {why}"))
+    if missing := sorted(set(keys) - seen):
+        sys.exit(f"no verdict for {', '.join(missing)}: nothing is kept until each page has one")
     for half in dict.fromkeys(h for h, _ in ways):
         print(f"{half}: " + ", ".join(f"{ways[half, w]} {w}" for w in ("better", "level", "worse")) +
               f"; serious {sides[half, 'serious before']} before, {sides[half, 'serious now']} now")
@@ -225,10 +254,12 @@ def add(args):
 
 def score(args):
     pages, judged = read_set(args.folder)
-    held = args.folder.resolve().name.startswith("held")
+    held, failed = is_held(args.folder), False
     verdicts = []
     for program in args.programs:
-        got = [judged.get((page[0], digest(text)), "not judged") for page, text in zip(pages, outputs(args.folder, pages, program))]
+        texts = outputs(args.folder, pages, program)
+        failed |= None in texts
+        got = ["serious" if text is None else judged.get((page[0], digest(text)), "not judged") for page, text in zip(pages, texts)]  # a failure is no reading at all
         verdicts.append(got)
         print(program)
         for kind in dict.fromkeys(["all"] + [p[3] for p in pages]):
@@ -238,6 +269,7 @@ def score(args):
         worse = [(p[0], a, b) for p, a, b in zip(pages, *verdicts) if a in VERDICTS and b in VERDICTS and VERDICTS.index(b) > VERDICTS.index(a)]
         better = sum(a in VERDICTS and b in VERDICTS and VERDICTS.index(b) < VERDICTS.index(a) for a, b in zip(*verdicts))
         print(f"the second reads {better} pages better and {len(worse)} worse" + ("" if held else "".join(f"\n  {n}: {a} to {b}" for n, a, b in worse)))
+    return failed
 
 
 def main():
@@ -254,7 +286,7 @@ def main():
     r = commands.add_parser("score")
     r.add_argument("folder", type=pathlib.Path), r.add_argument("programs", nargs="+")
     args = parser.parse_args()
-    {"changed": changed, "set": judge_set, "add": add, "score": score}[args.command](args)
+    sys.exit(bool({"changed": changed, "set": judge_set, "add": add, "score": score}[args.command](args)))
 
 
 if __name__ == "__main__":
