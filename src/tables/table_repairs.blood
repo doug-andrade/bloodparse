@@ -265,6 +265,33 @@ priv fn parted_at_names(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, i
     .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
 }
 
+/// The rows that a row with one label holds where two other columns have three entries or more that start at the same heights, each with
+/// its further lines indented. The label stands in the first.
+priv fn parted_at_entries(row: Vec<Cell>, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+    if row.len() < 3 { return .None }
+    let lines = row.map { c => lines_of_pieces(c.text_item_indices, items) }
+    if lines[0].is_empty() || shares_items(row) { return .None }
+    let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
+    let goes_on = lines.map { ls => lines_that_go_on(ls, items) }
+    if goes_on[0].count({ g => !g }) != 1 || goes_on[0][0] { return .None }
+    let own_starts = Vec.from_fn(row.len()) { c => (Vec.from_fn(lines[c].len()) { i => i }).filter { i => !goes_on[c][i] }.map { i => lines[c][i].mid } }
+    let hanging = (Vec.from_fn(row.len() - 1) { c => c + 1 }).filter { c => own_starts[c].len() > 2 && goes_on[c].any { g => g } }
+    if hanging.len() < 2 { return .None }
+    let starts = own_starts[hanging[0]].clone()
+    for c in hanging { if own_starts[c].len() > starts.len() { starts = own_starts[c].clone() } }
+    if (starts[0] - lines[0][0].mid).abs() > near { return .None }
+    // all entries stand beside one of the column that has the most
+    for c in 1..row.len() { if !(own_starts[c].all { m => starts.any { h => (h - m).abs() <= near } }) { return .None } }
+    let cells: Vec<Vec<Cell>> = []
+    for c in 0..row.len() {
+        let own: Vec<Vec<u64>> = Vec.from_fn(starts.len()) { _ => [] }
+        for l in lines[c] { own[if c == 0 { 0 } else { std.num.max(1, starts.count { h => h <= l.mid + near }) - 1 }].append_copy(l.items) }
+        let .Some(parts) = cell_of_parts(row[c], own, items, true) else { return .None }
+        cells.push(parts)
+    }
+    .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
+}
+
 /// The rows that one row holds, if two or more lines of numbers stand in its cells: a column has a number at each height, and all
 /// texts stand at these heights.
 priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -> Option<Vec<Vec<Cell>>> {
@@ -576,6 +603,11 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
         for k in 0..old.len() {
             // names of columns often have several lines
             if parted_row(old[k], items, if k > 0 || !has_header { right } else { [] }) is .Some(parts) { rows.append_cloned(parts) } else { rows.push(old[k].clone()) }
+        }
+        if rows.len() > 1 {
+            let whole: Vec<Vec<Cell>> = []
+            for r in move rows { if parted_at_entries(r, items) is .Some(parts) { whole.append_cloned(parts) } else { whole.push(r) } }
+            rows = whole
         }
         rows = with_whole_thousands(rows, items)
         if is_form_top(rows) {
