@@ -34,7 +34,7 @@ for (const name of NAMES) {
 
   test(`${name}: Markdown is that of LiteParse`, async () => {
     for (const outputFormat of ["markdown", "md"]) {
-      const { text } = await new LiteParse({ ...QUIET, outputFormat }).parse(pdf(name));
+      const { text } = await new LiteParse({ ...QUIET, outputFormat, oldParagraphs: true }).parse(pdf(name));
       assert.equal(text.trimEnd(), expected("expected", `${name}.md`).trimEnd());
     }
   });
@@ -54,6 +54,15 @@ test("the old way to find tables", async () => {
   const read = async (options) => (await new LiteParse({ ...QUIET, outputFormat: "markdown", ...options }).parse(file)).text;
   assert.equal(await read({}), await read({ oldTables: false }));
   assert.notEqual(await read({}), await read({ oldTables: true }));
+});
+
+test("the old way to cut text into paragraphs", async () => {
+  const count = async (options) => {
+    const { text } = await new LiteParse({ ...QUIET, outputFormat: "markdown", ...options }).parse(join(FIXTURES, "pdf/sample.pdf"));
+    return text.split("\n\n").length;
+  };
+  assert.equal(await count({}), await count({ oldParagraphs: false }));
+  assert.ok(await count({ oldParagraphs: true }) < await count({}));
 });
 
 test("text items are read when somebody asks for them", async () => {

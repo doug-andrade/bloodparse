@@ -1,0 +1,67 @@
+/// What `end_facts` says about each line of a page's text and the one above it, for `scripts/train_paragraph_ends.py`,
+/// which learns from it where paragraphs end. Nothing else uses it.
+namespace bloodparse;
+
+@derive(std.Json)
+struct PartSigns { text: str, boxes: Vec<Rect>, facts: Vec<f32> }
+
+@derive(std.Json)
+struct TextSigns { ends: Vec<EndSigns>, parts: Vec<PartSigns> }
+
+@derive(std.Json)
+struct EndSigns { above: str, text: str, box_above: Rect, box: Rect, facts: Vec<f32> }
+
+/// The pairs of lines of each region that are in no table, as a line of JSON.
+fn paragraph_ends_line(page: ParsedPage) -> str {
+    let in_tables: Set<u64> = Set.new()
+    let read = page.clone()
+    for b in page_blocks(mut read, BlockOptions {}) ?? [] {
+        let cells: Vec<Vec<u64>> = match b.block {
+            .Table { header, rows } => {
+                let all: Vec<Vec<u64>> = []
+                for row in table_rows(header.clone(), rows.clone()) { for c in row { all.push(c.text_item_indices.clone()) } }
+                all
+            }
+            .MergedTable { rows, .. } => {
+                let all: Vec<Vec<u64>> = []
+                for row in rows { for c in row { all.push(c.text_item_indices.clone()) } }
+                all
+            }
+            _ => []
+        }
+        for c in cells { for i in c { in_tables.insert(i) } }
+    }
+    let lines: view Vec<ProjectedLine> = page.projected_lines
+    let out = TextSigns { ends: [], parts: [] }
+    let body = compute_body_size([page.clone()])
+    let rules = PageRules { segs: extract_rule_segments([]), sizes: build_heading_map([page.clone()], body), outline: [], is_toc: false, is_turned: false }
+    let styles = page_styles(lines, body, page.page_height)
+    let none: Set<u64> = Set.new()
+    let from: u64 = 0
+    while from < lines.len() {
+        let to = from + 1
+        while to < lines.len() && lines[to].region_path == lines[from].region_path { to += 1 }
+        let own = lines.slice(from, to)
+        let texts: Vec<u64> = []
+        for i in 0..own.len() {
+            if !is_blank(own[i].text) && !is_rotated_line(own[i]) && !(own[i].span_item_indices.any { n => in_tables.contains(n) }) { texts.push(i) }
+        }
+        let shapes = shapes_of(own, texts, page.page_width)
+        for k in 1..texts.len() {
+            if texts[k] != texts[k - 1] + 1 { continue }
+            out.ends.push(EndSigns { above: own[texts[k - 1]].text.clone(), text: own[texts[k]].text.clone(), box_above: own[texts[k - 1]].bbox, box: own[texts[k]].bbox, facts: end_facts(shapes, own, texts, k) })
+        }
+        let parts = text_parts(own, texts, [], page, rules, none, none)
+        let facts = title_facts(own, parts, styles, page)
+        for i in 0..parts.len() {
+            let text = ""
+            for l in parts[i].lines {
+                text.push(own[l].text)
+                text.push("\n")
+            }
+            out.parts.push(PartSigns { text, boxes: parts[i].lines.map { l => own[l].bbox }, facts: facts[i].clone() })
+        }
+        from = to
+    }
+    std.json.encode(out)
+}

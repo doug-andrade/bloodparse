@@ -1,0 +1,325 @@
+/// Turns the lines of one region into paragraphs, titles and lists, with its tables, code, rules and figures between them.
+/// Not ported, but for the rules about single lines that it shares with `region_blocks.blood`. LiteParse decides line by
+/// line what a line is and whether it goes on with the last one. Here `starts_block` first cuts the lines into parts, each
+/// a paragraph, title or list item, and only then each part as a whole is looked at to tell which of these it is.
+namespace bloodparse;
+
+/// A part that the file names a title is none below this score.
+const UNLIKELY_TITLE: f32 = -3.0
+
+/// How much larger than the text the print of a title is whose lines are joined by their looks alone, and how many
+/// characters two such lines have at most.
+const LARGE_PRINT: f32 = 1.25
+const MAX_CUT_TITLE_CHARS: u64 = 90
+
+/// A part of the text: its `lines` and what was measured of them. `level` is that of its first line, by tags, bookmarks or size.
+struct TextPart { lines: Vec<u64>, shapes: Vec<LineShape>, level: Option<LineLevel>, marker: Option<ListMarker> = .None }
+
+/// What makes a line one of a title. `is_named` if the file says so by a tag or a bookmark, not only its size. `is_later` if it is a
+/// later line of a bookmark's title.
+@derive(Copy)
+struct LineLevel { level: u8, is_named: bool, bookmark: Option<u64> = .None, is_later: bool = false }
+
+/// The levels of the lines, where they have one.
+priv struct LevelFinder {
+    /// Only the first title of a table of contents is one; later ones are its entries.
+    has_toc_title: bool = false
+    /// The lines of a bookmark's title.
+    title: Option<TitleLines> = .None
+    /// That bookmark.
+    bookmark: u64 = 0
+}
+
+/// The level of line `i`. `above` is the line before it, if the text goes on from there.
+priv fn LevelFinder.level_of(mut f: LevelFinder, lines: Vec<ProjectedLine>, i: u64, above: Option<u64>, page: ParsedPage, rules: PageRules, covered: Set<u64>, interruptions: Vec<Interruption>) -> Option<LineLevel> {
+    let line: view ProjectedLine = lines[i]
+    let text = trim_both(line.text)
+    if struct_heading_level(line, page.struct_nodes) is .Some(l) { return .Some(LineLevel { level: l, is_named: true }) }
+    let is_title = !f.has_toc_title && is_toc_title(text)
+    if rules.is_toc && !is_title { return .None }
+    if outline_heading_match(line, page.page_height, rules.outline, text, .None) is .Some(b) {
+        let level = rules.outline[b].level
+        if f.bookmark == b && f.title is .Some(t) && i > t.first && i <= t.last { return .Some(LineLevel { level, is_named: true, bookmark: .Some(b), is_later: true }) }
+        f.bookmark = b
+        if end_of_outline_title(lines, i, b, page, rules.outline, covered, interruptions) is .Some(last) { f.title = .Some(TitleLines { first: i, last, level }) }
+        return .Some(LineLevel { level, is_named: true, bookmark: .Some(b) })
+    }
+    if f.title is .Some(t) && i > t.first && i <= t.last { return .Some(LineLevel { level: t.level, is_named: true, is_later: true }) }
+    let learned = model_heading(page, line)
+    let is_denied = learned is .Some(m) && m.is_none() && line.font_size_is_estimated
+    let level: Option<u8> = .None
+    if !is_denied { level = level_by_size(lines, i, above, rules.sizes) }
+    if level.is_none() && learned is .Some(m) { level = level_by_model(line, text, m, above.is_some(), rules.sizes) }
+    if is_title {
+        f.has_toc_title = true
+        if level.is_none() { return .Some(LineLevel { level: 1, is_named: true }) }
+    }
+    if level is .Some(l) { .Some(LineLevel { level: l, is_named: false }) } else { .None }
+}
+
+/// The marker of an item of a list that line `i` starts with.
+priv fn item_marker(line: ProjectedLine, is_listed: bool) -> Option<ListMarker> {
+    if parse_list_marker(line.text) is .Some(m) { return .Some(ListMarker { ordered: m.ordered, marker: m.marker.clone(), rest: m.rest.clone() }) }
+    if is_listed { return ordered_marker(line.text) }
+    let t = trim_front(line.text)
+    let first = first_char(t)
+    if !is_any_bullet(first) { return .None }
+    let end = std.text.decode_char(t, 0).len
+    if !is_whitespace(first_char(t[end..])) { return .None }
+    .Some(ListMarker { ordered: false, marker: t[..end].clone(), rest: trim_front(t[end..]).to_owned() })
+}
+
+/// Whether a marker is a sign that no sentence has at the start of a line.
+priv fn is_sure_marker(m: ListMarker) -> bool {
+    if m.ordered { return false }
+    match first_char(m.marker) {
+        '-' | '–' | '—' | '·' | '*' | '>' | '\u{BB}' | '\u{203A}' => false
+        _ => true
+    }
+}
+
+/// How many pieces a line is in that stand apart. `size` is that of its print, as files may say a wrong one.
+priv fn count_pieces(line: ProjectedLine, size: f32) -> u64 {
+    let edges: Vec<(f32, f32)> = []
+    for it in line.spans { if !is_blank(it.text) { edges.push((it.x, it.x + it.width.max(0.0))) } }
+    edges.sort_by { a, b => total_cmp(a.0, b.0) }
+    let count = std.num.min(edges.len(), 1)
+    for i in 1..edges.len() { if edges[i].0 - edges[i - 1].1 > size { count += 1 } }
+    count
+}
+
+/// Whether text line `k` and the one above stand right over a table, or the line drawn above it, and are in pieces that stand apart: its names of columns,
+/// in two rows.
+priv fn are_names_of_table(shapes: LineShapes, lines: Vec<ProjectedLine>, texts: Vec<u64>, k: u64, covered: Set<u64>, interruptions: Vec<Interruption>) -> bool {
+    let (above, line, i) = (shapes.shapes[k - 1], shapes.shapes[k], texts[k])
+    let foot = line.bottom + 2.0 * line.size
+    let pieces = count_pieces(lines[texts[k - 1]], above.size)
+    // a table below may be in a region of its own
+    if pieces >= 4 && k + 1 == texts.len() { return true }
+    if !(covered.contains(i + 1) && lines[i + 1].bbox.y < foot) && !(interruptions.any { b => (b.is_table || b.block.block is .HorizontalRule) && b.y > line.top && b.y < foot }) { return false }
+    pieces >= 4 || (pieces >= 2 && count_pieces(lines[i], line.size) >= 2)
+}
+
+/// Whether text line `k` starts something new, going by the text alone.
+priv fn starts_block(shapes: LineShapes, lines: Vec<ProjectedLine>, texts: Vec<u64>, k: u64) -> bool {
+    let (above, line): (view ProjectedLine, view ProjectedLine) = (lines[texts[k - 1]], lines[texts[k]])
+    // a word that was cut goes on, whatever stands around it
+    if continues_hyphen_wrap(above, line) { return false }
+    if is_meant_break(lines, texts[k - 1], texts[k]) || is_sure_start(shapes, k) { return true }
+    end_score(end_facts(shapes, lines, texts, k)) > 0.0
+}
+
+/// Whether text line `k` goes on with a title in large print. Where a title is cut is chosen for its looks, so the room
+/// that was left on the line above says nothing there.
+priv fn is_cut_title(shapes: LineShapes, lines: Vec<ProjectedLine>, texts: Vec<u64>, k: u64, body: f32) -> bool {
+    let (p, c) = (shapes.shapes[k - 1], shapes.shapes[k])
+    let (above, line): (view ProjectedLine, view ProjectedLine) = (lines[texts[k - 1]], lines[texts[k]])
+    let step = c.bottom - p.bottom
+    body > 0.0 && c.size >= LARGE_PRINT * body && (c.size - p.size).abs() < 0.3 && step > 0.0 && step <= 1.5 * c.size
+        && p.end <= 2 && c.mark == 0 && !c.has_colon && !p.has_colon && p.chars + c.chars <= MAX_CUT_TITLE_CHARS
+        && has_same_font(above, line) && has_same_color(above, line) && p.is_upper == c.is_upper
+}
+
+/// The blocks of the lines, but for those of tables (`covered`), and with the interruptions. `listed` are the lines that
+/// start with the letters of a list.
+pub fn text_blocks(lines: Vec<ProjectedLine>, runs: Vec<TableRun>, move interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, covered: Set<u64>, listed: Set<u64>) -> Vec<PositionedBlock> {
+    let texts: Vec<u64> = []
+    for i in 0..lines.len() {
+        let line: view ProjectedLine = lines[i]
+        if !covered.contains(i) && !is_blank(line.text) && (rules.is_turned || !is_rotated_line(line)) && !line.all_mono && count_divider_signs(trim_both(line.text)) == 0 { texts.push(i) }
+    }
+    let parts = text_parts(lines, texts, interruptions, page, rules, covered, listed)
+    let titles = title_facts(lines, parts, rules.styles, page).map { facts => title_score(facts) }
+    for k in 0..parts.len() { if titles[k] > 0.0 && is_misread(lines, parts[k], page) { titles[k] = 0.0 } }
+
+    let flow = Flow { interruptions }
+    let (next, next_run, next_part) = (0u64, 0u64, 0u64)
+    while next < lines.len() {
+        if next_run < runs.len() && runs[next_run].start == next {
+            push_table(mut flow, lines, runs[next_run])
+            next = runs[next_run].end
+            next_run += 1
+            continue
+        }
+        let i = next
+        next += 1
+        let line: view ProjectedLine = lines[i]
+        flow.interrupt_to(line.bbox.y)
+        if next_part < parts.len() && parts[next_part].lines[0] == i {
+            let part: view TextPart = parts[next_part]
+            next_part += 1
+            flow.end_code()
+            push_part(mut flow, lines, part, titles[next_part - 1], rules)
+            next = part.lines[part.lines.len() - 1] + 1
+            continue
+        }
+        let text = trim_both(line.text)
+        if text.is_empty() || (is_rotated_line(line) && !rules.is_turned) { continue }
+        flow.end_list()
+        if line.all_mono {
+            flow.code.lines.push(trim_back(line.text).to_owned())
+            Rect.extend(mut flow.code.bbox, line.bbox)
+            flow.code.items.append_copy(line.span_item_indices)
+            continue
+        }
+        flow.end_code()
+        // fewer signs are left out
+        if count_divider_signs(text) >= 3 { flow.blocks.push(block_of_line(.HorizontalRule, line)) }
+    }
+    flow.end_code()
+    flow.interrupt_to(std.f32.INFINITY)
+    flow.blocks
+}
+
+priv fn has_nothing_between(lines: Vec<ProjectedLine>, from: u64, to: u64) -> bool {
+    for j in from + 1..to { if !is_blank(lines[j].text) && !is_rotated_line(lines[j]) { return false } }
+    true
+}
+
+/// Whether a line is in the same piece of tagged text as the one above, which the file names a title.
+priv fn is_in_title_tag(line: ProjectedLine, above: ProjectedLine, page: ParsedPage) -> bool {
+    line.mcid is .Some(m) && above.mcid == .Some(m) && struct_heading_level(line, page.struct_nodes).is_some()
+}
+
+/// The text lines `texts`, cut into parts.
+fn text_parts(lines: Vec<ProjectedLine>, texts: Vec<u64>, interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, covered: Set<u64>, listed: Set<u64>) -> Vec<TextPart> {
+    let shapes = shapes_of(lines, texts, page.page_width)
+    let finder = LevelFinder {}
+    let parts: Vec<TextPart> = []
+    for k in 0..texts.len() {
+        let i = texts[k]
+        // a line of the same text stands right above, with nothing between them
+        let is_next = k > 0 && has_nothing_between(lines, texts[k - 1], i)
+            && !(interruptions.any { b => b.y > lines[texts[k - 1]].bbox.y && b.y <= lines[i].bbox.y })
+        let goes_on = is_next && !are_names_of_table(shapes, lines, texts, k, covered, interruptions) && (is_cut_title(shapes, lines, texts, k, rules.styles.body) || !starts_block(shapes, lines, texts, k))
+        let level = finder.level_of(lines, i, if goes_on { .Some(texts[k - 1]) } else { .None }, page, rules, covered, interruptions)
+        let marker = item_marker(lines[i], listed.contains(i))
+        // a bookmark says how far its title goes, and so does one tag over several lines
+        if is_next && level is .Some(l) && (l.is_later || is_in_title_tag(lines[i], lines[texts[k - 1]], page)) { goes_on = true }
+        if marker is .Some(m) && (listed.contains(i) || is_sure_marker(m)) { goes_on = false }
+        if goes_on {
+            // what the file names a title is one as a whole
+            let last: view TextPart = parts[parts.len() - 1]
+            let was: Option<LineLevel> = if last.level is .Some(q) && q.is_named { last.level } else { .None }
+            let now: Option<LineLevel> = if level is .Some(l) && l.is_named { level } else { .None }
+            goes_on = match now {
+                .Some(l) => was is .Some(q) && q.level == l.level && !starts_other_title(rules.outline, q.bookmark, l.bookmark, lines[i].text)
+                .None => was.is_none()
+            }
+        }
+        if goes_on {
+            parts[parts.len() - 1].lines.push(i)
+            parts[parts.len() - 1].shapes.push(shapes.shapes[k])
+        } else { parts.push(TextPart { lines: [i], shapes: [shapes.shapes[k]], level, marker }) }
+    }
+    parts
+}
+
+/// The text of a part, its lines joined.
+priv fn joined_part(lines: Vec<ProjectedLine>, p: TextPart) -> str {
+    let out = ""
+    for i in p.lines { dehyphenate_join(mut out, collapse_whitespace(lines[i].text), collapse_whitespace(lines[i].text)) }
+    out
+}
+
+/// Whether OCR was so unsure of a part that it may be specks or a drawing: of a few letters sooner than of words.
+priv fn is_misread(lines: Vec<ProjectedLine>, p: TextPart, page: ParsedPage) -> bool {
+    let (sum, count, letters) = (0.0f32, 0u64, 0u64)
+    for i in p.lines {
+        letters += to_chars(lines[i].text).count { c => is_alphabetic(c) }
+        for at in lines[i].span_item_indices {
+            if page.text_items.get_view(at) is .Some(it) && it.confidence is .Some(c) {
+                sum += c
+                count += 1
+            }
+        }
+    }
+    count > 0 && sum < (if letters < 4 { 0.9 } else { 0.6 }) * count.to_f32()
+}
+
+/// Whether a part may be a title at all, whatever its print.
+priv fn may_be_title(lines: Vec<ProjectedLine>, p: TextPart, score: f32, rules: PageRules) -> bool {
+    let text = joined_part(lines, p)
+    if text.char_count() > HEADING_MAX_TEXT_CHARS { return false }
+    if is_bare_section(text) { return false }
+    if p.level is .Some(l) && l.is_named { return true }
+    // the words of a chart are no titles, but some pages are one large drawing
+    if lines[p.lines[0]].in_figure && !rules.styles.is_drawing && score < 1.0 { return false }
+    !rules.is_toc && !(p.marker is .Some(m) && !m.ordered) && !is_caption_line(text) && !is_attribution_line(text)
+}
+
+/// Whether a text names a section without its title, as the head of a page of laws does: "§ 127.1313" or
+/// "§ 127.1313 33 CFR Ch. I (7-1-23 Edition)".
+priv fn is_bare_section(text: str) -> bool {
+    let plain = text.replace("*", "").replace("#", "")
+    let words = Vec<str>.new()
+    for w in plain.split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.is_empty() || !words[0].starts_with("§") { return false }
+    let at = if words[0] == "§" || words[0] == "§§" { 2 } else { 1 }
+    words.len() <= at || (words.len() > at + 2 && words[at + 1] == "CFR" && words[at + 2].starts_with("Ch"))
+}
+
+/// Whether a part is bold as a whole and starts as the sections of laws do, such as "§ 127.1313 Storage". Their titles are in
+/// the size of the text and often fill their lines.
+priv fn is_law_title(lines: Vec<ProjectedLine>, p: TextPart) -> bool {
+    trim_front(lines[p.lines[0]].text).starts_with("§") && (p.lines.all { i => line_all_bold(lines[i]) })
+}
+
+priv fn push_part(mut f: Flow, lines: Vec<ProjectedLine>, p: TextPart, score: f32, rules: PageRules) {
+    let first = p.lines[0]
+    let bold_level = std.num.min(rules.sizes.len() + 1, MAX_HEADING_LEVELS).to_u8()
+    let level: Option<u8> = .None
+    if may_be_title(lines, p, score, rules) {
+        // some files name whole paragraphs in tags and bookmarks
+        if p.level is .Some(l) && l.is_named && score > UNLIKELY_TITLE { level = .Some(l.level) } else if score > 0.0 || (score > UNLIKELY_TITLE && is_law_title(lines, p)) {
+            level = .Some(if p.level is .Some(l) { std.num.clamp(l.level, 1, MAX_HEADING_LEVELS.to_u8()) } else { bold_level })
+        }
+    }
+    if level is .Some(l) {
+        f.push_heading(lines[first], l)
+        for i in p.lines[1..] { f.add_to_heading(lines[i]) }
+        return
+    }
+    if p.marker is .Some(m) {
+        push_list_item(mut f, lines[first], first, m)
+        for i in p.lines[1..] { let _ = extend_list_item(mut f, lines[i]) }
+        return
+    }
+    // a paragraph within an item leaves the list open
+    if f.list_indent is .Some(x) && lines[first].indent_x < x + LIST_INDENT_STEP_PT / 2.0 { f.end_list() }
+    let para = ParaAccum { last: first }
+    for i in p.lines { append_to_paragraph(mut para, lines, i) }
+    f.paragraph = .Some(para)
+    f.end_paragraph()
+}
+
+/// How long a paragraph is at least that goes on in the next column with a capital.
+const MIN_CUT_PARAGRAPH_CHARS: u64 = 100
+
+/// The end of one region and the start of the next as one, where `joined_across` leaves them apart: an item of a list that
+/// goes on, two parts in one kind of print, or a long paragraph that stops within a sentence before a name.
+/// A text of one line may be a row of names over the other.
+pub fn part_joined_across(a: Block, b: Block, is_one_line: bool = false) -> Option<Block> {
+    let .Paragraph { text: more, bold: b_bold, italic: b_italic } = b else { return .None }
+    let (text, bold, italic) = match a {
+        .Paragraph { text, bold, italic } => (text.clone(), bold, italic)
+        .ListItem { text, bold, italic, .. } => (text.clone(), bold, italic)
+        _ => return .None
+    }
+    if bold != b_bold || italic != b_italic { return .None }
+    let last = last_char(trim_back(text))
+    let next = first_char(trim_front(more))
+    let goes_on = starts_lowercase(trim_front(more)) && !is_closing(last)
+    let stops_short = !is_one_line && text.char_count() >= MIN_CUT_PARAGRAPH_CHARS && (last == ',' || is_lowercase(last)) && is_alphabetic(next) && more.char_count() > 20
+    if !goes_on && !stops_short || mark_kind(to_chars(more)) > 0 { return .None }
+    let joined = ""
+    if ends_open_hyphen(text) {
+        joined = trim_back(text).to_owned()
+        if is_soft_hyphen_break(text, more) { drop_end(mut joined, 1) }
+    } else { joined = "${trim_back(text)} " }
+    joined.push(trim_front(more))
+    .Some(match a {
+        .ListItem { ordered, marker, level, .. } => .ListItem { ordered, marker: marker.clone(), level, text: joined, bold, italic }
+        _ => .Paragraph { text: joined, bold, italic }
+    })
+}

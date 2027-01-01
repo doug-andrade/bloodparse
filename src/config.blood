@@ -140,6 +140,8 @@ pub struct LiteParseConfig {
     extract_blocks: bool = false
     /// Find tables with LiteParse's steps in place of `leftover_tables`, as before 0.3.0.
     old_tables: bool = false
+    /// Cut text into paragraphs, titles and lists with LiteParse's rules in place of `text_blocks`, as before 0.3.0.
+    old_paragraphs: bool = false
     extract_content_bounds: bool = false
     extract_xfa_packets: bool = false
     extract_document_metadata: bool = false

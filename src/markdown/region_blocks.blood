@@ -29,6 +29,10 @@ pub struct PageRules {
     drawn: Vec<Rect> = []
     /// Whether `leftover_tables` has looked for tables, so that LiteParse's ways aren't needed.
     new_tables: bool = false
+    /// Whether `text_blocks` cuts the text into paragraphs, titles and lists, in place of LiteParse's way.
+    new_paragraphs: bool = false
+    /// How much of the page is in which print, for `text_blocks`.
+    styles: PageStyles = PageStyles {}
 }
 
 /// No rule or figure stands so many rows above a table or closer: its header may be there.
@@ -41,16 +45,16 @@ const MAX_OUTLINE_HEADING_LINES: u64 = 8
 const REOPENED_SHORT_LINE: f32 = 0.4
 
 /// The heading that the next line may go on with, and its lines. `outline` is the bookmark it matched.
-priv struct HeadingRun { level: u8, lines: Vec<u64>, outline: Option<u64> }
+struct HeadingRun { level: u8, lines: Vec<u64>, outline: Option<u64> }
 
 priv fn HeadingRun.last_line(h: HeadingRun) -> u64 { h.lines[h.lines.len() - 1] }
 
 /// The lines of a bookmark's whole title.
 @derive(Copy)
-priv struct TitleLines { first: u64, last: u64, level: u8 }
+struct TitleLines { first: u64, last: u64, level: u8 }
 
 /// The blocks so far, and what is still open: a paragraph, a run of code or a list.
-priv struct Flow {
+struct Flow {
     blocks: Vec<PositionedBlock> = []
     paragraph: Option<ParaAccum> = .None
     code: CodeRun = CodeRun {}
@@ -63,25 +67,25 @@ priv struct Flow {
     passed: u64 = 0
 }
 
-priv fn Flow.end_list(mut f: Flow) {
+fn Flow.end_list(mut f: Flow) {
     f.list_indent = .None
     f.list_item = .None
     f.list_line = .None
 }
 
-priv fn Flow.end_paragraph(mut f: Flow) {
+fn Flow.end_paragraph(mut f: Flow) {
     if std.mem.take(mut f.paragraph) is .Some(p) && !is_blank(p.raw) {
         f.blocks.push(PositionedBlock { block: paragraph_block(p), bbox: p.bbox, text_item_indices: p.item_indices.clone() })
     }
 }
 
-priv fn Flow.end_code(mut f: Flow) {
+fn Flow.end_code(mut f: Flow) {
     if f.code.lines.is_empty() { return }
     f.blocks.append_move(std.mem.take(mut f.code).blocks())
 }
 
 /// Places the interruptions down to `y`.
-priv fn Flow.interrupt_to(mut f: Flow, y: f32) {
+fn Flow.interrupt_to(mut f: Flow, y: f32) {
     while f.passed < f.interruptions.len() && !(f.interruptions[f.passed].y > y) {
         f.end_paragraph()
         f.end_code()
@@ -92,31 +96,39 @@ priv fn Flow.interrupt_to(mut f: Flow, y: f32) {
 }
 
 /// The last line of the open paragraph, or else of the open list.
-priv fn Flow.line_above(f: Flow) -> Option<u64> { if f.paragraph is .Some(p) { .Some(p.last) } else { f.list_line } }
+fn Flow.line_above(f: Flow) -> Option<u64> { if f.paragraph is .Some(p) { .Some(p.last) } else { f.list_line } }
 
 /// Adds a heading of one line.
-priv fn Flow.push_heading(mut f: Flow, line: ProjectedLine, level: u8) {
+fn Flow.push_heading(mut f: Flow, line: ProjectedLine, level: u8) {
     f.end_paragraph()
     f.end_list()
     f.blocks.push(block_of_line(.Heading { level, text: collapse_whitespace(line.text) }, line))
 }
 
 /// Adds `line` to the last block, a heading, or answers false when that makes it too long.
-priv fn Flow.extend_heading(mut f: Flow, line: ProjectedLine) -> bool {
+fn Flow.extend_heading(mut f: Flow, line: ProjectedLine) -> bool {
     let last = f.blocks.len() - 1
-    let .Heading { level, text } = f.blocks[last].block else { return false }
+    let .Heading { text, .. } = f.blocks[last].block else { return false }
     let more = trim_both(line.text).to_owned()
     if text.char_count() + 1 + more.char_count() > HEADING_MAX_TEXT_CHARS { return false }
+    f.add_to_heading(line)
+    true
+}
+
+/// Adds `line` to the last block, if it is a heading, however long that gets.
+fn Flow.add_to_heading(mut f: Flow, line: ProjectedLine) {
+    let last = f.blocks.len() - 1
+    let .Heading { level, text } = f.blocks[last].block else { return }
+    let more = trim_both(line.text).to_owned()
     let joined = text.clone()
     append_inline_continuation(mut joined, more, collapse_whitespace(more))
     f.blocks[last].block = .Heading { level, text: joined }
     Rect.extend(mut f.blocks[last].bbox, line.bbox)
     f.blocks[last].text_item_indices.append_copy(line.span_item_indices)
-    true
 }
 
 /// Whether the last block is a heading of `level`.
-priv fn Flow.ends_in_heading(f: Flow, level: u8) -> bool {
+fn Flow.ends_in_heading(f: Flow, level: u8) -> bool {
     !f.blocks.is_empty() && f.blocks[f.blocks.len() - 1].block is .Heading { level: l, .. } && l == level
 }
 
@@ -323,6 +335,7 @@ priv fn lines_to_blocks(own_lines: Vec<ProjectedLine>, runs: Vec<TableRun>, move
 
 /// The blocks of the lines, but for those of tables (`covered`) and of lists (`listed`), and with the interruptions.
 priv fn flow_of(lines: Vec<ProjectedLine>, runs: Vec<TableRun>, move interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, covered: Set<u64>, listed: Set<u64>) -> Vec<PositionedBlock> {
+    if rules.new_paragraphs { return text_blocks(lines, runs, interruptions, page, rules, covered, listed) }
     let flow = Flow { interruptions }
     let heading: Option<HeadingRun> = .None
     let title: Option<TitleLines> = .None

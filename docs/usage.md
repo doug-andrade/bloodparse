@@ -314,6 +314,9 @@ Extras come with `--extract-annotations`, `--extract-form-fields`, `--extract-st
 `--old-tables` finds the tables for Markdown and `--extract-blocks` as before 0.3.0, should a document have read better then. A later version
 will drop it, so please [tell us](https://github.com/doug-andrade/bloodparse/issues) of such a document.
 
+`--old-paragraphs` cuts text into paragraphs, titles and lists for them as before 0.3.0, when paragraphs without a gap between them ran together.
+A later version will drop it too.
+
 `--extract-blocks`, with `--format json`, lists the blocks of each page: headings, paragraphs, list items, tables with a box for
 each cell, code, rules and figures. Each has its box and the places in `text_items` of the text it was read from. They are
 the blocks that the Markdown is written from.

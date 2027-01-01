@@ -56,7 +56,8 @@ CONFIGS = [
 OWN_OPTIONS = {"svg_linked_pictures": "False", "svgLinkedPictures": False, "office_reader": "'auto'", "officeReader": "auto",
                "include_hidden_cells": "False", "includeHiddenCells": False,
                "pdf_reader": "'auto'", "pdfReader": "auto", "ocr_data": "'best'", "ocrData": "best",
-               "ocr_cache": "None", "old_tables": "False", "oldTables": False}
+               "ocr_cache": "None", "old_tables": "False", "oldTables": False,
+               "old_paragraphs": "False", "oldParagraphs": False}
 
 
 def camel(name):
@@ -191,8 +192,12 @@ def difference(a, b, path=""):
 
 def compare(job):
     language, name, cases = job
-    text = "".join(json.dumps(case) + "\n" for case in cases)
-    runs = [subprocess.run(program, input=text, capture_output=True, text=True, env=env) for program in PROGRAMS[language]]
+    # ours cuts text into paragraphs in LiteParse's way for this, where it parses
+    old = {"oldParagraphs" if language == "node" else "old_paragraphs": True}
+    is_parse = lambda case: case["call"].startswith("parse")
+    ours = [{**case, "options": {**(case.get("options") or {}), **old}} if is_parse(case) else case for case in cases]
+    texts = ["".join(json.dumps(case) + "\n" for case in some) for some in (cases, ours)]
+    runs = [subprocess.run(program, input=text, capture_output=True, text=True, env=env) for program, text in zip(PROGRAMS[language], texts)]
     lines = [run.stdout.splitlines() for run in runs]
     if not len(lines[0]) == len(lines[1]) == len(cases):
         return [f"{len(lines[0])} and {len(lines[1])} answers to {len(cases)} calls: {runs[0].stderr[-300:]} {runs[1].stderr[-300:]}"]

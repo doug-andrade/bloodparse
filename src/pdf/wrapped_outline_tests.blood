@@ -6,8 +6,8 @@ priv fn bookmark(title: str, level: u8, y_pdf: Option<f32>) -> OutlineTarget {
     OutlineTarget { level, title: title.clone(), page_index: 0, y_pdf }
 }
 
-priv fn blocks_with_bookmarks(page: ParsedPage, sizes: [HeadingSize], outline: [OutlineTarget]) -> Vec<PositionedBlock> {
-    blocks_of_page(page, BlockOptions { sizes: sizes.to_vec(), outline: outline.to_vec() })
+priv fn blocks_with_bookmarks(page: ParsedPage, sizes: [HeadingSize], outline: [OutlineTarget], old_paragraphs: bool = false) -> Vec<PositionedBlock> {
+    blocks_of_page(page, BlockOptions { sizes: sizes.to_vec(), outline: outline.to_vec(), old_paragraphs })
 }
 
 /// The headings, each as its level and text.
@@ -17,6 +17,14 @@ priv fn headings_in(blocks: Vec<PositionedBlock>) -> Vec<str> {
         if b.block is .Heading { level, text } { out.push("$level $text") }
     }
     out
+}
+
+/// The texts of the blocks. Our own way may take a made-up title without text below it for a paragraph, but keeps it apart.
+priv fn texts_in(blocks: Vec<PositionedBlock>) -> Vec<str> {
+    blocks.map { b => match b.block {
+        .Heading { text, .. } | .Paragraph { text, .. } => text.clone()
+        _ => "other"
+    } }
 }
 
 /// Lines one below the other, each with its place as its item.
@@ -51,8 +59,9 @@ test "a short line in the middle of the title is part of it" {
 }
 
 test "a dash on a line of its own ends the title" {
-    let blocks = blocks_with_bookmarks(title_lines(["Safety", "—", "Operating procedures"], 20.0), [HeadingSize { size: 20.0, level: 2 }], [bookmark("Safety — Operating procedures", 1, .Some(692.0))])
+    let blocks = blocks_with_bookmarks(title_lines(["Safety", "—", "Operating procedures"], 20.0), [HeadingSize { size: 20.0, level: 2 }], [bookmark("Safety — Operating procedures", 1, .Some(692.0))], true)
     assert headings_in(blocks) == ["1 Safety", "2 Operating procedures"]
+    assert texts_in(blocks_with_bookmarks(title_lines(["Safety", "—", "Operating procedures"], 20.0), [HeadingSize { size: 20.0, level: 2 }], [bookmark("Safety — Operating procedures", 1, .Some(692.0))])) == ["Safety", "Operating procedures"]
 }
 
 test "the start of a title doesn't join other text" {
@@ -77,8 +86,9 @@ test "headings with bookmarks of their own stay apart" {
 }
 
 test "a title that repeats its first line is joined as before" {
+    // where the page lacks the rest of it, only LiteParse's rules do
     for title in ["Safety Safety", "Safety Safety Procedures"] {
-        let blocks = blocks_with_bookmarks(title_lines(["Safety", "Safety"], 14.0), [HeadingSize { size: 14.0, level: 1 }], [bookmark(title, 1, .Some(692.0))])
+        let blocks = blocks_with_bookmarks(title_lines(["Safety", "Safety"], 14.0), [HeadingSize { size: 14.0, level: 1 }], [bookmark(title, 1, .Some(692.0))], title == "Safety Safety Procedures")
         assert headings_in(blocks) == ["1 Safety Safety"]
     }
 }
@@ -98,15 +108,18 @@ test "a tag wins over a bookmark, and ends its title" {
     let two = title_lines(["The verified heading", "continuation"], 14.0)
     two.projected_lines[1].mcid = .Some(8)
     two.struct_nodes = [level_three_tag(8)]
-    assert headings_in(blocks_with_bookmarks(two, [], [bookmark("The verified heading continuation", 1, .Some(692.0))])) == ["1 The verified heading", "3 continuation"]
+    assert headings_in(blocks_with_bookmarks(two, [], [bookmark("The verified heading continuation", 1, .Some(692.0))], true)) == ["1 The verified heading", "3 continuation"]
+    assert texts_in(blocks_with_bookmarks(two, [], [bookmark("The verified heading continuation", 1, .Some(692.0))])) == ["The verified heading", "continuation"]
 }
 
 test "a bookmark on a later line ends the title" {
     let two = title_lines(["The verified heading", "continuation"], 14.0)
     let outline = [bookmark("The verified heading continuation", 1, .Some(692.0)), bookmark("continuation", 2, .Some(680.0))]
-    assert headings_in(blocks_with_bookmarks(two, [], outline)) == ["1 The verified heading", "2 continuation"]
+    assert headings_in(blocks_with_bookmarks(two, [], outline, true)) == ["1 The verified heading", "2 continuation"]
+    assert texts_in(blocks_with_bookmarks(two, [], outline)) == ["The verified heading", "continuation"]
     let other = [bookmark("A guide to a new approach", 1, .Some(692.0)), bookmark("a new", 2, .Some(680.0))]
-    assert headings_in(blocks_with_bookmarks(title_lines(GUIDE, 20.0), [HeadingSize { size: 20.0, level: 2 }], other)) == ["1 A guide to a", "2 new approach"]
+    assert headings_in(blocks_with_bookmarks(title_lines(GUIDE, 20.0), [HeadingSize { size: 20.0, level: 2 }], other, true)) == ["1 A guide to a", "2 new approach"]
+    assert texts_in(blocks_with_bookmarks(title_lines(GUIDE, 20.0), [HeadingSize { size: 20.0, level: 2 }], other)).len() == 2
 }
 
 test "a bookmark doesn't make headings of a table of contents" {

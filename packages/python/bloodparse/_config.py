@@ -67,6 +67,7 @@ _DEFAULTS: Dict[str, Any] = {
     "include_hidden_cells": False,
     "pdf_reader": "auto",
     "old_tables": False,
+    "old_paragraphs": False,
 }
 
 

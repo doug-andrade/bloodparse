@@ -56,6 +56,7 @@ A page the engine fails on keeps its own text. If all fail and one has hardly an
 - SVG files are refused with a message, as resvg, which draws them, isn't in the module. PNG, JPEG, GIF, BMP, TIFF and WebP
   files are read. Some pixels of JPEG pictures inside TIFF files differ by 1, as in the program.
 - `oldTables` is new, and will go again in a later version. It finds tables as before 0.3.0, with LiteParse's steps.
+- `oldParagraphs` is new, and will go again in a later version. It cuts text into paragraphs, titles and lists as before 0.3.0, with LiteParse's rules.
 - `pdfReader` is new: `auto`, the default as in the program, reads PDFs with bloodparse's own reader where it can, and PDFium does the rest.
   `pdfium` reads every page with PDFium. Both gave the same on 900 PDFs, as text and as Markdown, but for one number about how
   complex a page is in each of two files. There PDFium differs here in the seventh digit from PDFium in the program, and our reader doesn't.

@@ -10,13 +10,13 @@ Most checks compare `./bp` with what LiteParse 2.26.0 gave, saved in `fixtures`,
 
 | Check | Compares | Saved in `fixtures/` |
 |:---|:---|:---|
-| `compare.py` | Text, JSON and Markdown, byte for byte. `--with LITEPARSE [PDF...]` compares with a LiteParse build instead | `expected`, `shapes`, `markdown` |
+| `compare.py` | Text, JSON and Markdown, byte for byte. It and the other checks read with `--old-paragraphs` to compare Markdown and layout blocks with LiteParse's. It also compares the default way to cut paragraphs with ours, saved in `paragraphs`. `--with LITEPARSE [PDF...]` compares with a LiteParse build instead | `expected`, `shapes`, `markdown`, `paragraphs` |
 | `compare_items.py` | Every text item and page field before layout (`dump`, `dump --markdown`) | `items` |
 | `compare_layout.py` | The pages after layout (`dump --layout`) | `layout` |
 | `compare_signals.py` | What the Markdown text rules say of each page and line (`dump --signals`) | `signals` |
 | `compare_text_tables.py` | Tables without drawn lines (`dump --text-tables`) | `text_tables` |
 | `compare_ruled_tables.py` | Tables with drawn lines (`dump --ruled-tables`) | `ruled_tables` |
-| `compare_blocks.py` | Layout blocks (`--extract-blocks`), also with OCR and table models | `blocks` |
+| `compare_blocks.py` | Layout blocks (`--extract-blocks`), also with OCR and table models. The blocks of the default way to cut paragraphs must hold the same letters | `blocks` |
 | `compare_extras.py` | The opt-in extras, image files and metadata (`dump --metadata`) | `extras` |
 | `compare_screenshots.py` | Pictures of pages (`bp screenshot`, `dump --screenshots`), as digests | `screenshots` |
 | `compare_complexity.py` | Which pages need OCR and why (`is-complex`, `--complexity`) | `complexity` |
@@ -74,6 +74,7 @@ reader and PDFium took for each part.
 | Script | What it does |
 |:---|:---|
 | `accuracy.py --work DIR` | Scores words, reading order and tables on real pages with known answers, for `./bp` and any other program (`--tool`). `--worst ROW` lists the pages that lose most, and `--warnings` counts the badly read pages that `./bp` warns of. [accuracy.md](accuracy.md) has the results, and `accuracy_test.py` tests the scoring |
+| `train_paragraph_ends.py`, `score_paragraphs.py` | Learn from tagged PDFs of the web and from DocLayNet where paragraphs end and what is a title, and score that, and with `--old-paragraphs` the way before, on pages set aside. Both say how to get the files, which aren't here |
 | `benchmark.py` | Measures speed, processor time, memory, size, build times and accuracy against LiteParse and the other readers written in Blood, and where the output differs from LiteParse's. Takes about 110 minutes, and some 20 more the first time, on an otherwise idle machine. `--only` runs one part |
 | `benchmark_results.py` | Makes `benchmarks/results.json`, which the README's chart and others read, and the tables in [BENCHMARKS.md](../BENCHMARKS.md) from what `benchmark.py` measured |
 | `readme_images.py` | Draws the README's pictures and badges, and writes the part of `README.md` with numbers, from `benchmarks/results.json`. Run it after that file changes, and with `--demo` after a change to the version or to the output for `docs/images/blood_count.pdf` |
@@ -122,6 +123,7 @@ in `scripts`, makes it again from a LiteParse build.
 | `ocria` | What it reads with the models of `make_ocria_models.py` | `--save`, `dump_ocria.rs` |
 | `pictures` | Picture files from `make_pictures.py`, and what it makes of them | `--save`, `dump_picture_pdf.rs` |
 | `wasm` | Digests of what its WebAssembly package gives | `--save` |
+| `paragraphs` | **Ours:** the Markdown of the PDFs whose paragraphs, titles or lists our way cuts in another way than LiteParse's ([DIFFERENCES.md](../DIFFERENCES.md#paragraphs-titles-and-lists-cut-in-our-own-way)). Look at each difference before saving | `compare.py --save-paragraphs` |
 | `fixed` | **Ours:** what `./bp` gives where a fix, or a table or reading order read better, listed in [DIFFERENCES.md](../DIFFERENCES.md), changes a saved result, for those inputs only. `table_model_pages.json.gz` has pages after layout. The checks that have `--save-fixed` use it in place of LiteParse's, `compare.py` for Markdown only | `--save-fixed`, by name |
 
 `compare_packages.py` runs `dump_package.py` and `dump_package.mjs`, which call one package each. On a Mac it needs
