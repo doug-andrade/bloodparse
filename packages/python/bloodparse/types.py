@@ -633,6 +633,8 @@ class LiteParseConfig:
     pdf_reader: str = "auto"
     #: Find tables as before 0.3.0, with the steps of LiteParse.
     old_tables: bool = False
+    #: Cut text into paragraphs, titles and lists in bloodparse's own way.
+    new_paragraphs: bool = False
 
 
 class ParseError(Exception):

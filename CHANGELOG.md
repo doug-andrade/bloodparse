@@ -6,6 +6,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
+- `--new-paragraphs`, and `new_paragraphs` or `newParagraphs` in the packages, cuts text into paragraphs, titles and lists in a new way, for
+  Markdown and layout blocks. Far fewer paragraphs run together. It is off for now
 - `bloodparse mcp FOLDER...`, a [server for AI agents](docs/usage.md#for-ai-agents-an-mcp-server) by the Model Context Protocol. An agent can list,
   read and search the documents in the folders that you name, one by one or all at once, and look at their pages, but reach no other file. It works over stdin and stdout
 - A warning for each page of a scan that the built-in OCR was unsure of, so that many words may be wrong, and for one that shows

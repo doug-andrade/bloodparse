@@ -101,6 +101,7 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
   does the rest. `blood` raises an error for a page or an option that needs PDFium. Pictures for OCR come from PDFium with
   each. The default is `auto`. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.
 - `oldTables` / `old_tables` is new, and will go again in a later version. It finds tables as before 0.3.0, with LiteParse's steps.
+- `newParagraphs` / `new_paragraphs` is new and being tried. It cuts text into paragraphs, titles and lists in bloodparse's own way.
 - The command that comes with them is the program itself, so it has no `--config` in Node.
 - An option of the wrong type is refused in other words, and so is a number that isn't finite, such as `dpi` infinity,
   which LiteParse takes. JSON has no such numbers. `parsePages` in Node refuses them too.

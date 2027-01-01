@@ -451,3 +451,11 @@ def test_the_old_way_to_find_tables(pdfs):
         return parser.parse(pdfs.parent / "text_tables" / "borderless_tables.pdf").text
 
     assert read() == read(old_tables=False) != read(old_tables=True)
+
+
+def test_the_new_way_to_cut_text_into_paragraphs(pdfs):
+    def count(**options):
+        parser = LiteParse(ocr_enabled=False, quiet=True, output_format="markdown", **options)
+        return parser.parse(pdfs / "sample.pdf").text.count("\n\n")
+
+    assert count() == count(new_paragraphs=False) < count(new_paragraphs=True)

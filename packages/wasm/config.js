@@ -84,6 +84,7 @@ const OPTIONS = {
   keepHeadersFooters: [bool, false],
   keepClippedText: [bool, false],
   oldTables: [bool, false],
+  newParagraphs: [bool, false],
   normalizePunctuation: [bool, true],
   extractAnnotations: [bool, false],
   extractFormFields: [bool, false],

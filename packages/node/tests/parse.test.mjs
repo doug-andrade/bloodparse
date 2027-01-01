@@ -56,6 +56,15 @@ test("the old way to find tables", async () => {
   assert.notEqual(await read({}), await read({ oldTables: true }));
 });
 
+test("the new way to cut text into paragraphs", async () => {
+  const count = async (options) => {
+    const { text } = await new LiteParse({ ...QUIET, outputFormat: "markdown", ...options }).parse(join(FIXTURES, "pdf/sample.pdf"));
+    return text.split("\n\n").length;
+  };
+  assert.equal(await count({}), await count({ newParagraphs: false }));
+  assert.ok(await count({ newParagraphs: true }) > await count({}));
+});
+
 test("text items are read when somebody asks for them", async () => {
   const parser = new LiteParse({ ...QUIET, outputFormat: "markdown" });
   const unread = async () => (await parser.parse(pdf("sample"))).pages[0];

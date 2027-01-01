@@ -222,6 +222,37 @@ functions of both programs are put in order anew. A book of 849 pages in two col
 
 A table of a few rows more than three lines apart, with fewer than five columns, may be read as text now, and so may a small one that made LiteParse's rules join two regions.
 
+## Paragraphs, titles and lists, cut in our own way
+Only with `--new-paragraphs` (`new_paragraphs`, `newParagraphs`), for Markdown and `--extract-blocks`. It is off for now, and then the
+output is LiteParse's. LiteParse goes from line to line with fixed rules, mostly on gaps and sizes, so two paragraphs without a
+gap between them become one. Here:
+
+1. Each line of a region is told apart as the start of something new or not (`text_blocks.blood`). Numbers and letters in sequence,
+   bullets, tags and bookmarks of the file decide alone. For the rest, small decision trees weigh 47 facts
+   (`paragraph_ends.blood`), such as the gap, the indent, the print, and whether the next word would have fit on the line above.
+2. What was cut is then looked at as a whole. Other trees weigh 40 facts (`title_signs.blood`) and say if it is a title, such as its print
+   against that of the page, its length, and what stands around it. A tag or bookmark over a whole paragraph makes no title of it.
+3. A paragraph or an item that goes on in the next column is joined with the rest in more cases, and not if the print is of another size,
+   such as a caption and the text beside it.
+
+The numbers of the trees were learned from two kinds of pages: 2,700 tagged PDFs from the web, and 5,800 pages of DocLayNet whose
+blocks people marked. `scripts/train_paragraph_ends.py` makes them, and `scripts/score_paragraphs.py` scores. On pages that were never looked at on the way, scored once:
+
+| Pages | | LiteParse's way | `--new-paragraphs` |
+| --- | --- | --- | --- |
+| 426 tagged, of the web | every paragraph cut right | 58 | 232 |
+| | of 5,168 ends, missed / too many | 2,036 / 399 | 429 / 414 |
+| 993 marked by people | every paragraph cut right | 225 | 584 |
+| | of 9,082 ends, missed / too many | 3,234 / 705 | 356 / 831 |
+| | of 1,744 titles, missed / too many | 463 / 164 | 264 / 127 |
+
+The scores of `scripts/accuracy.py` for words, order and tables are the same with it, as they don't count paragraphs. Markdown of 60 PDFs from the web, without OCR,
+takes 11% more processor time and 1% more memory.
+
+Not solved: the lines of a title beside other text may be read across both, as the lines are made before. A title in two colours may come apart, and
+each line of an address or a chart's label may be a paragraph. Some bold titles in the size of the text are missed while others of the same page are found.
+The tests are in `text_blocks_tests.blood` and `paragraph_ends_tests.blood`.
+
 ## Reading order, read better
 LiteParse cuts a page in two again and again, at blank space or where many lines start. Where a title, a figure or a table hides
 the space between two columns, it reads across both and mixes their sentences. These steps of our own change that, for text,
