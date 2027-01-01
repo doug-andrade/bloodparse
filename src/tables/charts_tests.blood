@@ -123,3 +123,54 @@ test "answers by number with a line below each row are a table" {
     for r in 0..4 { drawn.push(across(133.0 + 20.0 * r.to_f32(), 50.0, 400.0)) }
     assert chart_lines(lines, drawn) == []
 }
+
+/// Three years over two columns each, which `below` names, with a line between these two, and short words or marks in the rows.
+priv fn years_over_words(below: [str], cells: [str]) -> Vec<Vec<str>> {
+    let lines: Vec<ProjectedLine> = [pieces_line(100.0, [("2018", 190.0), ("2019", 270.0), ("2020", 350.0)])]
+    lines.push(pieces_line(114.0, Vec.from_fn(6) { c => (below[c].clone(), 168.0 + 40.0 * c.to_f32()) }))
+    let names = ["France", "Spain", "Italy", "Malta"]
+    for n in 0u64..4 {
+        let pieces: Vec<(str, f32)> = [(names[n].clone(), 60.0)]
+        for c in 0u64..6 { pieces.push((cells[(n + c) % cells.len()].clone(), 168.0 + 40.0 * c.to_f32())) }
+        lines.push(pieces_line(128.0 + 14.0 * n.to_f32(), pieces))
+    }
+    let between: Vec<GraphicPrimitive> = [down(200.0, 112.0, 186.0), down(280.0, 112.0, 186.0), down(360.0, 112.0, 186.0)]
+    chart_lines(lines, between)
+}
+
+test "years over columns of short words are no axis either" {
+    let pairs = ["Men", "Women", "Men", "Women", "Men", "Women"]
+    assert years_over_words(pairs, ["Yes", "No"]) == []
+    assert years_over_words(pairs, ["A1", "B2", "C3"]) == []
+    // the names below the years tell it alone, and so do the rows
+    assert chart_lines([pieces_line(100.0, [("2018", 190.0), ("2019", 270.0), ("2020", 350.0)]), pieces_line(114.0, [("Men", 168.0), ("Women", 208.0), ("Men", 248.0), ("Women", 288.0), ("Men", 328.0), ("Women", 368.0)])],
+        [down(200.0, 112.0, 186.0), down(280.0, 112.0, 186.0), down(360.0, 112.0, 186.0)]) == []
+    assert years_over_words(["North", "South", "East", "West", "Coast", "Isles"], ["High", "Low"]) == []
+}
+
+test "the side of its numbers that a chart stands on doesn't depend on which line is drawn first" {
+    let marks: Vec<GraphicPrimitive> = Vec.from_fn(5) { i => across(105.0 + 20.0 * i.to_f32(), 105.0, 300.0) }
+    marks.append_move(Vec.from_fn(3) { i => across(145.0 + 20.0 * i.to_f32(), 80.0, 88.0) })
+    // what stands on the other side is no part of it, also where a line comes up to the numbers
+    marks.insert(0, across(152.0, 20.0, 88.0))?
+    let lines = bar_chart([])
+    lines.insert(4, pieces_line(150.0, [("Lake", 30.0)]))?
+    let turned: Vec<GraphicPrimitive> = Vec.from_fn(marks.len()) { i => marks[marks.len() - 1 - i].clone() }
+    assert chart_lines(lines, marks) == [["40 30 20 10 0", "37", "19", "Spring Autumn"]]
+    assert chart_lines(lines, turned) == chart_lines(lines, marks)
+}
+
+test "a page with very many runs of numbers has no charts to read" {
+    let page: fn(u64) -> u64 = { runs =>
+        let lines: Vec<ProjectedLine> = []
+        let marks: Vec<GraphicPrimitive> = []
+        for r in 0..3 * runs {
+            let y = 100.0 + 20.0 * r.to_f32()
+            lines.push(pieces_line(y, Vec.from_fn(6) { c => ("${3 - r % 3}", 40.0 + 90.0 * c.to_f32()) }))
+            for c in 0u64..6 { marks.push(across(y + 5.0, 48.0 + 90.0 * c.to_f32(), 100.0 + 90.0 * c.to_f32())) }
+        }
+        chart_lines(lines, marks).len()
+    }
+    assert page(2) > 0
+    assert page(150) == 0
+}

@@ -166,7 +166,8 @@ A second round, for Markdown and `--extract-blocks`:
   middle, or such numbers below the chart. Each axis is written on a line of its own, and the other numbers and names of the
   chart as lines of text, the values of a bar behind its name ("Spring: 37 3"). Before, they became tables, titles and rules. A chart whose text reads as a table, with values beside
   six names or more, or that has a table in it, is left to the finders of tables. So are rows with values in the same columns below such
-  numbers, as in a table with years as its names. `--old-tables` turns this off.
+  numbers, as in a table with years as its names, rows of short words such as "Yes" there, and numbers that each have the same names right
+  below, as "Men" and "Women". A page with more than 2,000 runs of even numbers is left to them too. `--old-tables` turns this off.
 - **Words parted at the end of a line** are whole again in cells and names of columns, "re-sponse" as "response", as they are in paragraphs. The hyphen
   stays after "non" and "self", after tens such as "twenty", before "and" and "or", in addresses and in "ready-to-eat", and where the page has both parts as words of their own, unless the page also
   has the word without it. All hyphens stay on a page where no line surely ends with a part of a word, such as "regula-tions", and only a few

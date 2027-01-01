@@ -55,6 +55,7 @@ priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: V
         old_tables: config.old_tables
         old_paragraphs: config.old_paragraphs
         body: rules.body
+        drawings_unused: config.pages_unused
     }
     // finding the blocks takes the lines, which others may still read
     let kept = if config.pages_unused && !config.extract_blocks { [] } else { page.projected_lines.clone() }
@@ -99,8 +100,10 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     let words = words_by_line(page.projected_lines)
     let foot = page_label(page.projected_lines, page.page_width)
     // finding tables moves and drops some of what is drawn, which JSON and the library give as the page has it
-    let (graphics, pictures) = (page.graphics.clone(), page.image_refs.clone())
-    let lines = if options.old_tables || graphics.is_empty() { [] } else { page.projected_lines.clone() }
+    let may_mislead = !options.old_tables && page.graphics.len() >= LEAST_TABLE_LINES && page.graphics.len() <= MOST_TABLE_LINES
+    let keeps_drawings = may_mislead || !options.drawings_unused
+    let (graphics, pictures) = (if keeps_drawings { page.graphics.clone() } else { [] }, page.image_refs.clone())
+    let lines = if may_mislead { page.projected_lines.clone() } else { [] }
     let merged = repaired_blocks(mut page, options, words)
     let packed = if lines.is_empty() { [] } else { packed_tables(merged, page.text_items) }
     let misleading = packed.map { p => p.box }
@@ -109,10 +112,9 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     // the text tells more than what is drawn there, if it gives as many rows and hides fewer
     for _ in 0..MOST_READINGS {
         if misleading.is_empty() { break }
-        // without a copy of its drawings, which can be many
-        let drawn = std.mem.take(mut page.graphics)
+        // the drawings come from the copy
+        page.graphics = []
         let other = page.clone()
-        page.graphics = drawn
         other.projected_lines = lines.clone()
         other.graphics = graphics.clone()
         other.image_refs = pictures.clone()
@@ -136,13 +138,16 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
     }
     if !options.old_tables { merged = with_whole_words(merged, page.text_items) }
-    page.graphics = graphics
+    if keeps_drawings { page.graphics = graphics }
     page.image_refs = pictures
     .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
 }
 
 /// So often a page is read again for tables whose drawn lines don't tell the rows: each time without those that it didn't help.
 const MOST_READINGS: u64 = 3
+/// A page is read again only with so many drawings: a table takes some lines, and a map or a plot can have very many, which take memory.
+const LEAST_TABLE_LINES: u64 = 3
+const MOST_TABLE_LINES: u64 = 20_000
 
 /// How many rows the tables have that stand in a box.
 priv fn rows_in(blocks: Vec<PositionedBlock>, box: Rect) -> u64 {

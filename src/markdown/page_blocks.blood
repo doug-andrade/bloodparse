@@ -22,6 +22,8 @@ pub struct BlockOptions {
     body: f32 = 0.0
     /// Where the lines drawn on the page don't tell a table's rows, as it is read.
     misleading: Vec<Rect> = []
+    /// Whether nobody reads what is drawn on the page afterwards, so that finding tables may change it.
+    drawings_unused: bool = false
 }
 
 /// How many cut tables are put together again on one page.
