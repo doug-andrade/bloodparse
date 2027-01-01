@@ -6,6 +6,8 @@ namespace bloodparse;
 
 /// How many lines of numbers tell that each is a row, where texts beside them have more lines.
 const LEAST_WRAPPED_ROWS: u64 = 3
+/// So many lines of a page that end with a hyphen are parted words.
+const MANY_PARTED_WORDS: u64 = 5
 /// The longest text that can be in a column beside a table, and the least rows such a table has.
 const MOST_SIDE_TEXT: u64 = 45
 const LEAST_SIDE_ROWS: u64 = 5
@@ -683,12 +685,63 @@ pub fn with_whole_words(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>)
     if !(blocks.any { b => b.block is .Table { .. } || b.block is .MergedTable { .. } }) { return blocks }
     let known: std.BTreeSet<str> = std.BTreeSet.new()
     for i in items { for w in words_of(i.text) { known.insert(bare_word(w)) } }
+    if !breaks_words(blocks, items, known) { return blocks }
     let out: Vec<PositionedBlock> = []
     for b in move blocks {
         if block_with_whole_words(b.block, items, known) is .Some(block) { b.block = block.clone() }
         out.push(b)
     }
     out
+}
+
+/// Whether a line of the page surely ends with a part of a word: the page has the whole word too, the next line begins with the end of
+/// one, as in "regula-tions", or the word is parted between two equal letters. Many lines that end so tell it too. A browser breaks lines
+/// only after hyphens that stay, as in "drug-targets", so without such a line there is no telling.
+priv fn breaks_words(blocks: Vec<PositionedBlock>, items: Vec<TextItem>, known: std.BTreeSet<str>) -> bool {
+    for i in 1..items.len() { if is_sure_break(items[i - 1].text, items[i].text, known) { return true } }
+    let count = 0u64
+    for b in blocks {
+        let cells: Vec<Vec<u64>> = []
+        match b.block {
+            .Table { header, rows } => for r in table_rows(header.clone(), rows.clone()) { for c in r { if may_have_parted_word(c.text, c.text_item_indices) { cells.push(c.text_item_indices.clone()) } } }
+            .MergedTable { rows, .. } => for r in rows { for c in r { if may_have_parted_word(c.text, c.text_item_indices) { cells.push(c.text_item_indices.clone()) } } }
+            _ => {}
+        }
+        for own in cells {
+            let lines = lines_of_pieces(own, items)
+            for k in 1..lines.len() {
+                let (above, below) = (text_of_pieces(lines[k - 1], items), text_of_pieces(lines[k], items))
+                if !is_soft_hyphen_break(above, below) { continue }
+                count += 1
+                if count >= MANY_PARTED_WORDS || is_sure_break(above, below, known) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_sure_break(above: str, below: str, known: std.BTreeSet<str>) -> bool {
+    let a = trim_back(above)
+    if !a.ends_with("-") || !is_soft_hyphen_break(a, below) { return false }
+    let (words, next) = (words_of(a), words_of(below))
+    let (first, rest) = (bare_word(words[words.len() - 1].replace("-", " ").trim()), bare_word(next[0]))
+    if first.len() < 2 || rest.is_empty() { return false }
+    let (x, y) = (to_chars(first), to_chars(rest))
+    known.contains("${first}${rest}") || is_end_of_word(rest) || (x[x.len() - 1] == y[0] && y.len() > 2 && !is_vowel(y[0]))
+}
+
+priv fn is_vowel(c: u32) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' }
+
+/// Whether words end so, in English or German, and no word is so by itself.
+priv fn is_end_of_word(part: str) -> bool {
+    let own = if part.ends_with("s") && !part.ends_with("ss") && !part.ends_with("ous") { "${part[..part.len() - 1]}" } else { part.clone() }
+    match own {
+        "tion" | "sion" | "tional" | "tation" | "ration" | "lation" | "cation" | "nation" | "ation" | "ment" | "mental" | "ing" | "ting" | "ning" | "ding" | "ling" => true
+        "ble" | "able" | "ible" | "ity" | "ty" | "ly" | "ally" | "er" | "ter" | "ers" | "ed" | "ted" | "ded" | "ic" | "ical" | "al" | "ial" | "tial" | "cial" => true
+        "ance" | "ence" | "ture" | "ous" | "ive" | "tive" | "sive" | "ated" | "ate" | "ness" | "cy" | "ry" | "ary" | "ory" | "sure" | "cient" | "tie" | "tor" | "ular" => true
+        "gung" | "tung" | "rung" | "lung" | "nung" | "dung" | "lich" | "liche" | "lichen" | "keit" | "heit" | "schaft" => true
+        _ => false
+    }
 }
 
 priv fn block_with_whole_words(block: Block, items: Vec<TextItem>, known: std.BTreeSet<str>) -> Option<Block> {

@@ -269,10 +269,19 @@ test "entries at the same heights beside one label each have a row" {
 
 test "a word parted at the end of a line is whole again in its cell" {
     let page = RepairPage {}
-    page.table(100.0, [0.0, 200.0], [["Sound re-\nsponse", "Level"], ["well-\nKnown", "a-\nb"], ["north-south", "left over-\nnight"]])
+    page.table(100.0, [0.0, 200.0], [["Sound re-\nsponse", "Levels measu-\nred or calcula-\nted"], ["well-\nKnown", "a-\nb"], ["north-south", "left over-\nnight"]])
     page.blocks[0].block = table_of(rows_without(page.blocks[0].block, "- ", "-"), true)
     let whole = with_whole_words(page.blocks.clone(), page.items)
-    assert (plain_rows(whole[0].block) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["Sound response | Level", "well-Known | a-b", "north-south | left overnight"]
+    assert (plain_rows(whole[0].block) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["Sound response | Levels measured or calculated", "well-Known | a-b", "north-south | left overnight"]
+    // without a line that surely parts a word, all hyphens stay
+    let web = RepairPage {}
+    web.table(100.0, [0.0, 200.0], [["Kind", "Made for"], ["Single-\npurpose", "drug-\ntargets"]])
+    web.blocks[0].block = table_of(rows_without(web.blocks[0].block, "- ", "-"), true)
+    assert (plain_rows(with_whole_words(web.blocks.clone(), web.items)[0].block) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["Kind | Made for", "Single-purpose | drug-targets"]
+    web.add("regula-", 400.0, 300.0)
+    web.add("tions for all", 400.0, 312.0)
+    assert (plain_rows(with_whole_words(web.blocks.clone(), web.items)[0].block) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["Kind | Made for", "Singlepurpose | drugtargets"]
+    assert is_end_of_word("ments") && is_end_of_word("ous") && !is_end_of_word("press") && !is_end_of_word("up") && !is_end_of_word("s")
     // words of their own keep their hyphen
     let known: std.BTreeSet<str> = std.BTreeSet.new()
     for w in ["fish", "market", "work", "place", "workplace"] { known.insert(w.clone()) }

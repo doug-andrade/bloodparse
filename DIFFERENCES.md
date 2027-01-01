@@ -168,7 +168,8 @@ A second round, for Markdown and `--extract-blocks`:
   six names or more, or that has a table in it, is left to the finders of tables. `--old-tables` turns this off.
 - **Words parted at the end of a line** are whole again in cells and names of columns, "re-sponse" as "response", as they are in paragraphs. The hyphen
   stays after "non" and "self", after tens such as "twenty", and where the page has both parts as words of their own, unless the page also
-  has the word without it. LiteParse keeps all hyphens in cells. `--old-tables` does too.
+  has the word without it. All hyphens stay on a page where no line surely ends with a part of a word, such as "regula-tions", and only a few
+  end with a hyphen: browsers break lines only after hyphens that belong there. LiteParse keeps all hyphens in cells. `--old-tables` does too.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
   the layout blocks, cells are plain text still.
 - **Yearly reports** with a link to their contents on every page aren't taken for a table of contents.
