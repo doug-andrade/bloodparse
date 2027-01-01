@@ -70,7 +70,10 @@ def difference(want, got, path=""):
 
 def letters(value, with_markers=True):
     """The letters in blocks, without the marks of their print."""
-    if isinstance(value, list): return sum((letters(v, with_markers) for v in value), collections.Counter())
+    if isinstance(value, list):
+        # a name over several columns of a table stands in each of them
+        once = [v for i, v in enumerate(value) if not (i and isinstance(v, dict) and v.get("text_item_indices") and v.get("text_item_indices") == value[i - 1].get("text_item_indices"))]
+        return sum((letters(v, with_markers) for v in once), collections.Counter())
     if not isinstance(value, dict): return collections.Counter()
     text = f"{with_markers and value.get('marker') or ''} {value.get('text') or ''}"
     out = collections.Counter(c for c in re.sub("</?(?:u|sup|sub)>", "", text) if c.isalnum())

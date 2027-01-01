@@ -55,6 +55,7 @@ priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: V
         old_tables: config.old_tables
         old_paragraphs: config.old_paragraphs
         body: rules.body
+        drawings_unused: config.pages_unused
     }
     // finding the blocks takes the lines, which others may still read
     let kept = if config.pages_unused && !config.extract_blocks { [] } else { page.projected_lines.clone() }
@@ -98,18 +99,109 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     // the headings of tables need the words of all lines, which `classify_page` takes
     let words = words_by_line(page.projected_lines)
     let foot = page_label(page.projected_lines, page.page_width)
+    // finding tables moves and drops some of what is drawn, which JSON and the library give as the page has it
+    let may_mislead = !options.old_tables && page.graphics.len() >= LEAST_TABLE_LINES && page.graphics.len() <= MOST_TABLE_LINES
+    let keeps_drawings = may_mislead || !options.drawings_unused
+    let (graphics, pictures) = (if keeps_drawings { page.graphics.clone() } else { [] }, page.image_refs.clone())
+    let lines = if may_mislead { page.projected_lines.clone() } else { [] }
+    let merged = repaired_blocks(mut page, options, words)
+    let packed = if lines.is_empty() { [] } else { packed_tables(merged, page.text_items) }
+    let misleading = packed.map { p => p.box }
+    // on a page whose text was moved, the lines may fit no better: there even text without a table is read more easily than full cells
+    let is_moved = !misleading.is_empty() && !rotated_text_is_content(page) && move_of_level_text(page) != 0.0
+    // the text tells more than what is drawn there, if it gives as many rows and hides fewer
+    for _ in 0..MOST_READINGS {
+        if misleading.is_empty() { break }
+        // without a copy of its drawings, which come from `graphics`. What follows still needs the page's own
+        let drawn = std.mem.take(mut page.graphics)
+        let other = page.clone()
+        page.graphics = drawn
+        other.projected_lines = lines.clone()
+        other.graphics = graphics.clone()
+        other.image_refs = pictures.clone()
+        let again = options.clone()
+        again.misleading = misleading.clone()
+        let blocks = repaired_blocks(mut other, again, words)
+        let left = packed_tables(blocks, page.text_items)
+        let better = misleading.filter { b =>
+            let (now, before, hidden, still) = (rows_in(blocks, b), rows_in(merged, b), hidden_in(packed, b), hidden_in(left, b))
+            still < hidden && now + hidden >= before + still && (is_moved || (now >= before && height_in(blocks, b) >= 0.5 * b.height && columns_in(blocks, b) >= columns_in(merged, b)))
+        }
+        if better.len() == misleading.len() {
+            merged = blocks
+            page = other
+            break
+        }
+        misleading = better
+    }
+    if (merged.any { b => b.block is .Table { .. } }) {
+        let settled = settled_words(words, foot)
+        merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
+    }
+    if !options.old_tables { merged = with_whole_words(merged, page.text_items) }
+    if keeps_drawings { page.graphics = graphics }
+    page.image_refs = pictures
+    .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
+}
+
+/// So often a page is read again for tables whose drawn lines don't tell the rows: each time without those that it didn't help.
+const MOST_READINGS: u64 = 3
+/// A page is read again only with so many drawings: a table takes some lines, and a map or a plot can have very many, which take memory.
+const LEAST_TABLE_LINES: u64 = 3
+const MOST_TABLE_LINES: u64 = 20_000
+
+/// How many rows the tables have that stand in a box.
+priv fn rows_in(blocks: Vec<PositionedBlock>, box: Rect) -> u64 {
+    blocks.fold(0u64) { n, b =>
+        let count = match b.block {
+            .Table { header, rows } => rows.len() + (if header.is_some() { 1u64 } else { 0u64 })
+            .MergedTable { rows, .. } => rows.len()
+            _ => 0u64
+        }
+        if count > 0 && b.bbox is .Some(r) && (has_middle_in(r, box) || has_middle_in(box, r)) { n + count } else { n }
+    }
+}
+
+/// How much of a box's height tables fill.
+priv fn height_in(blocks: Vec<PositionedBlock>, box: Rect) -> f32 {
+    blocks.fold(0.0f32) { n, b =>
+        if (b.block is .Table { .. } || b.block is .MergedTable { .. }) && b.bbox is .Some(r) && r.x < box.x + box.width && r.x + r.width > box.x {
+            n + (r.y + r.height).min(box.y + box.height).max(r.y.max(box.y)) - r.y.max(box.y)
+        } else { n }
+    }
+}
+
+/// How many columns the widest table has that reaches into a box.
+priv fn columns_in(blocks: Vec<PositionedBlock>, box: Rect) -> u64 {
+    blocks.fold(0u64) { most, b =>
+        let count = match b.block {
+            .Table { header, rows } => rows.fold(if header is .Some(h) { h.len() } else { 0u64 }) { n, r => std.num.max(n, r.len()) }
+            .MergedTable { rows, .. } => rows.fold(0u64) { n, r => std.num.max(n, r.fold(0u64) { w, c => w + std.num.max(c.colspan.to_u64(), 1) }) }
+            _ => 0u64
+        }
+        if count > most && b.bbox is .Some(r) && (has_middle_in(r, box) || has_middle_in(box, r)) { count } else { most }
+    }
+}
+
+priv fn hidden_in(packed: Vec<CrowdedTable>, box: Rect) -> u64 {
+    packed.fold(0u64) { n, p => if has_middle_in(p.box, box) || has_middle_in(box, p.box) { n + p.hidden } else { n } }
+}
+
+/// Whether the middle of `b` is in `box`.
+priv fn has_middle_in(b: Rect, box: Rect) -> bool {
+    let (x, y) = (b.x + b.width / 2.0, b.y + b.height / 2.0)
+    x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+}
+
+/// The blocks of the page with its tables joined and repaired, which take the lines out of the page.
+priv fn repaired_blocks(mut page: ParsedPage, options: BlockOptions, words: Vec<PageWord>) -> Vec<PositionedBlock> {
     let blocks = classify_page(mut page, options, words)
     if (blocks.all { b => b.block is .HorizontalRule || b.block is .Figure { .. } }) {
         // rules alone would stay when all text was running headers
         blocks.retain { b => !(b.block is .HorizontalRule) }
     }
     let split = split_repeated_header_tables(dedupe_rules(blocks))
-    let merged = repair_tables(part_side_tables(mend_tables(merge_spanned_tables(split, page.text_items), page.text_items), page), page.text_items)
-    if (merged.any { b => b.block is .Table { .. } }) {
-        let settled = settled_words(words, foot)
-        merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
-    }
-    .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
+    repair_tables(part_side_tables(mend_tables(merge_spanned_tables(split, page.text_items), page.text_items), page), page.text_items)
 }
 
 /// Drops the rules at the top and foot of the page, and all but one of several in a row.

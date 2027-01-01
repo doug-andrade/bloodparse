@@ -1,5 +1,5 @@
 # Facts read off pictures of these pages, for scripts/check_pages.py, which says what each kind means. `!`: known to be read wrongly.
-# The first ten pages and the last two had a fault in a version of 2026. The others were drawn at random from public documents, one of each.
+# The first ten pages and the last five had a fault in a version of 2026. The others were drawn at random from public documents, one of each.
 
 == cfr29-p43.pdf
 # Code of Federal Regulations 2023, title 29, volume 5, PDF page 43. Two columns of justified text, no table
@@ -28,7 +28,7 @@ row | 3 | 97
 ! row | 1½ | 102
 row | ½ | 110
 ! row | ¼ or less | 115
-! header | Duration per day, hours | Sound level dBA slow response
+header | Duration per day, hours | Sound level dBA slow response
 notintable | When employees are subjected
 notintable | The employer shall administer a continuing
 notintable | The sampling strategy shall be designed
@@ -43,7 +43,7 @@ notheading | The sampling strategy shall be
 == cfr33-p1042.pdf
 # Title 33, volume 2, PDF page 1042. Ten small framed tables between the paragraphs
 row | 39°45.70′ N | 73°37.70′ W
-! row | 40°21.25′ N | 73°45.85′ W
+row | 40°21.25′ N | 73°45.85′ W
 row | 40°20.53′ N | 73°49.65′ W
 row | 38°46.33′ N | 74°55.75′ W
 row | 38°49.80′ N | 74°34.60′ W
@@ -55,7 +55,7 @@ row | 38°42.80′ N | 74°58.90′ W
 row | 38°48.32′ N | 74°55.30′ W
 row | 39°00.00′ N | 74°40.23′ W
 header | Latitude | Longitude
-! notintable | A traffic lane for southbound traffic
+notintable | A traffic lane for southbound traffic
 notintable | A traffic lane for westbound traffic
 notintable | The Two-Way Traffic Route is recommended
 ! has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
@@ -69,15 +69,15 @@ notheading | The Two-Way Traffic Route is recommended
 
 == cfr33-p982.pdf
 # The same volume, PDF page 982. A long table of five columns over two columns of text
-! header | Event name (typically) | Event location | Date of event | Latitude | Longitude
-! row | Waterfront Blues Festival Fireworks | Portland, OR | One day in July | 45°30′42″ N | 122°40′14″ W
-! row | Astoria-Warrenton 4th of July Fireworks. | Astoria, OR | One day in July | 46°11′34″ N | 123°49′28″ W
-! row | Yachats 4th of July | Yachats, OR | One day in July | 44°18′38″ N | 124°06′27″ W
-! row | Port of Cascade Locks 4th of July Fireworks. | Cascade Locks, OR. | One day in July | 45°40′15″ N | 121°53′43″ W
-! row | Huntington 4th of July | Huntington, OR | One day in July | 44°18′02″ N | 117°13′33″ W
-! row | The 4th of July at Pekin Ferry | Ridgefield, WA | Saturday before July 4th. | 45°52′07″ N | 122°43′53″ W
+header | Event name (typically) | Event location | Date of event | Latitude | Longitude
+row | Waterfront Blues Festival Fireworks | Portland, OR | One day in July | 45°30′42″ N | 122°40′14″ W
+row | Astoria-Warrenton 4th of July Fireworks. | Astoria, OR | One day in July | 46°11′34″ N | 123°49′28″ W
+row | Yachats 4th of July | Yachats, OR | One day in July | 44°18′38″ N | 124°06′27″ W
+row | Port of Cascade Locks 4th of July Fireworks. | Cascade Locks, OR. | One day in July | 45°40′15″ N | 121°53′43″ W
+row | Huntington 4th of July | Huntington, OR | One day in July | 44°18′02″ N | 117°13′33″ W
+row | The 4th of July at Pekin Ferry | Ridgefield, WA | Saturday before July 4th. | 45°52′07″ N | 122°43′53″ W
 row | Astoria Regatta | Astoria, OR | One day in August | 46°11′34″ N | 123°49′28″ W
-! row | Veterans Day Celebration | The Dalles, OR | One day in November. | 45°36′18″ N | 121°10′34″ W
+row | Veterans Day Celebration | The Dalles, OR | One day in November. | 45°36′18″ N | 121°10′34″ W
 notintable | Special requirements
 order | 45°36′18″ N | (b) Special requirements. | This will provide on-scene notice that the safety zone is | placed above and below the word
 same | (b) Special requirements. | Fireworks barges or launch sites
@@ -124,11 +124,11 @@ notheading | For the DeLong Mountain sheep
 
 == cfr27-p787.pdf
 # Title 27, volume 1, PDF page 787. One table with sentences in its cells
-! header | Materials and use | Specific TTB limitation (if applicable) | FDA reference
-! row | Calcium sulfate (gypsum): To lower pH in sherry wine. | The sulfate content of the finished wine must not exceed 1.67 pounds per 1000 gallons (0.2 g/L), expressed as potassium sulfate. 27 CFR 24.214. | 21 CFR 184.1230.
-! row | See 27 CFR 24.245 | 21 CFR 184.1240.
-! row | See 27 CFR 24.243 | FDA advisory opinion dated September 8, 2016.
-! row | See 27 CFR 24.182 and 24.192 | 21 CFR 184.1033.
+header | Materials and use | Specific TTB limitation (if applicable) | FDA reference
+row | Calcium sulfate (gypsum): To lower pH in sherry wine. | The sulfate content of the finished wine must not exceed 1.67 pounds per 1000 gallons (0.2 g/L), expressed as potassium sulfate. 27 CFR 24.214. | 21 CFR 184.1230.
+row | See 27 CFR 24.245 | 21 CFR 184.1240.
+row | See 27 CFR 24.243 | FDA advisory opinion dated September 8, 2016.
+row | See 27 CFR 24.182 and 24.192 | 21 CFR 184.1033.
 row | from Rhizopus oryzae; or | 21 CFR 173.130.
 same | DMDC may be added to wine in a cumulative | 200 ppm (200 mg/L)
 has | Defoaming agents (polyoxyethylene 40 monostearate, silicon dioxide, dimethylpoly-siloxane, sorbitan monostearate, glyceryl mono-oleate and glyceryl dioleate): To control foaming, fermentation adjunct.
@@ -136,7 +136,7 @@ order | Bakers yeast | Calcium carbonate | Calcium sulfate | Carbon dioxide | Ca
 
 == cfr29-p585.pdf
 # Title 29, volume 5, part 1910, PDF page 585. A small table that is cut in two by the end of the column
-! row | 4 to 6 inches from arc or torch | 150 | 3
+row | 4 to 6 inches from arc or torch | 150 | 3
 ! row | 6 to 8 inches from arc or torch | 275 | 3½
 ! row | 8 to 10 inches from arc or torch | 425 | 4½
 ! row | 10 to 12 inches from arc or torch | 600 | 5½
@@ -191,13 +191,13 @@ notheading | Not later than 1 year after
 # Title 50, volume 12, PDF page 478. Two tables of coordinates with lines of text between the rows
 header | Point number and reference location 1 | North lat. | West long.
 order | 18 East of South Pass | 19 South of Southwest Pass | 30 U.S. and Mexico EEZ boundary | Nearest identifiable landfall | TABLE 2 OF APPENDIX B | 1 Seaward limit | 9 Off Deadman Bay | 23 Seaward limit
-! row | 24 South of Freeport | 27°58.0′ | 95°00.0′
-! row | 26 Off Aransas Pass | 27°30.0′ | 96°23.5′
-! row | 2 North of Marquesas Keys | 24°48.0′ | 82°06.5′
-! row | 4 Off Sanibel Island—Inshore | 26°26.0′ | 82°29.0′
-! row | 11 Seaward limit of State and Federal Reef Fish Management Boundary south of Cape San Blas. | 29°32.2′ | 85°27.1′
-! row | 14 De Soto Canyon | 30°06.0′ | 86°55.0′
-! row | 20 Chandeleur Islands | 29°35.5′ | 88°37.0′
+row | 24 South of Freeport | 27°58.0′ | 95°00.0′
+row | 26 Off Aransas Pass | 27°30.0′ | 96°23.5′
+row | 2 North of Marquesas Keys | 24°48.0′ | 82°06.5′
+row | 4 Off Sanibel Island—Inshore | 26°26.0′ | 82°29.0′
+row | 11 Seaward limit of State and Federal Reef Fish Management Boundary south of Cape San Blas. | 29°32.2′ | 85°27.1′
+row | 14 De Soto Canyon | 30°06.0′ | 86°55.0′
+row | 20 Chandeleur Islands | 29°35.5′ | 88°37.0′
 
 == f1040-p2.pdf
 # IRS, Form 1040 (2026), page 2, without its fillable fields
@@ -221,7 +221,7 @@ has | The partnership may be required to file Schedule M-3. See instructions.
 == fr2023-03-14-p182.pdf
 # Federal Register of 14 March 2023, PDF page 182. Three columns, a table across them, footnotes
 order | Later in 2020 | The proposed changes to the Fee Schedule | The Commission and the courts | Congress directed the Commission | would look at factors beyond | The Exchange believes the competing | The following table shows how | Monthly fee
-! header | Exchange | Type of connection or port | Monthly fee (per connection or per port)
+header | Exchange | Type of connection or port | Monthly fee (per connection or per port)
 ! row | 10Gb ULL connection | $13,500.
 ! row | 10Gb Ultra fiber connection | $15,000 per connection.
 has | 3–4 ports: $200 each.
@@ -264,7 +264,7 @@ heading | What Is the Placed in Service Date?
 heading | What Is the Basis for Depreciation?
 heading | Which Recovery Period Applies?
 heading | Recovery Periods Under GDS
-! header | Property Class | Recovery Period
+header | Property Class | Recovery Period
 row | 5-year property | 5 years
 row | 10-year property | 10 years
 row | 20-year property | 20 years
@@ -283,8 +283,8 @@ notheading | Any deduction for section 179 property
 == cfr33v3-p662.pdf
 # Code of Federal Regulations 2023, title 33, volume 3, PDF page 662. A table over the full width between two columns of text
 heading | § 401.63 Radio procedures.
-! once | C.I.P. No. 6-7 to C.I.P. No. 10-11
-! header | Station | Control sector number | Sector limits | Call in | Work | Listening watch
+once | C.I.P. No. 6-7 to C.I.P. No. 10-11
+header | Station | Control sector number | Sector limits | Call in | Work | Listening watch
 row | Seaway Beauharnois | 1 | C.I.P No. 2 to C.I.P No. 6-7 | Ch. 14 | Ch. 14 | Ch. 14.
 row | Seaway Sodus | 4 | Cape Vincent to Mid Lake Ontario | Ch. 12 | Ch. 12 | Ch. 16.
 row | Seaway Long Point | 7 | C.I.P. No. 16 to Long Point | Ch. 11 | Ch. 11 | Ch. 16.
@@ -300,12 +300,51 @@ notheading | Seaway Beauharnois shall grant
 
 == cfr50v13-p148.pdf
 # Code of Federal Regulations 2023, title 50, volume 13, PDF page 148. A list of coordinates in two columns, no table
-! notables
-! order | (41) 46°53.32' N. lat. | (42) 46°51.55' N. lat. | (96) 42°34.78' N. lat. | (97) 42°31.47' N. lat. | (100) 42°28.48' N. lat. | (127) 39°54.98' N. lat.
-! same | (100) 42°28.48' N. lat., | 124°49.96' W. long.;
-! same | (127) 39°54.98' N. lat., | 124°08.71' W. long.;
-! break | (41) 46°53.32' N. lat., 125°00.00' W. long.; | (42) 46°51.55' N. lat.
+notables
+order | (41) 46°53.32' N. lat. | (42) 46°51.55' N. lat. | (96) 42°34.78' N. lat. | (97) 42°31.47' N. lat. | (100) 42°28.48' N. lat. | (127) 39°54.98' N. lat.
+same | (100) 42°28.48' N. lat., | 124°49.96' W. long.;
+same | (127) 39°54.98' N. lat., | 124°08.71' W. long.;
+break | (41) 46°53.32' N. lat., 125°00.00' W. long.; | (42) 46°51.55' N. lat.
 order | (38) 47°03.34′ N. lat. | (40) 46°55.00′ N. lat.
 has | 42°34.78′ N. lat., 124°46.56′ W. long.;
-! has | 40°17.17′ N. lat., 124°32.21′ W. long.;
+has | 40°17.17′ N. lat., 124°32.21′ W. long.;
 notheading | 47°03.34′ N. lat.
+
+== cfr40v5-p583.pdf
+# Code of Federal Regulations 2022, title 40, volume 5, PDF page 583. A table with a line below each group of rows, whose titles stand in its middle
+row | Section 13 | Nonattainment new source review permit requirements. | 10/13/2015 | 7/5/2016 | 6/2/2016, 81 FR 35273.
+row | Section 14 | Incorporation by reference. | 2/5/2018 | 10/22/2018 | 83 FR 47565, 9/20/18.
+row | Section 02 | Sweetwater County particulate matter regulations. | 10/29/1999 | 8/27/2004 | 69 FR 44965, 7/28/04.
+row | Section 05 | Ozone nonattainment emission inventory rule. | 11/22/2013 | 10/24/2016. | 81 FR 58399, 8/25/16.
+! header | Rule No. | Rule title | State effective date | EPA Effective date | Final rule citation/date | Comments
+! row | Section 16 | Air Quality Division, State Implementation Plan. | 4/21/2016 | 5/25/2017 | 82 FR 18994, 4/25/2017 | CAA section 128 Requirements.
+order | Section 13 | Chapter 07. Monitoring Regulations. | Chapter 10. Smoke Management. | Section 16
+
+== cfr40v28-p89.pdf
+# Code of Federal Regulations 2021, title 40, volume 28, PDF page 89. A table with lines between the columns only, and text on its side in the margin
+header | Industry and EPA hazardous waste No. | Hazardous waste | Hazard code
+row | K008 | Oven residue from the production of chrome oxide green pigments | (T)
+row | K011 | Bottom stream from the wastewater stripper in the production of acrylonitrile | (R, T)
+row | K030 | Column bottoms or heavy ends from the combined production of trichloroethylene and perchloroethylene. | (T)
+row | K111 | Product washwaters from the production of dinitrotoluene via nitration of toluene | (C,T)
+row | K118 | Spent adsorbent solids from purification of ethylene dibromide in the production of ethylene dibromide via bromination of ethene. | (T)
+order | K008 | Organic chemicals: | K009 | K085 | K150
+notheading | Organic chemicals:
+
+== cfr40v10-p340.pdf
+# Code of Federal Regulations 2021, title 40, volume 10, PDF page 340. A table side by side with its next part, of the same kind
+header | Radionuclide | Gaseous form* | Liquid/powder forms | Solid form*
+row | Co-58m | 1.7E + 02 | 1.7E + 05
+row | H-3 | 1.5E + 01 | 1.5E + 04 | 1.5E + 07
+row | I-134 | 3.2E + 02 | 3.2E + 05
+row | I-135 | 1.2E + 02 | 1.2E + 05
+row | Kr-79 | 7.0E + 00
+row | Pa-230 | 6.3E + 02
+order | Co-58 | I-134 | I-135 | Kr-79 | Pa-231
+
+== made-up-years.pdf
+# Made up for this project: years over two columns each, with lines between the rows and between the two columns of a year, as the axis of a chart has them
+header | Country | men | women
+row | France | 506 | 249 | 136 | 836 | 264 | 556 | 821 | 618
+row | Norway | 405 | 228 | 317 | 996 | 148 | 413 | 172 | 979
+order | 2018 | 2019 | 2020 | 2021 | France | Spain | Italy | Poland | Norway

@@ -648,3 +648,29 @@ test "a table that lines go beyond, over other text, lacks a column" {
     for w in table_of_lines(page, 5, [2]).words { known.insert(w) }
     assert !is_cut_by_rules(table, extract_rule_segments(graphics), page.words, known)
 }
+
+test "what is drawn moves down with the text where text in the margin moved it" {
+    let page = page_of([])
+    page.text_items = [TextItem { text: "side", x: 10.0, y: 300.0, width: 8.0, height: 40.0, rotation: 90.0 }, TextItem { text: "Paid", x: 72.0, y: 100.0, width: 20.0, height: 10.0 }]
+    assert move_of_level_text(page) == 0.0
+    let box = Rect { x: 72.0, y: 100.0, width: 20.0, height: 10.0 }
+    page.projected_item_frames = [ItemFrame { projected: Rect {}, original: Rect { x: 10.0, y: 300.0, width: 8.0, height: 40.0 } }, ItemFrame { projected: Rect { x: 72.0, y: 850.0, width: 20.0, height: 10.0 }, original: box }]
+    assert move_of_level_text(page) == 750.0
+    page.graphics = [.Stroke { x1: 72.0, y1: 98.0, x2: 200.0, y2: 98.0, color: .None, width: 1.0 }, .Rect { bbox: box, fill: .None, stroke: .None }]
+    page.image_refs = [ImageRef { id: "1", bbox: Rect { x: 72.0, y: 400.0, width: 40.0, height: 40.0 }, obj_index: 0, format: "png", pixel_width: 9, pixel_height: 9, rotation: 0.0, bits_per_pixel: 8, colorspace: 0 }]
+    move_drawings(mut page, 750.0)
+    assert page.graphics[0].bbox().y > 840.0 && page.graphics[1].bbox().y == 850.0
+    // a picture below the text stays below it
+    assert page.image_refs[0].bbox.y == 1150.0
+}
+
+test "a page keeps its drawings and pictures where its blocks were read" {
+    let page = page_of([pieces_line(850.0, [("Paid", 72.0)])])
+    page.text_items = [TextItem { text: "Paid", x: 72.0, y: 100.0, width: 20.0, height: 10.0 }]
+    let box = Rect { x: 72.0, y: 100.0, width: 20.0, height: 10.0 }
+    page.projected_item_frames = [ItemFrame { projected: Rect { x: 72.0, y: 850.0, width: 20.0, height: 10.0 }, original: box }]
+    page.graphics = [.Rect { bbox: box, fill: .None, stroke: .None }]
+    page.image_refs = [ImageRef { id: "1", bbox: box, obj_index: 0, format: "png", pixel_width: 9, pixel_height: 9, rotation: 0.0, bits_per_pixel: 8, colorspace: 0 }]
+    assert page_blocks(mut page, BlockOptions {}) is .Some(_)
+    assert page.graphics[0].bbox().y == 100.0 && page.image_refs[0].bbox.y == 100.0
+}

@@ -427,12 +427,16 @@ priv fn plain_wraps(g: CellGrid, row: Vec<u64>, above: Vec<u64>, labelled: bool)
         let to = wrap_target(g, c, row, above)
         let up: view str = g.cells[above[to]].text
         if is_blank(up) || starts_with_item_marker(trim_both(text)) || (wraps.any { w => w.0 == above[to] }) { return [] }
-        let is_label = !has_digit(text) && labelled && to != 0 && !is_blank(g.cells[above[0]].text)
+        // "Unpaid obligations:" names the rows below it
+        let is_name = ends_with_colon(text) && !starts_lowercase(text) && !ends_open(up)
+        let is_label = !has_digit(text) && labelled && to != 0 && !is_blank(g.cells[above[0]].text) && !is_name
         if !ends_joined(up) && !is_label { return [] }
         wraps.push((above[to], row[c]))
     }
     if wraps.len() < filled_above { wraps } else { [] }
 }
+
+priv fn ends_with_colon(text: str) -> bool { trim_both(text).ends_with(":") }
 
 /// The column of the cell in the row above that a wrapped cell goes on with: the one it overlaps
 /// most, by more than half, as a line alone may have fallen into the first column.

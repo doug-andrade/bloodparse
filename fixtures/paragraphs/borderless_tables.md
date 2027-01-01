@@ -112,18 +112,13 @@ small. per AmountItem ward cost North Section Date 2.1
 
 per Share; cost South small growth of price ours AmountQuantity SDDate large the Quantity Description ENFERMARIA Amount growth Amount due ward unit
 
-Amount growth Description North Name Terms Amount Accuracy
-
-| South | v |  |  |
-|---|---|---|---|
-|  | Terms small ours Rate growth income Description | Hospital |  |
-|  | Net Date in Section Total in Item Date |  |  |
-| Terms; | capita |  |  |
-| Assets in. | 240 |  |  |
-| Table of contents here |  |  |  |
-|  | growth | Item 2023 | QUARTO |
-|  | Q1 |  | EFETIVO |
-|  | QUARTOQUARTOF1 Hospital, in Quarterly | 2019 | Quarterly |
+| South | Amount growth Description North Name Terms Amount Accuracy | Amount growth Description North Name Terms Amount Accuracy | Amount growth Description North Name Terms Amount Accuracy |  |
+|---|---|---|---|---|
+| Terms; | v Terms small Net Date in Section Total capita | ours Rate growth income Description in Item Date | Hospital |  |
+| Assets in. | 240 |  |  |  |
+| Table of contents here |  | growth | Item 2023 | QUARTO |
+|  |  | Q1 |  | EFETIVO |
+|  | QUARTOQUARTOF1 Hospital, in Quarterly |  | 2019 | Quarterly |
 
 ---
 
@@ -465,13 +460,12 @@ Item Q1 - 1 Yes
 
 # unit Warddescription ii enfermaria
 
-# with Date ENFERMARIA
-
-| 2.28 | ENFERMARIA |
-|---|---|
-| Accuracy 2023 | price |
-| Q1 |  |
-| Note. Bold é12 | ééé |
+| with | Date | ENFERMARIA |
+|---|---|---|
+|  | 2.28 | ENFERMARIA |
+| Accuracy | 2023 | price |
+| Q1 |  |  |
+| Note. Bold é12 |  | ééé |
 
 # ward
 

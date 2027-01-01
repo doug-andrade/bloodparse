@@ -20,6 +20,10 @@ pub struct BlockOptions {
     old_paragraphs: bool = false
     /// The size of the document's text, or 0 if it isn't known.
     body: f32 = 0.0
+    /// Where the lines drawn on the page don't tell a table's rows, as it is read.
+    misleading: Vec<Rect> = []
+    /// Whether nobody reads what is drawn on the page afterwards, so that finding tables may change it.
+    drawings_unused: bool = false
 }
 
 /// How many cut tables are put together again on one page.
@@ -419,7 +423,32 @@ priv fn page_interruptions(page: ParsedPage, drawn: Vec<Rect>, image_mode: Image
     out
 }
 
+/// Whether the middle of `r` is in `b`, and it is hardly larger.
+priv fn is_mostly_in(r: Rect, b: Rect) -> bool {
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    x > b.x - 3.0 && x < b.x + b.width + 3.0 && y > b.y - 3.0 && y < b.y + b.height + 3.0 && r.width < 1.2 * b.width + 6.0 && r.height < 1.2 * b.height + 6.0
+}
+
 priv fn is_foot(line: ProjectedLine) -> bool { line.region_path.len() == 1 && line.region_path[0] == FOOTER_PATH }
+
+/// How far layout moved the level text of the page down, which it does to stack text turned in the margin above it.
+priv fn move_of_level_text(page: ParsedPage) -> f32 {
+    let frames: view Vec<ItemFrame> = page.projected_item_frames
+    if frames.len() != page.text_items.len() { return 0.0 }
+    for i in 0..frames.len() { if canonical_rotation(page.text_items[i].rotation) == 0 { return frames[i].projected.y - frames[i].original.y } }
+    0.0
+}
+
+/// Moves what is drawn on the page along with its text. LiteParse leaves it, so there no line fits a table on such a page.
+priv fn move_drawings(mut page: ParsedPage, down: f32) {
+    page.graphics = (move std.mem.take(mut page.graphics)).map { g =>
+        match g {
+            .Stroke { x1, y1, x2, y2, color, width } => .Stroke { x1, y1: y1 + down, x2, y2: y2 + down, color: color.clone(), width }
+            .Rect { bbox, fill, stroke } => .Rect { bbox: Rect { x: bbox.x, y: bbox.y + down, width: bbox.width, height: bbox.height }, fill: fill.clone(), stroke: stroke.clone() }
+        }
+    }
+    for i in mut page.image_refs { i.bbox.y += down }
+}
 
 /// The blocks of a page, in reading order. Takes the lines out of the page, as copying them costs more than most of
 /// what follows. `all_words` are the words of these lines, from `words_by_line`.
@@ -428,6 +457,9 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     // what needs all of the lines comes before they are taken
     let is_toc = is_contents_page(page)
     let is_turned = rotated_text_is_content(page)
+    let down = if options.old_tables || is_turned { 0.0 } else { move_of_level_text(page) }
+    if down != 0.0 { move_drawings(mut page, down) }
+    if !options.misleading.is_empty() { page.graphics.retain { g => !(options.misleading.any { b => is_mostly_in(g.bbox(), b) }) } }
     let drawn = detect_horizontal_rules(page)
     let lines: Vec<ProjectedLine> = []
     let footers: Vec<PositionedBlock> = []
@@ -461,6 +493,18 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let words = if learned.used.is_empty() { settled_words(words_of_lines(all_words, kept), page_label(lines, page.page_width)) } else { page_words(lines, page.page_width) }
     let seen: Vec<SeenRegion> = []
     let parts = pages_of_words(words, page.page_width)
+    // the numbers and lines of a chart would make tables, titles and rules
+    let charts = if rules.new_tables { charts_of(parts[0].words, rules.segs, page.graphics) } else { [] }
+    if !charts.is_empty() {
+        lines = lines_without_numbers(lines, parts[0].words, charts)
+        // a table across the page stays whole, even if the rest of the page has two columns without the chart
+        let left = pages_of_words(page_words(lines, page.page_width), page.page_width)
+        parts = if parts.len() == 1 && left.len() > 1 { [whole_page(left[0])] } else { left }
+        let boxes = charts.map { c => c.block.bbox ?? Rect {} }
+        page.graphics.retain { g => !(boxes.any { b => is_mostly_in(g.bbox(), b) }) }
+        rules.segs = extract_rule_segments(page.graphics)
+        rules.drawn.retain { r => !(boxes.any { b => is_mostly_in(r, b) }) }
+    }
     if options.old_tables { for p in mut parts { p.is_old = true } }
     let gutter = parts[0].gutter
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
@@ -472,7 +516,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         // what is left after that, by the space between columns, on parts of the page that may have any
         let left: Vec<NumberPage> = []
         for k in 0..parts.len() { if open[k] { left.push(parts[k].clone()) } }
-        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) }
+        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) && !has_running_column(t) }
         give_way(mut found, all)
         let taken: Set<u64> = Set.new()
         for t in found { for w in t.words { taken.insert(w) } }
@@ -484,6 +528,10 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         learned.found.append_move(take_better_grids(mut found, lines, page, rules, parts[0].words, gutter))
     }
     let tables = std.mem.take(mut learned.found)
+    for c in charts {
+        let in_column = c.block.bbox is .Some(b) && b.width < 0.55 * page.page_width
+        tables.push(Interruption { y: c.top, is_table: false, block: c.block.clone(), in_column, column_first: gutter is .Some(g) && g.is_twin })
+    }
     let known_footers = footers.len()
     if !found.is_empty() {
         if !rules.is_turned {
@@ -518,6 +566,16 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         if footers.len() > known_footers && !out.is_empty() && out[out.len() - 1].block is .HorizontalRule { out.truncate(out.len() - 1) }
     }
     out.append_move(footers)
+    if down != 0.0 {
+        // these boxes are given as the page has them
+        for b in mut out {
+            let is_drawing = match b.block {
+                .Figure { .. } | .HorizontalRule => true
+                _ => false
+            }
+            if is_drawing && b.bbox is .Some(r) { b.bbox = .Some(Rect { x: r.x, y: r.y - down, width: r.width, height: r.height }) }
+        }
+    }
     out
 }
 

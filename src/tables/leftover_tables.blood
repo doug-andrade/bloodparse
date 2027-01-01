@@ -22,6 +22,12 @@ const LEFT_FEW_ROWS: u64 = 5
 const FAR_ROW_STEP: f32 = 6.0
 /// How far apart the lines of a running text stand at most, in heights of the letters.
 const CLOSE_LINES: f32 = 1.7
+/// The fewest rows that tell running text in columns beside each other.
+const LEAST_TEXT_ROWS: u64 = 8
+/// The fewest lines of each cell in a row that is running text above a table.
+const LEAST_TEXT_LINES: u64 = 6
+/// The fewest rows that tell a text beside lists.
+const LEAST_RUNNING_ROWS: u64 = 10
 /// How wide a column of text is at least, in heights of the letters, and how many lines a usual cell of a table has at most.
 const WIDE_COLUMN: f32 = 9.0
 const MOST_LEFT_CELL_LINES: u64 = 8
@@ -70,9 +76,9 @@ const MOST_PART_GAP: f32 = 8.0
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
-/// Lines from the top that may be a table.
+/// Lines from the top that may be a table. With `is_bare`, they are read as if no lines were drawn among them.
 @derive(Copy)
-priv struct LineStretch { from: u64, to: u64, cuts: u64, is_even: bool = false }
+priv struct LineStretch { from: u64, to: u64, cuts: u64, is_even: bool = false, is_bare: bool = false }
 
 /// Whether a line has two parts with a wide space between them.
 priv fn is_parted(l: Vec<TextPiece>, high: f32) -> bool { (Vec.from_fn(l.len()) { k => k }).any { k => k > 0 && l[k].x - l[k - 1].right >= LEFT_WIDE_SPACE * high } }
@@ -373,6 +379,7 @@ pub fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 =
     if columns > 2 && rows.len() <= 4 && cost > MOST_SHORT_COST && lines > 2 * rows.len() { return true }
     // the names and numbers of charts beside each other, in very high rows
     if (columns == 3 || columns == 4) && cost > LEAST_CHART_COST && lines > 3 * rows.len() && filled * 4 <= rows.len() * columns * 3 { return true }
+    if 2 * rows_of_text(rows) >= rows.len() || parts_words(rows) || all.any({ k => repeats_listed_word(rows, k) }) { return true }
     // the parts of formulas, as in a matrix
     if (rows.fold(0u64) { n, row => n + (row.count { c => has_formula(c.text) }) }) * 5 >= filled * 2 { return true }
     if counts_lines(rows, columns) || has_axis(rows, columns) { return true }
@@ -395,6 +402,79 @@ pub fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 =
     let named = all.map { k => rows.count { row => row[k].text.ends_with(":") || row[k].text.ends_with("?") } }
     if named[0] * 2 > rows.len() && named[1] * 2 <= rows.len() { return true }
     is_marked_list(rows)
+}
+
+/// Whether many rows end with a part of a word that goes on at the left of the next row: lines of text, stretched until each is full.
+priv fn parts_words(rows: Vec<Vec<Cell>>) -> bool {
+    let parted = (Vec.from_fn(rows.len() - 1) { k => k }).count { k => (Vec.from_fn(rows[k].len()) { c => c }).any { c =>
+        let cs = to_chars(rows[k][c].text)
+        c > 0 && cs.len() > 2 && cs[cs.len() - 1] == '-' && is_alphabetic(cs[cs.len() - 2]) && is_blank(rows[k + 1][c].text) && (rows[k + 1][0..c].to_vec().any { x => starts_lowercase(x.text) })
+    } }
+    parted > 2 && 5 * parted >= rows.len()
+}
+
+/// Whether no cell ends with this word unless its text goes on.
+priv fn goes_on_after(word: view str) -> bool {
+    match word {
+        "a" | "an" | "and" | "by" | "for" | "from" | "in" | "of" | "on" | "or" | "that" | "the" | "to" | "with" => true
+        _ => false
+    }
+}
+
+/// Whether three words or more have several letters, unlike in "n = 1 (10%)".
+priv fn is_phrase(words: Vec<str>) -> bool { words.count({ w => to_chars(w).count({ c => is_alphabetic(c) }) > 1 }) > 2 }
+
+/// Whether the first or last column of a table is a text that goes on from row to row, beside lists in the other ones.
+pub fn has_running_column(t: NumberTable) -> bool {
+    let .Table { header, rows } = t.block.block else { return false }
+    let all = table_rows(header.clone(), rows.clone())
+    if all.len() < LEAST_RUNNING_ROWS || all[0].len() < 3 { return false }
+    let sides: Vec<u64> = [0, all[0].len() - 1]
+    sides.any { c =>
+        let own = all.map { row => trim_both(row[c].text).to_owned() }.filter { x => !x.is_empty() }
+        if 2 * own.len() < all.len() { false } else {
+            let flows = (Vec.from_fn(own.len() - 1) { k => k }).count { k =>
+                let words = words_of(own[k])
+                let last = words[words.len() - 1]
+                // names and sizes, such as "12 in", are shorter
+                is_phrase(words) && (last.ends_with("-") || goes_on_after(last) || (starts_lowercase(own[k + 1]) && !(last.ends_with(".") || last.ends_with(";") || last.ends_with(":"))))
+            }
+            5 * flows >= 2 * own.len()
+        }
+    }
+}
+
+/// How many of the first rows are lines of running text in columns beside each other: in half of them or more, the texts of two cells go
+/// on in the next row.
+priv fn rows_of_text(rows: Vec<Vec<Cell>>) -> u64 {
+    if rows.len() < LEAST_TEXT_ROWS { return 0 }
+    let (flowing, end) = (0u64, 0u64)
+    for k in 0..rows.len() - 1 {
+        let on = (Vec.from_fn(rows[k].len()) { c => c }).count { c =>
+            let words = words_of(rows[k][c].text)
+            if !is_phrase(words) { false } else {
+                let last = words[words.len() - 1]
+                starts_lowercase(rows[k + 1][c].text) && !(last.ends_with(".") || last.ends_with(";") || last.ends_with(":")) || goes_on_after(last) && !is_blank(rows[k + 1][c].text)
+            }
+        }
+        if on < 2 { continue }
+        flowing += 1
+        if 2 * flowing > k { end = k + 2 }
+    }
+    if flowing + 2 < LEAST_TEXT_ROWS { 0 } else { end }
+}
+
+/// How many of the first rows end with one that has many lines in each column, where nearly all others have one or two.
+priv fn rows_to_text(r: TextReading) -> u64 {
+    if r.rows.len() < LEAST_TEXT_ROWS || 5 * (r.rows.count { row => row.all { c => c.lines.len() < 3 } }) < 4 * r.rows.len() { return 0 }
+    for k in 0..3u64 { if r.rows[k].len() == r.columns && (r.rows[k].all { c => c.lines.len() >= LEAST_TEXT_LINES }) { return k + 1 } }
+    0
+}
+
+/// Whether a column has the same word with a comma in nearly all rows, as "lat.," in a text that lists places.
+priv fn repeats_listed_word(rows: Vec<Vec<Cell>>, c: u64) -> bool {
+    let own = rows.map { row => trim_both(row[c].text).to_owned() }.filter { t => !t.is_empty() }
+    own.len() > 4 && 10 * own.len() >= 9 * rows.len() && own[own.len() - 1].ends_with(",") && own.count({ t => t == own[own.len() - 1] }) * 10 >= 9 * own.len()
 }
 
 /// Whether a column has the marks of a list and the next one its texts. OCR reads marks as any sign.
@@ -483,11 +563,27 @@ priv fn line_with_parted_word(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, 
     .None
 }
 
+/// Whether dots lead from one cell to the next in half of the rows or more.
+priv fn has_dots_between(page: WholePage, r: TextReading) -> bool {
+    let dots = page.words.filter { w => w.text.len() > 3 && is_dots(w.text) }
+    if dots.len() < 2 { return false }
+    let led = r.rows.count { row =>
+        if row.len() < 2 { false } else {
+            let (first, last) = (row[0].lines.clone(), row[row.len() - 1].lines.clone())
+            let (right, left) = (box_of_words(page.words, first[first.len() - 1]).right, box_of_words(page.words, last[0]).left)
+            let (top, bottom) = (box_of_words(page.words, first[0]).top, box_of_words(page.words, first[first.len() - 1]).bottom)
+            dots.any { d => mid_of(d) > top && mid_of(d) < bottom && d.x >= right - r.high && d.right <= left + r.high }
+        }
+    }
+    led > 1 && 2 * led >= r.rows.len()
+}
+
 /// Whether the columns are running text beside each other. There many cells end with a line as long as any and without a full stop,
 /// as the text goes on in the next row. In a table a cell ends where its text does.
 priv fn cuts_text(page: WholePage, r: TextReading) -> bool {
     if has_terms(page, r) { return false }
     if has_text_beside(page, r) { return true }
+    if has_dots_between(page, r) { return false }
     // in how many places text goes on over the end of a row, and in how many it could
     let (flows, ends, wide) = (0u64, 0u64, 0u64)
     let (cells, chars, small, more) = (0u64, 0u64, 0u64, 0u64)
@@ -899,6 +995,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             continue
         }
         is_open = true
+        state.rules = if s.is_bare { [] } else { rules.0.clone() }
         let words: Vec<u64> = []
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
         state.own = words
@@ -950,8 +1047,14 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         let is_small = r.rows.len() <= LEFT_FEW_ROWS
         let is_text = parted is .Some(_) || (is_small && r.columns > 2 && line_with_parted_word(page.words, lines, s, high, false) is .Some(_))
         if is_text || !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
-            if !s.is_even && cuts_text(state, r) { has_text_columns = true }
             let parts = if least_columns == 2 { even_lines(page.words, lines, s, high) } else { [] }
+            // lines may stand only between groups of rows
+            if parts.is_empty() && least_columns == 2 && !is_text && !s.is_bare && (rules.0.any { l => l.at > lines[s.from][0].mid && l.at < lines[s.to - 1][0].mid }) {
+                s.is_bare = true
+                left.push(s)
+                continue
+            }
+            if !s.is_even && cuts_text(state, r) { has_text_columns = true }
             if parts.is_empty() && parted is .Some(k) && !is_small && s.cuts < LEFT_MOST_CUTS {
                 parts.push(LineStretch { from: k + 1, to: s.to, cuts: s.cuts + 1, is_even: s.is_even })
                 parts.push(LineStretch { from: s.from, to: k, cuts: s.cuts + 1, is_even: s.is_even })
@@ -964,6 +1067,17 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             let parts = even_lines(page.words, lines, s, high)
             if !parts.is_empty() {
                 left.append_move(parts)
+                continue
+            }
+        }
+        // running text in columns as wide as those of the table below it
+        let text = std.num.max(rows_of_text(table_rows(header.clone(), rows.clone())), rows_to_text(r))
+        if text > 0 && text < r.rows.len() && s.cuts < LEFT_MOST_CUTS {
+            let top = r.rows[text].fold(std.f32.INFINITY) { a, c => a.min(mid_of(page.words[c.lines[0][0]])) } - 0.3 * high
+            let next = s.from
+            while next < s.to && lines[next][0].mid < top { next += 1 }
+            if next > s.from && next < s.to {
+                left.push(LineStretch { from: next, to: s.to, cuts: s.cuts + 1, is_even: s.is_even })
                 continue
             }
         }

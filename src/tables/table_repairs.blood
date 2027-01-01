@@ -4,6 +4,12 @@
 /// LiteParse has no such step.
 namespace bloodparse;
 
+/// How many lines of numbers tell that each is a row, where texts beside them have more lines.
+const LEAST_WRAPPED_ROWS: u64 = 3
+/// So many names with a value beside each are rows.
+const LEAST_PAIRS: u64 = 5
+/// So many lines of a page that end with a hyphen are parted words.
+const MANY_PARTED_WORDS: u64 = 5
 /// The longest text that can be in a column beside a table, and the least rows such a table has.
 const MOST_SIDE_TEXT: u64 = 45
 const LEAST_SIDE_ROWS: u64 = 5
@@ -14,6 +20,9 @@ const MOST_BLOCKS_BESIDE: u64 = 400
 /// The widest space between two parts of one number, and the least between two columns beside a table, in heights of a line.
 const MOST_DIGIT_SPACE: f32 = 0.4
 const LEAST_SIDE_SPACE: f32 = 0.8
+/// How far the further lines of a text in a cell are indented, in heights of a line.
+const LEAST_INDENT: f32 = 0.35
+const MOST_INDENT: f32 = 1.7
 
 /// The pieces of text at one height: the middle of the line, how high it is, and the pieces from the left.
 priv struct PieceLine { mid: f32, high: f32, items: Vec<u64> }
@@ -45,6 +54,8 @@ priv fn lines_of_pieces(own: Vec<u64>, items: Vec<TextItem>) -> Vec<PieceLine> {
 
 priv fn text_of_pieces(line: PieceLine, items: Vec<TextItem>) -> str { std.text.join(line.items.map { i => trim_both(items[i].text).to_owned() }, " ") }
 
+priv fn left_of_pieces(line: PieceLine, items: Vec<TextItem>) -> f32 { line.items.fold(std.f32.INFINITY) { a, i => a.min(items[i].x) } }
+
 /// Whether a piece of text is in several cells of a row.
 priv fn shares_items(row: Vec<Cell>) -> bool {
     let seen: Set<u64> = Set.new()
@@ -56,38 +67,392 @@ priv fn shares_items(row: Vec<Cell>) -> bool {
     false
 }
 
-/// A cell parted at its lines, each at one of `heights`. `.None` if its text isn't that of its lines.
-priv fn cell_at_heights(cell: Cell, lines: Vec<PieceLine>, heights: Vec<f32>, near: f32, items: Vec<TextItem>) -> Option<Vec<Cell>> {
+/// Whether a word is or ends with dots that lead to a number.
+priv fn has_leader(word: str) -> bool { is_dots(word) || word.ends_with("....") }
+
+/// The letters of a text, without spaces, marks and the dots that lead to a number.
+priv fn bare_letters(text: str) -> str {
+    let plain = if text.contains("<") || text.contains("*") || text.contains("~~") || text.contains("\\") { without_tags(text.replace("*", "").replace("~~", "").replace("\\", "")) } else { text }
+    std.text.join(words_of(plain).filter { w => !is_dots(w) }.map { w => if has_leader(w) { w.replace(".", "") } else { w.clone() } }, "").replace("*", "")
+}
+
+/// A cell parted at its lines, each at one of `heights`, or with `goes_on` maybe below or above the one it belongs to. `.None` if its
+/// text isn't that of its lines.
+priv fn cell_at_heights(cell: Cell, lines: Vec<PieceLine>, heights: Vec<f32>, near: f32, items: Vec<TextItem>, goes_on: bool = false) -> Option<Vec<Cell>> {
     let out: Vec<Cell> = Vec.from_fn(heights.len()) { _ => Cell {} }
     if lines.is_empty() { return .Some(out) }
+    // the numbers stand beside the last lines of the texts
+    let is_last = goes_on && lines[0].mid < heights[0] - near
+    // dots lead from the last line of a text to its number
+    let has_ended = false
+    let own: Vec<Vec<u64>> = Vec.from_fn(heights.len()) { _ => [] }
+    for l in lines {
+        let at = heights.find_index { h => (h - l.mid).abs() <= near }
+        if at is .Some(k) && !goes_on && !own[k].is_empty() { return .None }
+        if at is .None {
+            if !goes_on { return .None }
+            at = if is_last || has_ended { heights.find_index { h => h > l.mid } } else {
+                let above = heights.count { h => h < l.mid }
+                if above == 0 { .None } else { .Some(above - 1) }
+            }
+        }
+        let .Some(k) = at else { return .None }
+        own[k].append_copy(l.items)
+        has_ended = words_of(text_of_pieces(l, items)).any { w => has_leader(w) }
+    }
+    cell_of_parts(cell, own, items, goes_on)
+}
+
+/// A cell parted into the pieces of text in `own`, which has all of its pieces in their order. `.None` if its text isn't that of them.
+priv fn cell_of_parts(cell: Cell, own: Vec<Vec<u64>>, items: Vec<TextItem>, goes_on: bool) -> Option<Vec<Cell>> {
+    let out: Vec<Cell> = Vec.from_fn(own.len()) { _ => Cell {} }
     let words = cell.text.split(" ").filter { w => !w.is_empty() }
     let next: u64 = 0
-    for l in lines {
-        let .Some(at) = heights.find_index { h => (h - l.mid).abs() <= near } else { return .None }
-        if !out[at].text.is_empty() { return .None }
-        // dots that lead to the numbers are gone already
-        let count = (words_of(text_of_pieces(l, items)).filter { w => !is_dots(w) }).len()
-        if next + count > words.len() { return .None }
-        let text = std.text.join(words[next..next + count].to_vec(), " ")
-        next += count
+    for k in 0..own.len() {
+        if own[k].is_empty() { continue }
+        let whole = std.text.join(own[k].map { i => items[i].text.clone() }, " ")
+        // where dots lead on, the full stop before them may be gone
+        let wanted = bare_letters(whole).replace(".", "")
+        let from = next
+        if !goes_on || wanted.is_empty() {
+            // each line has its words, and stars have no letters. Dots that lead to the numbers are gone already
+            next += words_of(whole).count { w => !is_dots(w) }
+            if next > words.len() { return .None }
+        } else {
+            // a word parted at the end of a line is one word of the cell
+            let seen = ""
+            while next < words.len() && seen.len() < wanted.len() {
+                seen.push(bare_letters(words[next]).replace(".", ""))
+                next += 1
+            }
+            while next < words.len() && is_dots(words[next]) { next += 1 }
+            if seen != wanted { return .None }
+        }
+        let text = std.text.join(words[from..next].to_vec(), " ")
+        let is_marked = !wanted.is_empty() && (text.contains("<") || text.contains("*") || text.contains("~~"))
         // a mark around the whole cell would be cut
-        out[at] = Cell { text: if text.contains("<") || text.contains("*") || text.contains("~~") { without_marks_around(text) } else { text }, text_item_indices: l.items.clone(), header: cell.header }
+        out[k] = Cell { text: if is_marked { without_marks_around(text) } else { text }, text_item_indices: own[k].clone(), header: cell.header }
     }
     if next == words.len() { .Some(out) } else { .None }
 }
 
-priv fn without_marks_around(text: str) -> str { without_tags(text.replace("*", "")) }
+/// A text without the marks of bold and slanted words. Stars that it shows stay.
+priv fn without_marks_around(text: str) -> str { without_tags(text.replace("\\*", "\u{1}").replace("*", "").replace("\u{1}", "\\*")) }
 
 /// Whether a text is a number with no word beside it but a short unit such as "bps".
-priv fn is_bare_number(text: str) -> bool { is_lone_value(text) && (to_chars(text).filter { c => is_alphabetic(c) }).len() <= 3 }
+priv fn is_bare_number(text: str) -> bool { (is_lone_value(text) && (to_chars(text).filter { c => is_alphabetic(c) }).len() <= 3) || is_coordinate(text) }
+
+/// Whether a text is a latitude or a longitude, such as 40°32'20" N, 42/00' or 36° 58' 34.2".
+priv fn is_coordinate(text: str) -> bool {
+    let (digits, marks) = (0u64, 0u64)
+    let cs = to_chars(text)
+    for k in 0..cs.len() {
+        let c = cs[k]
+        if is_ascii_digit(c) { digits += 1 }
+        else if c == 0xb0 || c == '\'' || c == '"' || c == 0x2019 || c == 0x201d || c == 0x2032 || c == 0x2033 || c == 0xba { marks += 1 }
+        else if !(c == ' ' || c == '.' || c == ',' || c == '/' || c == '-' || c == 0xa5 || c == 0x2212 || ((c == 'N' || c == 'S' || c == 'E' || c == 'W') && k + 2 >= cs.len())) { return false }
+    }
+    digits >= 3 && marks > 0
+}
+
+/// Whether a line of a cell is a number or begins with a coordinate, such as "68°55.0' (ME".
+priv fn begins_with_value(text: str) -> bool {
+    let words = words_of(text).filter { w => !is_dots(w) }
+    !words.is_empty() && (is_coordinate(words[0]) || is_bare_number(std.text.join(words, " ")) || (words.len() == 1 && is_number_range(words[0])))
+}
+
+/// Whether a word is two numbers with a "-" between them, such as 3.525-3.600.
+priv fn is_number_range(word: str) -> bool {
+    let parts = word.split("-")
+    parts.len() == 2 && parts.all { p => !p.is_empty() && to_chars(p).all { c => is_ascii_digit(c) || c == '.' } && is_ascii_digit(to_chars(p)[0]) }
+}
+
+/// The rows that one row holds, where two columns or more have mostly numbers, at the same heights. Notes may stand among them, and
+/// texts of several lines beside them.
+priv fn parted_by_columns(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+    let texts = lines.map { ls => ls.map { l => text_of_pieces(l, items) } }
+    let numbers = (Vec.from_fn(row.len()) { c => c }).filter { c =>
+        let said = texts[c].filter { t => !words_of(t).all { w => is_dots(w) } }
+        let found = said.count { t => begins_with_value(t) }
+        found >= LEAST_WRAPPED_ROWS && found * 4 >= said.len() * 3
+    }
+    if numbers.len() < 2 { return .None }
+    // the numbers of the rows may be fewer, so coordinates go first
+    let places = numbers.filter { c => 2 * texts[c].count({ t => is_coordinate(t) }) >= texts[c].len() }
+    let trusted = if places.is_empty() { numbers.clone() } else { places.clone() }
+    let first = trusted[0]
+    for c in trusted { if lines[c].len() < lines[first].len() { first = c } }
+    let rows = lines[first].len()
+    let heights = lines[first].map { l => l.mid }
+    for k in 1..rows { if heights[k] - heights[k - 1] <= 2.0 * near { return .None } }
+    let cells: Vec<Vec<Cell>> = []
+    for c in 0..row.len() {
+        // fewer lines than rows could be one text beside them all, but not after the numbers
+        if !lines[c].is_empty() && lines[c].len() < rows && ((places.len() < 2 && c < numbers[numbers.len() - 1]) || !(lines[c].all { l => heights.any { h => (h - l.mid).abs() <= near } })) { return .None }
+        let .Some(own) = cell_at_heights(row[c], lines[c], heights, near, items, true) else { return .None }
+        if lines[c].len() >= rows && own.any({ x => x.text_item_indices.is_empty() }) { return .None }
+        cells.push(own)
+    }
+    .Some(Vec.from_fn(rows) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
+}
+
+/// For each line of a cell, whether it goes on with the text above it, as it is indented a little against its first line. Names of a
+/// lower level are indented more.
+priv fn lines_that_go_on(lines: Vec<PieceLine>, items: Vec<TextItem>) -> Vec<bool> {
+    let begin: Option<f32> = .None
+    lines.map { l =>
+        let left = left_of_pieces(l, items)
+        let goes_on = begin is .Some(b) && left > b + LEAST_INDENT * l.high && left < b + MOST_INDENT * l.high
+        if !goes_on { begin = .Some(left) }
+        goes_on
+    }
+}
+
+/// Whether each line in the cells of a row is a text of its own: there are as many in all of them, none begins with a small letter, and
+/// where one begins, it had room in the line above in half of the columns or more.
+priv fn have_lines_apart(lines: Vec<Vec<PieceLine>>, items: Vec<TextItem>, right: Vec<f32>) -> bool {
+    let full = (Vec.from_fn(lines.len()) { c => c }).filter { c => !lines[c].is_empty() }
+    if right.len() != lines.len() || full.len() < 2 || (full.any { c => lines[c].len() != lines[0].len() }) { return false }
+    (Vec.from_fn(lines[0].len() - 1) { i => i + 1 }).all { k =>
+        let early = full.count { c =>
+            let (above, next) = (lines[c][k - 1].items.clone(), lines[c][k].items[0])
+            let last = above[above.len() - 1]
+            let word = first_word_of(items[next].text).char_count().to_f32() / std.num.max(items[next].text.char_count(), 1).to_f32() * items[next].width
+            items[last].x + items[last].width + word + 0.5 * items[next].height < right[c]
+        }
+        2 * early >= full.len() && !(full.any { c => starts_lowercase(text_of_pieces(lines[c][k], items)) })
+    }
+}
+
+priv fn first_word_of(text: str) -> str {
+    let words = words_of(text)
+    if words.is_empty() { "" } else { words[0].clone() }
+}
+
+/// Whether the lines at `starts` are those of texts side by side, and not names: half of them or more go on with a small letter in a
+/// column whose own text begins with a large one.
+priv fn is_text_beside_text(lines: Vec<Vec<PieceLine>>, goes_on: Vec<Vec<bool>>, starts: Vec<f32>, near: f32, items: Vec<TextItem>) -> bool {
+    // two may be a name of two lines beside two rows
+    if starts.len() < 3 { return false }
+    let texts = (Vec.from_fn(lines.len()) { c => c }).filter { c =>
+        !lines[c].is_empty() && !starts_small(text_of_pieces(lines[c][0], items)) && 2 * lines[c].count({ l => words_of(text_of_pieces(l, items)).len() > 1 }) > lines[c].len()
+    }
+    let on = starts[1..].to_vec().count { h => texts.any { c => (Vec.from_fn(lines[c].len()) { i => i }).any { i =>
+        i > 0 && !goes_on[c][i] && (lines[c][i].mid - h).abs() <= near && starts_small(text_of_pieces(lines[c][i], items)) && words_of(text_of_pieces(lines[c][i], items)).len() > 1
+    } } }
+    2 * on >= starts.len() - 1
+}
+
+/// Whether a text begins with a word in small letters, also in a bracket. Marks such as "(a)" and "n/a" are none.
+priv fn starts_small(text: str) -> bool {
+    let word = first_word_of(text)
+    let letters = to_chars(word.strip_prefix("(") ?? word)
+    !word.contains(")") && is_lowercase(first_char(word.strip_prefix("(") ?? word)) && !(letters.len() > 1 && !is_lowercase(letters[1]))
+}
+
+/// Whether a column has a short value beside most lines of the first column, and none elsewhere, such as a code for each name.
+priv fn have_values_beside(lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>) -> bool {
+    lines[0].len() >= LEAST_PAIRS && lines[1..].to_vec().any { l =>
+        l.len() >= LEAST_PAIRS && 5 * l.len() >= 4 * lines[0].len() && (l.all { x => words_of(text_of_pieces(x, items)).len() <= 3 && lines[0].any { y => (x.mid - y.mid).abs() <= near } })
+    }
+}
+
+/// The rows that one row holds where each text begins at the left edge of its column and its further lines are indented, as in a table
+/// with lines drawn between its columns but none between its rows. `.None` without such lines.
+priv fn parted_at_names(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>, right: Vec<f32>) -> Option<Vec<Vec<Cell>>> {
+    if row.len() < 2 || lines[0].len() < 2 { return .None }
+    let goes_on = lines.map { ls => lines_that_go_on(ls, items) }
+    // names below a title may be indented
+    let is_paired = have_values_beside(lines, near, items)
+    if is_paired { for i in 0..lines[0].len() { if (lines[1..].to_vec().any { l => l.any { x => (x.mid - lines[0][i].mid).abs() <= near } }) { goes_on[0][i] = false } } }
+    let starts: Vec<f32> = []
+    for i in 0..lines[0].len() { if !goes_on[0][i] { starts.push(lines[0][i].mid) } }
+    if starts.len() < 2 { return .None }
+    // dots that lead on also tell where a name ends
+    let indented = goes_on[0].count({ g => g }) + lines[0][..lines[0].len() - 1].to_vec().count({ l => trim_both(items[l.items[l.items.len() - 1]].text).ends_with("....") })
+    // a name that begins beside a text that goes on belongs to the row above it
+    let all = starts.len()
+    let further: Vec<f32> = []
+    for c in 1..row.len() { for i in 0..lines[c].len() { if goes_on[c][i] { further.push(lines[c][i].mid) } } }
+    starts.retain { h => !(further.any { m => (h - m).abs() <= near }) }
+    if starts.len() < 2 || 3 * starts.len() < 2 * all || is_text_beside_text(lines, goes_on, starts, near, items) { return .None }
+    let filled: Set<u64> = Set.new()
+    let above = starts[0]
+    for c in 1..row.len() { for i in 0..lines[c].len() {
+        let l: view PieceLine = lines[c][i]
+        above = above.min(l.mid)
+        if goes_on[c][i] { indented += 1 }
+        if starts.find_index({ h => (h - l.mid).abs() <= near }) is .Some(k) { filled.insert(k) }
+    } }
+    // the end of a row of the page before
+    if above < starts[0] - near {
+        starts.push(above)
+        starts.sort_by { a, b => total_cmp(a, b) }
+    }
+    if (indented == 0 && !have_lines_apart(lines, items, right) && !is_paired) || filled.len() < 2 || 2 * filled.len() < starts.len() { return .None }
+    let cells: Vec<Vec<Cell>> = []
+    for c in 0..row.len() {
+        let own: Vec<Vec<u64>> = Vec.from_fn(starts.len()) { _ => [] }
+        for l in lines[c] { own[std.num.max(1, starts.count { h => h <= l.mid + near }) - 1].append_copy(l.items) }
+        let .Some(parts) = cell_of_parts(row[c], own, items, true) else { return .None }
+        cells.push(parts)
+    }
+    .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
+}
+
+/// The columns after the first whose three entries or more stand at the same heights, one of them with a short value in each and none
+/// that goes on with a small letter.
+priv fn value_entries(lines: Vec<Vec<PieceLine>>, goes_on: Vec<Vec<bool>>, items: Vec<TextItem>) -> Vec<u64> {
+    let texts = Vec.from_fn(lines.len()) { c => (Vec.from_fn(lines[c].len()) { i => i }).filter { i => !goes_on[c][i] }.map { i => text_of_pieces(lines[c][i], items) } }
+    let most = texts[1..].to_vec().fold(0u64) { n, t => std.num.max(n, t.len()) }
+    let out = (Vec.from_fn(lines.len() - 1) { c => c + 1 }).filter { c => texts[c].len() == most }
+    if most < LEAST_WRAPPED_ROWS || out.any({ c => texts[c].any { t => starts_small(t) } }) || !(out.any { c => texts[c].all { t => is_short_value(t) } }) { return [] }
+    out
+}
+
+/// The rows that a row with one label holds where two other columns have three entries or more that start at the same heights, each with
+/// its further lines indented. The label stands in the first.
+priv fn parted_at_entries(row: Vec<Cell>, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+    if row.len() < 3 { return .None }
+    let lines = row.map { c => lines_of_pieces(c.text_item_indices, items) }
+    if lines[0].is_empty() || shares_items(row) { return .None }
+    let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
+    let goes_on = lines.map { ls => lines_that_go_on(ls, items) }
+    if goes_on[0].count({ g => !g }) != 1 || goes_on[0][0] { return .None }
+    let own_starts = Vec.from_fn(row.len()) { c => (Vec.from_fn(lines[c].len()) { i => i }).filter { i => !goes_on[c][i] }.map { i => lines[c][i].mid } }
+    let hanging = (Vec.from_fn(row.len() - 1) { c => c + 1 }).filter { c => own_starts[c].len() > 2 && goes_on[c].any { g => g } }
+    if hanging.len() < 2 { hanging = value_entries(lines, goes_on, items) }
+    if hanging.len() < 2 { return .None }
+    let starts = own_starts[hanging[0]].clone()
+    for c in hanging { if own_starts[c].len() > starts.len() { starts = own_starts[c].clone() } }
+    if (starts[0] - lines[0][0].mid).abs() > near { return .None }
+    // all entries stand beside one of the column that has the most
+    for c in 1..row.len() { if !(own_starts[c].all { m => starts.any { h => (h - m).abs() <= near } }) { return .None } }
+    let cells: Vec<Vec<Cell>> = []
+    for c in 0..row.len() {
+        let own: Vec<Vec<u64>> = Vec.from_fn(starts.len()) { _ => [] }
+        for l in lines[c] { own[if c == 0 { 0 } else { std.num.max(1, starts.count { h => h <= l.mid + near }) - 1 }].append_copy(l.items) }
+        let .Some(parts) = cell_of_parts(row[c], own, items, true) else { return .None }
+        cells.push(parts)
+    }
+    .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
+}
 
 /// The rows that one row holds, if two or more lines of numbers stand in its cells: a column has a number at each height, and all
 /// texts stand at these heights.
-priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -> Option<Vec<Vec<Cell>>> {
     let lines = row.map { c => lines_of_pieces(c.text_item_indices, items) }
     let most = lines.fold(0u64) { a, l => std.num.max(a, l.len()) }
     if most < 2 || shares_items(row) { return .None }
     let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
+    if parted_at_numbers(row, lines, most, near, items) is .Some(rows) { return .Some(rows) }
+    if parted_by_columns(row, lines, near, items) is .Some(rows) { return .Some(rows) }
+    // names of columns in the middle of their cells
+    if right.is_empty() && lines.any({ ls => is_centred(ls, items) }) { return .None }
+    parted_at_names(row, lines, near, items, right)
+}
+
+/// Whether a line is short with a number in it, such as "9.0E + 02" or "Division 2.". Those of a list such as "(2)" are none, nor are
+/// lines that go on below, as in "122.28 and".
+priv fn is_short_value(text: str) -> bool {
+    let words = words_of(text)
+    if words.is_empty() || words.len() > 5 || !(to_chars(text).any { c => is_ascii_digit(c) }) { return false }
+    let last = words[words.len() - 1]
+    !(words.len() > 1 && words[0].starts_with("(") && words[0].ends_with(")")) && !text.ends_with(",") && !text.ends_with(";") && !text.ends_with("-") && last != "and" && last != "or"
+}
+
+/// Whether lines are names of a kind, such as "Low-roof tractors" above "Mid-roof tractors": each begins with a large letter, and all
+/// with the same word or end with it.
+priv fn are_like_names(lines: Vec<str>) -> bool {
+    if !(lines.all { x => is_uppercase(first_char(x)) && words_of(x).len() > 1 }) { return false }
+    let words = lines.map { x => words_of(x) }
+    (words.all { w => w[0] == words[0][0] }) || words.all { w => bare_word(w[w.len() - 1]) == bare_word(words[0][words[0].len() - 1]) }
+}
+
+/// How many more rows a row, or rows that share cells, still hold: two columns or more have a line at the same heights three times or more that
+/// doesn't go on with a small letter, and most lines of one column are values, such as numbers and marks. Below the header, names of
+/// a kind in both tell it too.
+priv fn packed_rows(row: RowBand, is_header: bool, items: Vec<TextItem>) -> u64 {
+    let lines = row.own.filter { c => c.len() > 1 }.map { c => lines_of_pieces(c, items) }.filter { l => l.len() >= LEAST_WRAPPED_ROWS }
+    if lines.len() < 2 { return 0 }
+    let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
+    let texts = lines.map { l => l.map { x => text_of_pieces(x, items) } }
+    let goes_on = texts.map { t => t.map { x => to_chars(x).len() > 2 && starts_small(x) } }
+    let is_all_names = texts.map { t => are_like_names(t) }
+    let most = 0u64
+    for a in 0..lines.len() {
+        let values = texts[a].count { t => is_short_value(t) || (!is_header && to_chars(t).len() <= 2) }
+        let has_values = 4 * values >= 3 * texts[a].len()
+        if lines[a].len() <= row.count || (!has_values && (is_header || !is_all_names[a])) { continue }
+        let starts: Vec<f32> = []
+        for i in 0..lines[a].len() { if !goes_on[a][i] { starts.push(lines[a][i].mid) } }
+        for b in 0..lines.len() {
+            if b == a || (!has_values && !is_all_names[b]) { continue }
+            let level = starts.count { h => (Vec.from_fn(lines[b].len()) { i => i }).any { i => !goes_on[b][i] && (lines[b][i].mid - h).abs() <= near } }
+            if level >= LEAST_WRAPPED_ROWS && 4 * level >= 3 * std.num.min(starts.len(), lines[b].len()) { most = std.num.max(most, level - std.num.min(level, row.count)) }
+        }
+    }
+    most
+}
+
+/// Rows of a table that share cells, as one: the pieces of text in each column, the first of these rows, and how many they are.
+priv struct RowBand { own: Vec<Vec<u64>>, first: u64, count: u64 = 1 }
+
+/// The rows of a table with merged cells by the cells they share. What stands over several columns is left out.
+priv fn bands_of_rows(rows: Vec<Vec<SpanCell>>) -> Vec<RowBand> {
+    let out: Vec<RowBand> = []
+    // in how many rows below each column is still covered
+    let left: Vec<u64> = []
+    for r in 0..rows.len() {
+        if (left.any { n => n > 0 }) { out[out.len() - 1].count += 1 } else { out.push(RowBand { own: [], first: r }) }
+        let last = out.len() - 1
+        let next: u64 = 0
+        let covered = left.map { n => n > 0 }
+        for n in mut left { if n > 0 { n -= 1 } }
+        for c in rows[r] {
+            while next < covered.len() && covered[next] { next += 1 }
+            let (at, wide) = (next, std.num.max(c.colspan.to_u64(), 1))
+            next += wide
+            if left.len() < next {
+                left.reserve(next - left.len())
+                while left.len() < next { left.push(0) }
+            }
+            while out[last].own.len() < next { out[last].own.push([]) }
+            if wide == 1 { out[last].own[at].append_copy(c.text_item_indices) }
+            for k in at..next { left[k] = std.num.max(c.rowspan.to_u64(), 1) - 1 }
+        }
+    }
+    out
+}
+
+/// A table in which rows still hold several rows, so that the lines drawn there don't tell the rows: its box and how many rows are hidden.
+@derive(Copy)
+pub struct CrowdedTable { box: Rect, hidden: u64 }
+
+pub fn packed_tables(blocks: Vec<PositionedBlock>, items: Vec<TextItem>) -> Vec<CrowdedTable> {
+    let out: Vec<CrowdedTable> = []
+    for b in blocks {
+        let (bands, headers): (Vec<RowBand>, u64) = match b.block {
+            .MergedTable { rows, header_rows } => (bands_of_rows(rows), header_rows)
+            .Table { header, .. } => {
+                let rows = plain_rows(b.block) ?? []
+                (Vec.from_fn(rows.len()) { r => RowBand { own: rows[r].map { c => c.text_item_indices.clone() }, first: r } }, if header.is_some() { 1 } else { 0 })
+            }
+            _ => ([], 0)
+        }
+        let hidden = bands.fold(0u64) { n, r => n + packed_rows(r, r.first < headers, items) }
+        if hidden > 0 && b.bbox is .Some(r) { out.push(CrowdedTable { box: r, hidden }) }
+    }
+    out
+}
+
+/// Whether the lines of a cell start at different places, further from each other than an indent.
+priv fn is_centred(lines: Vec<PieceLine>, items: Vec<TextItem>) -> bool {
+    let left = lines.fold(std.f32.INFINITY) { a, l => a.min(left_of_pieces(l, items)) }
+    lines.any { l => left_of_pieces(l, items) - left > MOST_INDENT * l.high }
+}
+
+priv fn parted_at_numbers(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, most: u64, near: f32, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
     // the columns with a number in each line
     let numbers = (Vec.from_fn(row.len()) { c => c }).filter { c =>
         lines[c].len() == most && (lines[c].all { l => is_bare_number(text_of_pieces(l, items)) }) && lines[c].any { l => to_chars(text_of_pieces(l, items)).any { x => is_ascii_digit(x) } }
@@ -382,7 +747,16 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
         }
         let has_header = b.block is .Table { header: .Some(_), .. }
         let rows: Vec<Vec<Cell>> = []
-        for r in old { if parted_row(r, items) is .Some(parts) { rows.append_cloned(parts) } else { rows.push(r.clone()) } }
+        let right = Vec.from_fn(old[0].len()) { c => old.fold(0.0f32) { a, r => r[c].text_item_indices.fold(a) { b, i => if i < items.len() { b.max(items[i].x + items[i].width) } else { b } } } }
+        for k in 0..old.len() {
+            // names of columns often have several lines
+            if parted_row(old[k], items, if k > 0 || !has_header { right } else { [] }) is .Some(parts) { rows.append_cloned(parts) } else { rows.push(old[k].clone()) }
+        }
+        if rows.len() > 1 {
+            let whole: Vec<Vec<Cell>> = []
+            for r in move rows { if parted_at_entries(r, items) is .Some(parts) { whole.append_cloned(parts) } else { whole.push(r) } }
+            rows = whole
+        }
         rows = with_whole_thousands(rows, items)
         if is_form_top(rows) {
             for r in rows {
@@ -420,4 +794,149 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
         }
     }
     out.filter { b => !is_empty_block(b.block) }
+}
+
+/// The tables with the words whole that were parted by a hyphen at the end of a line, as `dehyphenate_join` makes them in paragraphs.
+/// LiteParse keeps these hyphens in cells.
+pub fn with_whole_words(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) -> Vec<PositionedBlock> {
+    if !(blocks.any { b => b.block is .Table { .. } || b.block is .MergedTable { .. } }) { return blocks }
+    let known: std.BTreeSet<str> = std.BTreeSet.new()
+    for i in items { for w in words_of(i.text) { known.insert(bare_word(w)) } }
+    if !breaks_words(blocks, items, known) { return blocks }
+    let out: Vec<PositionedBlock> = []
+    for b in move blocks {
+        if block_with_whole_words(b.block, items, known) is .Some(block) { b.block = block.clone() }
+        out.push(b)
+    }
+    out
+}
+
+/// Whether a line of the page surely ends with a part of a word: the page has the whole word too, the next line begins with the end of
+/// one, as in "regula-tions", or the word is parted between two equal letters. Many lines that end so tell it too. A browser breaks lines
+/// only after hyphens that stay, as in "drug-targets", so without such a line there is no telling.
+priv fn breaks_words(blocks: Vec<PositionedBlock>, items: Vec<TextItem>, known: std.BTreeSet<str>) -> bool {
+    for i in 1..items.len() { if is_sure_break(items[i - 1].text, items[i].text, known) { return true } }
+    let count = 0u64
+    for b in blocks {
+        let cells: Vec<Vec<u64>> = []
+        match b.block {
+            .Table { header, rows } => for r in table_rows(header.clone(), rows.clone()) { for c in r { if may_have_parted_word(c.text, c.text_item_indices) { cells.push(c.text_item_indices.clone()) } } }
+            .MergedTable { rows, .. } => for r in rows { for c in r { if may_have_parted_word(c.text, c.text_item_indices) { cells.push(c.text_item_indices.clone()) } } }
+            _ => {}
+        }
+        for own in cells {
+            let lines = lines_of_pieces(own, items)
+            for k in 1..lines.len() {
+                let (above, below) = (text_of_pieces(lines[k - 1], items), text_of_pieces(lines[k], items))
+                if !is_soft_hyphen_break(above, below) { continue }
+                count += 1
+                if count >= MANY_PARTED_WORDS || is_sure_break(above, below, known) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn is_sure_break(above: str, below: str, known: std.BTreeSet<str>) -> bool {
+    let a = trim_back(above)
+    if !a.ends_with("-") || !is_soft_hyphen_break(a, below) { return false }
+    let (words, next) = (words_of(a), words_of(below))
+    let (first, rest) = (bare_word(words[words.len() - 1].replace("-", " ").trim()), bare_word(next[0]))
+    if first.len() < 2 || rest.is_empty() { return false }
+    let (x, y) = (to_chars(first), to_chars(rest))
+    known.contains("${first}${rest}") || is_end_of_word(rest) || (x[x.len() - 1] == y[0] && y.len() > 2 && !is_vowel(y[0]))
+}
+
+priv fn is_vowel(c: u32) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' }
+
+/// Whether words end so, in English or German, and no word is so by itself.
+priv fn is_end_of_word(part: str) -> bool {
+    let own = if part.ends_with("s") && !part.ends_with("ss") && !part.ends_with("ous") { "${part[..part.len() - 1]}" } else { part.clone() }
+    match own {
+        "tion" | "sion" | "tional" | "tation" | "ration" | "lation" | "cation" | "nation" | "ation" | "ment" | "mental" | "ing" | "ting" | "ning" | "ding" | "ling" => true
+        "ble" | "able" | "ible" | "ity" | "ty" | "ly" | "ally" | "er" | "ter" | "ers" | "ed" | "ted" | "ded" | "ic" | "ical" | "al" | "ial" | "tial" | "cial" => true
+        "ance" | "ence" | "ture" | "ous" | "ive" | "tive" | "sive" | "ated" | "ate" | "ness" | "cy" | "ry" | "ary" | "ory" | "sure" | "cient" | "tie" | "tor" | "ular" => true
+        "gung" | "tung" | "rung" | "lung" | "nung" | "dung" | "lich" | "liche" | "lichen" | "keit" | "heit" | "schaft" => true
+        _ => false
+    }
+}
+
+priv fn block_with_whole_words(block: Block, items: Vec<TextItem>, known: std.BTreeSet<str>) -> Option<Block> {
+    match block {
+        .Table { header, rows } => {
+            let in_header = header is .Some(h) && h.any { c => may_have_parted_word(c.text, c.text_item_indices) }
+            if !in_header && !(rows.any { r => r.any { c => may_have_parted_word(c.text, c.text_item_indices) } }) { return .None }
+            let head: Option<Vec<Cell>> = if header is .Some(h) { .Some(h.map { c => with_whole_words_in(c.clone(), items, known) }) } else { .None }
+            .Some(.Table { header: head, rows: rows.map { r => r.map { c => with_whole_words_in(c.clone(), items, known) } } })
+        }
+        .MergedTable { rows, header_rows } => {
+            if !(rows.any { r => r.any { c => may_have_parted_word(c.text, c.text_item_indices) } }) { return .None }
+            let body = rows.map { r => r.map { c =>
+                let whole = c.clone()
+                whole.text = whole_words(c.text, c.text_item_indices, items, known)
+                whole
+            } }
+            .Some(.MergedTable { rows: body, header_rows })
+        }
+        _ => .None
+    }
+}
+
+priv fn may_have_parted_word(text: str, own: Vec<u64>) -> bool { own.len() > 1 && text.contains("-") }
+
+priv fn with_whole_words_in(move c: Cell, items: Vec<TextItem>, known: std.BTreeSet<str>) -> Cell {
+    if may_have_parted_word(c.text, c.text_item_indices) { c.text = whole_words(c.text, c.text_item_indices, items, known) }
+    c
+}
+
+/// The text of a cell without the hyphens at the ends of its lines that part a word.
+priv fn whole_words(text: str, own: Vec<u64>, items: Vec<TextItem>, known: std.BTreeSet<str>) -> str {
+    let out = text.clone()
+    let lines = lines_of_pieces(own, items)
+    for k in 1..lines.len() {
+        let (above, below) = (words_of(text_of_pieces(lines[k - 1], items)), words_of(text_of_pieces(lines[k], items)))
+        if above.is_empty() || below.is_empty() { continue }
+        let (a, b) = (above[above.len() - 1].clone(), below[0].clone())
+        if a.len() < 3 || !is_soft_hyphen_break(a, b) || keeps_hyphen(a, b, known) { continue }
+        for between in ["", " "] {
+            let parts = out.split("${a}${between}${b}")
+            if parts.len() != 2 { continue }
+            out = "${parts[0]}${a[..a.len() - 1]}${b}${parts[1]}"
+            break
+        }
+    }
+    out
+}
+
+/// A word in small letters without the signs around it.
+priv fn bare_word(word: str) -> str {
+    let cs = to_chars(std.text.ascii_lower_str(word))
+    cs.retain { c => is_alphanumeric(c) || c == '-' }
+    from_chars(cs)
+}
+
+/// Whether the hyphen between two parts of a word is its own, as in "self-employment": both are words, and the page has no such word
+/// without it. So is that of a word which the page has with its hyphen too, of "ready-to-" and of addresses, and "pre-" before "and".
+priv fn keeps_hyphen(a: str, b: str, known: std.BTreeSet<str>) -> bool {
+    let (first, rest) = (bare_word(a.replace("-", " ").trim()), bare_word(b))
+    let is_known = known.contains("${first}${rest}")
+    match rest {
+        "and" | "or" | "und" | "oder" => return true
+        _ => {}
+    }
+    if a.contains("://") || a.contains("@") || a.contains("www.") { return true }
+    if !is_known && known.contains("${bare_word(a)}${rest}") { return true }
+    let parts = a.split("-").filter { p => !p.is_empty() }
+    if parts.len() > 1 {
+        match parts[parts.len() - 1] {
+            "to" | "by" | "in" | "of" | "and" | "the" | "on" | "up" | "for" | "or" | "a" => return true
+            _ => {}
+        }
+    }
+    match first {
+        "non" | "self" | "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => return !is_known
+        "pre" => if rest == "tax" { return true }
+        _ => {}
+    }
+    first.len() > 2 && rest.len() > 3 && known.contains(first) && known.contains(rest) && !is_known
 }

@@ -72,6 +72,16 @@ test "the edges of the height for a line count" {
     for y in [1.99f32, 6.51, 7.99, 12.51] { assert marked(items.clone(), [flat_line(0.0, 40.0, y, .None)]) == ([], []) }
 }
 
+test "the grid line of a chart strikes nothing through" {
+    // two bars with their numbers on a line across the chart, and a sentence with two words struck through by one line
+    let chart: Vec<TextItem> = [plain_item(60.0, 100.0, 20.0, 10.0), plain_item(160.0, 100.0, 20.0, 10.0)]
+    assert marked(chart.clone(), [flat_line(0.0, 300.0, 105.0, .None)]) == ([], [])
+    assert marked(chart.clone(), [flat_line(60.0, 180.0, 105.0, .None)]).0 == [0, 1]
+    // texts over each other count once
+    let same: Vec<TextItem> = [plain_item(0.0, 100.0, 20.0, 10.0), plain_item(0.0, 100.0, 20.0, 10.0)]
+    assert marked(same.clone(), [flat_line(0.0, 100.0, 105.0, .None)]).0.is_empty()
+}
+
 test "a line or text whose height is no number goes with all, as in LiteParse" {
     let nan = std.f32.NAN
     let items: Vec<TextItem> = [

@@ -19,6 +19,7 @@ in them too: their kinds and text, and which items belong to them.
 | Takes two columns of ragged lines for a table, and reads across them | A third, sparse column, such as equation numbers or a chart's labels, was dropped: the numbers of the wrong columns are looked at after that | The numbers of the columns that are left are used |
 | Leaves a wide fraction in pieces | Papers and slides set by TeX on pages much wider than US Letter, as every page is taken to be 612 points wide | The page's own width counts if it is wider |
 | Gives a heading the box of a line that isn't part of it, and a long note in larger type the box of only one of its lines | Headings of several lines that reach the limit of 140 characters. The layout blocks (`--extract-blocks`) show the box, and it steers which blocks belong together | The box is the one around its lines |
+| Loses numbers in the middle of the page (all formats; the text output keeps them) | Three or more short numbers below each other there, such as in a chart: they are taken for the numbers of lines between two columns | They go only if they count up by even steps |
 | Writes screenshots to the root directory | `screenshot -o ""` | They go to the current directory, which LiteParse prepares for them too |
 | Can leave LibreOffice running, and leaves temporary files | It is ended while an Office file is converted, by Ctrl-C, a signal or a closed terminal. LibreOffice's own files also stay after the time limit | LibreOffice is stopped and the directories are removed, also after `kill -9`. An empty socket of LibreOffice can stay in `/tmp` |
 | Fails to convert an Office file whose name starts with `-` | The path is relative, such as `-- -x.docx`: LibreOffice takes it for an option | The path gets `./` in front |
@@ -86,7 +87,9 @@ step of our own before that, for Markdown and `--extract-blocks`:
   `%` or `)` stays with its number.
 - The heading of each such table is read once more when all tables are found, also of those that LiteParse's rules found
   (`table_headings.blood`). Lines above the numbers that were left in a text become part of it, and a title in it a text.
-  No word is lost: a heading stays as it was where that isn't sure, or where a name would be cut or be over fewer columns. Lists of contents keep theirs.
+  No word is lost: a heading stays as it was where that isn't sure, or where a name would be cut or be over fewer columns.
+- A table of text, without numbers, gets the names above it too, and so does a list with pages, if each column has one. The names stand close above it,
+  with more than a space between them, so that no sentence, title of a part or head of the page is taken for names.
 - When a line has as many names as the table has columns, each gets one, also where they stand close. Where the names below
   repeat, as in "2024 | 2023 | 2024 | 2023", each name above is over one round of them.
 - Names over names that repeat, such as "2024" and "2023" each over "Home | Abroad | Total", are over their group also where they
@@ -102,6 +105,9 @@ step of our own before that, for Markdown and `--extract-blocks`:
 - Lines of running text from another region of the page, such as the column of text beside a table, are left out of it, and stay text.
   That needs at least half of the rows beside them to have names of their own.
 - The page's number right below a table, such as "- 15 -", is no part of it and comes after it.
+- The name of the rows below it, such as "Unpaid obligations:", is a row of its own, and isn't joined to the label above it.
+- Names with a year over each column of numbers, such as "2023 actual", are the header also where they stand up to four lines above the
+  numbers, as where drawn lines and the title of the first rows come between.
 - Names of groups of rows left of the table, such as "MPT" beside its rows "7B" and "30B", get a column of their own.
 - Lines below the names that give sizes, such as "7.1B" and "6.9B", are rows of the table and no names.
 - Dots that lead from a label to its numbers make no rows, also where their boxes are only as high as the dots.
@@ -136,7 +142,9 @@ A second round, for Markdown and `--extract-blocks`:
   1.3 times as wide as the others, or where drawn lines go over all of each table and none goes on between them. LiteParse needs an empty column
   between them.
 - **Tables are repaired** before their headings are read (`table_repairs.blood`): a row whose cells hold several lines of numbers
-  at the same heights becomes a row for each, numbers in one merged cell get the cells of the columns they stand in, and numbers
+  at the same heights becomes a row for each. Latitudes and longitudes, ranges such as 3.5-3.6, marks of notes between them and names of several
+  lines beside them count too, if two columns or more hold numbers. A row also becomes several where its names each start at the left
+  edge and go on in lines further in, or where entries beside one label start at the same heights, or where most names have a short value beside each. Running texts side by side stay in one row. Numbers in one merged cell get the cells of the columns they stand in, and numbers
   cut at the spaces between their thousands are whole again, unless they may be two columns of three digits. Names or numbers
   right beside a table of numbers, a line for each row, become a column of it, or several. Labels and values
   at the top of a form, such as "State: Texas Filing Company:", are lines of text, but not where two parties sign beside each
@@ -152,6 +160,18 @@ A second round, for Markdown and `--extract-blocks`:
   the same sum. So a table that was cut in pieces is one again, and a cell of several lines is one cell. It stays as found
   where the new reading would lose text, take in a text beside the table, or part what drawn lines hold together.
 - **Charts** whose axis was read as a table, such as "80% | 60% | 40%" below each other, are written as lines of text.
+- **The grid lines of a chart** no longer strike through the numbers and names that they cross (`decorations.blood`, `strike` in JSON
+  too). A line strikes through text only if the texts at its height cover at least 30% of it.
+- **Drawn charts** are found before tables (`charts.blood`), by numbers that go down by even steps and have a grid line or a mark at their
+  middle, or such numbers below the chart. Each axis is written on a line of its own, and the other numbers and names of the
+  chart as lines of text, the values of a bar behind its name ("Spring: 37 3"). Before, they became tables, titles and rules. A chart whose text reads as a table, with values beside
+  six names or more, or that has a table in it, is left to the finders of tables. So are rows with values in the same columns below such
+  numbers, as in a table with years as its names, rows of short words such as "Yes" there, and numbers that each have the same names right
+  below, as "Men" and "Women". A page with more than 2,000 runs of even numbers is left to them too. `--old-tables` turns this off.
+- **Words parted at the end of a line** are whole again in cells and names of columns, "re-sponse" as "response", as they are in paragraphs. The hyphen
+  stays after "non" and "self", after tens such as "twenty", before "and" and "or", in addresses and in "ready-to-eat", and where the page has both parts as words of their own, unless the page also
+  has the word without it. All hyphens stay on a page where no line surely ends with a part of a word, such as "regula-tions", and only a few
+  end with a hyphen: browsers break lines only after hyphens that belong there. LiteParse keeps all hyphens in cells. `--old-tables` does too.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
   the layout blocks, cells are plain text still.
 - **Yearly reports** with a link to their contents on every page aren't taken for a table of contents.
@@ -208,8 +228,16 @@ without, and each reads the page region by region. Those two no longer run first
    These few lines give way to a larger table that goes on with them, and columns of text of the page are no such text. Lines that part a word at
    their end, while the next one goes on with it at the left and below the space between two parts, are running text, so no small table is made of
    them, and a larger one is cut there.
+   Text in columns is refused also where many rows end with a part of a word that goes on at the left of the next one, where a column has the
+   same word with a comma in nearly all rows, and where the first or last column is a text that runs on beside lists of names. Such text right above a table is cut off it.
+   Dots that lead from the cells of one column to those of the next tell a table. Where lines drawn between groups of rows make no table, the lines of text are read once more without them.
+   So are tables whose drawn cells still hold several rows, seen by values at the same heights in two columns. The second reading counts if it hides fewer rows and gives at least as many. On
+   a page with text turned in its margin it counts also without a table, since lines of text are read more easily than such full cells.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
+   On a page with text turned in its margin, drawn lines are looked for where its level text is: layout moves that text down below the turned one,
+   and LiteParse leaves the lines where they were, so that it finds no drawn table there.
+   Pictures move with the text too. LiteParse writes a picture from further down such a page before the page's text.
 3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.
 4. The columns of white space (`aligned_tables.blood`) in what is still left, and then LiteParse's drawn grids, for more than two columns or three rows.
 

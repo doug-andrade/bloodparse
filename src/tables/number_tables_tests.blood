@@ -625,3 +625,38 @@ test "a table without an item of the tables found has no part in them" {
         assert has_owned_item(block, own) && old_table(block, own).parts.len() == 1
     }
 }
+
+test "the names of groups of rows have rows of their own" {
+    let lines = [
+        pieces_line(100.0, [("2023", 330.0), ("2024", 400.0)])
+        pieces_line(114.0, [("0109", 72.0), ("Costs of buying land", 110.0), ("134", 335.0), ("193", 405.0)])
+        pieces_line(126.0, [("Credit programs:", 110.0)])
+        pieces_line(138.0, [("0741", 72.0), ("Savings by change", 110.0), ("22", 340.0), ("215", 405.0)])
+        pieces_line(150.0, [("Budget:", 110.0)])
+        pieces_line(162.0, [("Unpaid:", 110.0)])
+        pieces_line(174.0, [("1820", 72.0), ("Transfer of money from", 110.0)])
+        pieces_line(186.0, [("offices to the general fund", 110.0), ("240", 335.0), ("971", 405.0)])
+        pieces_line(198.0, [("1850", 72.0), ("Total of all", 110.0), ("396", 335.0), ("379", 405.0)])
+    ]
+    assert found_tables(lines)[0][1..] == ["0109 | Costs of buying land | 134 | 193", " | Credit programs: |  | ", "0741 | Savings by change | 22 | 215", " | Budget: |  | ", " | Unpaid: |  | ", "1820 | Transfer of money from offices to the general fund | 240 | 971", "1850 | Total of all | 396 | 379"]
+}
+
+test "names with years that stand far above their columns are the header" {
+    let lines = [
+        pieces_line(100.0, [("Code 012-41", 72.0), ("2023 actual", 310.0), ("2024 est.", 390.0)])
+        pieces_line(130.0, [("Programs:", 110.0)])
+        pieces_line(144.0, [("0109", 72.0), ("Costs of buying land", 110.0), ("134", 345.0), ("193", 415.0)])
+        pieces_line(158.0, [("0741", 72.0), ("Savings by change", 110.0), ("22", 350.0), ("215", 415.0)])
+        pieces_line(172.0, [("0900", 72.0), ("Total of all", 110.0), ("156", 345.0), ("408", 415.0)])
+    ]
+    let read = found_tables(lines)[0].clone()
+    assert read[0].ends_with("| 2023 actual | 2024 est.") && read[1] == " | Programs: |  | "
+    // other names as far above aren't
+    lines[0] = pieces_line(100.0, [("Code 012-41", 72.0), ("Paid", 340.0), ("Due", 410.0)])
+    assert !(found_tables(lines)[0].any { r => r.contains("Paid") })
+}
+
+test "years with the number of a note are values" {
+    for text in ["years", "years1", "months2"] { assert is_time_unit(text) }
+    for text in ["years12", "yearly", "1"] { assert !is_time_unit(text) }
+}

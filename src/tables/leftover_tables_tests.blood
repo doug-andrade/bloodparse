@@ -528,3 +528,55 @@ test "text that parts a word at the end of a line is no table" {
         (184.0, [("Mast", 72.0), ("Ash", 180.0), ("the north", 290.0)])
     ]) == [["Part | Made of | Comes from", "Bow | Oak | the old ship-yard", "Keel | Steel | a mill", "Stern | Pine | the woods", "Mast | Ash | the north"]]
 }
+
+test "dots that lead from name to value tell a table whose names have several lines" {
+    let dots = ".................."
+    assert leftover_rows([
+        (100.0, [("a vessel that is used for the carriage of", 72.0)])
+        (112.0, [("goods by sea", 84.0), (dots.clone(), 150.0), ("Inspected each year", 300.0)])
+        (124.0, [("a vessel that is used for the carriage of", 72.0)])
+        (136.0, [("people by sea", 84.0), (dots.clone(), 155.0), ("Inspected each month", 300.0)])
+        (148.0, [("a vessel that is used for the carriage of", 72.0)])
+        (160.0, [("fish by river", 84.0), (dots.clone(), 155.0), ("Inspected each week", 300.0)])
+    ]).len() == 1
+}
+
+test "rows that part words at their ends are lines of text, and so is a list of places" {
+    let rows = Vec.from_fn(6) { k => if k % 2 == 0 { ["with", "the points", "of the har-"].to_vec() } else { ["bor and", "then to", ""].to_vec() } }.map { r => r.map { t => Cell { text: t.clone() } } }
+    assert parts_words(rows)
+    let whole = rows.clone()
+    for r in mut whole { r[2].text = "of the harbor" }
+    assert !parts_words(whole)
+    // the rest stands below the start, in a table with cells of two lines
+    let wrapped = rows.clone()
+    for k in 0..wrapped.len() { if k % 2 == 1 { wrapped[k][2].text = "bor" } }
+    assert !parts_words(wrapped)
+    let places = Vec.from_fn(5) { k => ["4${k}°10'", "N", "lat.,", "7${k}°20'"].to_vec().map { t => Cell { text: t.clone() } } }
+    assert repeats_listed_word(places, 2) && !repeats_listed_word(places, 1) && !repeats_listed_word(places, 0)
+}
+
+/// Whether a table with these texts in its first column and names in the others is taken for text beside lists.
+priv fn runs_beside_lists(first: [str]) -> bool {
+    let rows = first.to_vec().map { t => [Cell { text: t.clone() }, Cell { text: "Adams" }, Cell { text: "Baker" }].to_vec() }
+    has_running_column(NumberTable { block: PositionedBlock { block: table_of(rows, true) }, top: 0.0, words: [], items: Set.new() })
+}
+
+test "a text beside lists of names is no column of theirs" {
+    assert runs_beside_lists(["The chair will now put the", "question on the motion of", "the member from the north.", "All those in favor of the", "motion will say so, and", "all those against it will", "say no. The motion is", "agreed to. The house will", "now vote on the next part", "of the bill."])
+    assert !runs_beside_lists(["oak", "ash", "elm", "fir", "yew", "box", "bay", "fig", "pear", "plum"])
+    assert !runs_beside_lists(["1 in", "2 in", "3 in", "4 in", "5 in", "6 in", "7 in", "8 in", "9 in", "10 in"])
+}
+
+/// Rows with the same texts in each, in turns.
+priv fn rows_in_turns(n: u64, one: [str], other: [str]) -> Vec<Vec<Cell>> {
+    Vec.from_fn(n) { k => (if k % 2 == 0 { one.to_vec() } else { other.to_vec() }).map { t => Cell { text: t.clone() } } }
+}
+
+test "running text above a table in the same columns is told from its rows" {
+    let rows = rows_in_turns(10, ["time spent by the office", "we look at the likely"], ["doing all of the reviews", "savings in time for the"])
+    rows.append_move(rows_in_turns(12, ["ACA", "Affordable Care Act."], ["CDC", "Centers for Disease Control."]))
+    assert rows_of_text(rows) == 10 || rows_of_text(rows) == 11
+    assert rows_of_text(rows[10..].to_vec()) == 0
+    // values that start with a small letter aren't text that goes on
+    assert rows_of_text(rows_in_turns(12, ["Female", "n = 9 (90.0%)", "n = 23 (84.6%)"], ["Male", "n = 0 (0.0%)", "n = 2 (7.7%)"])) == 0
+}

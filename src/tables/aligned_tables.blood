@@ -936,7 +936,12 @@ pub fn aligned_tables_of(parts: Vec<NumberPage>) -> Vec<NumberTable> {
         out = find_aligned_tables(whole_page(parts[0]), gone, false).filter { t => has_three_columns(t) }
         for t in out { for w in t.words { gone[w] = true } }
     }
-    for part in parts { out.append_move(find_aligned_tables(part, gone, true)) }
+    for part in parts {
+        let more = find_aligned_tables(part, gone, true)
+        // a table across both parts is found in each
+        for t in more { for w in t.words { gone[w] = true } }
+        out.append_move(more)
+    }
     out
 }
 
