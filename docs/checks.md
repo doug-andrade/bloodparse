@@ -163,8 +163,9 @@ Edit the script, not the file.
 `setup.sh` runs `build_tesseract.sh` and `build_resvg.sh`. The settings of the first are those of the crate tesseract-rs.
 `tesseract_lines.patch` makes Tesseract read several lines at once, with the same results, and bloodparse doesn't link against one
 built without it. `tesseract_pictures.patch` speeds up what it does before reading, `tesseract_loading.patch` loads its language
-data faster, and `tesseract_network.patch` speeds up the steps between the matrix products of its networks, all also with the same
-results. `tesseract_covered.patch` leaves out lines whose words the merge would drop, as the
+data faster, `tesseract_network.patch` speeds up the steps between the matrix products of its networks, and
+`tesseract_scripts.patch` puts a table in order that it reads to tell the script of a page
+and leaves out memory it never uses for that, all also with the same results. `tesseract_covered.patch` leaves out lines whose words the merge would drop, as the
 page's own text covers them, and `tesseract_quiet.patch` messages that nobody can act on, or that come again for each language tried.
 `tesseract_languages.patch` keeps what the data of Japanese and Chinese sets from changing how pages in other languages are read. The second pins resvg and two of its parts to LiteParse's versions, so change them
 together with the reference; `resvg_licenses.py` collects their licences.

@@ -54,11 +54,13 @@ priv const LEAST_SURE_OF_TURN: f32 = 0.5
 /// Latin letters are hardly ever taken for these, so here a guess is worth a look: of 719 poor scans in English, 2 were. A Chinese page
 /// with English names had a sureness of 0.16.
 priv const SELDOM_LATIN: [str; 8] = ["Han", "Hangul", "Korean", "Thai", "Tamil", "Telugu", "Kannada", "Malayalam"]
-/// How sure the engine has to be of the fullest part of a page in another script. On 54 pages in English it was mostly at 0.55 or less,
-/// and on 110 in other scripts at 0.58 or more, but for one. Of that it was surer which way up it is than `SURE_WITHOUT_PART`, which no page in
-/// English reached.
+/// How sure the engine has to be of the fullest part of a page in another script. Of 51 poor scans in English 43 were below it, and of
+/// 2,415 files none in another script was lost. Where it is surer than `SURE_WITHOUT_PART` which way up the page is, no part is
+/// tried: no page in English reached that.
 priv const LEAST_SURE_OF_PART: f32 = 0.56
 priv const SURE_WITHOUT_PART: f32 = 10.0
+/// With fewer letters on the page, a part may have none, and reading all of it takes little time.
+priv const LETTERS_FOR_PART: u64 = 30
 /// Japanese has more kana than this among its letters. A Chinese page read as Japanese has less.
 priv const LEAST_KANA: f32 = 0.08
 /// With less than this, and the engine less sure than `SURE_FOR_OTHERS`, it may still be Chinese, so the surest reading counts.
@@ -470,13 +472,13 @@ priv fn PageReader.script(mut p: PageReader, english: LanguageReading, mut kept:
 
 /// Whether a part of the page reads well enough in the script for all of it to be read, which can take longer than all before.
 priv fn PageReader.is_worth_reading(mut p: PageReader, script: Script, sure_of_turn: f32, english: LanguageReading, mut kept: OcrKept) -> bool needs { OcrEngine } {
-    if sure_of_turn >= SURE_WITHOUT_PART { return true }
-    let .Some((top, bottom)) = fullest_part(p.image, english.results) else { return true }
-    let options = OcrOptions { language: script.language.clone(), ..p.options.clone() }
+    if sure_of_turn >= SURE_WITHOUT_PART || english.letters < LETTERS_FOR_PART { return true }
+    let .Some(part) = fullest_part(p.image, english.results) else { return true }
+    let picture = copy_of_part(p.image, part, english.results)
+    let options = OcrOptions { language: script.language.clone(), dpi: picture.dpi, ..p.options.clone() }
     // without data, reading all of it says why
-    let .Ok(results) = (try OcrEngine.recognize_next(part_of_picture(p.image, top, bottom), options, mut kept)) else { return true }
-    let part = LanguageReading.of(script.language, results)
-    part.sure >= LEAST_SURE_OF_PART
+    let .Ok(results) = (try OcrEngine.recognize_next(picture, options, mut kept)) else { return true }
+    LanguageReading.of(script.language, results).sure >= LEAST_SURE_OF_PART
 }
 
 priv fn PageReader.read_as(mut p: PageReader, script: Script, english: LanguageReading, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {

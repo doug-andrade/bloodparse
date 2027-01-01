@@ -1,0 +1,158 @@
+diff --git a/src/classify/adaptmatch.cpp b/src/classify/adaptmatch.cpp
+index 29eebc7..4073666 100644
+--- a/src/classify/adaptmatch.cpp
++++ b/src/classify/adaptmatch.cpp
+@@ -507,6 +507,13 @@ void Classify::EndAdaptiveClassifier() {
+   static_classifier_ = nullptr;
+ } /* EndAdaptiveClassifier */
+ 
++// The templates that a classifier adapts to the pages it reads. With the data that only tells scripts nothing is ever adapted,
++// so it gets no class for each of its characters, which would take 12 MB.
++static ADAPT_TEMPLATES_STRUCT *NewAdaptedTemplates(const std::string &lang, UNICHARSET &unicharset) {
++  UNICHARSET none;
++  return new ADAPT_TEMPLATES_STRUCT(lang == "osd" ? none : unicharset);
++}
++
+ /*---------------------------------------------------------------------------*/
+ /**
+  * This routine reads in the training
+@@ -575,7 +582,7 @@ void Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
+     std::string Filename = imagefile;
+     Filename += ADAPT_TEMPLATE_SUFFIX;
+     if (!fp.Open(Filename.c_str(), nullptr)) {
+-      AdaptedTemplates = new ADAPT_TEMPLATES_STRUCT(unicharset);
++      AdaptedTemplates = NewAdaptedTemplates(lang, unicharset);
+     } else {
+       tprintf("\nReading pre-adapted templates from %s ...\n", Filename.c_str());
+       fflush(stdout);
+@@ -589,7 +596,7 @@ void Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
+     }
+   } else {
+     delete AdaptedTemplates;
+-    AdaptedTemplates = new ADAPT_TEMPLATES_STRUCT(unicharset);
++    AdaptedTemplates = NewAdaptedTemplates(lang, unicharset);
+   }
+ } /* InitAdaptiveClassifier */
+ 
+@@ -598,7 +605,7 @@ void Classify::ResetAdaptiveClassifierInternal() {
+     tprintf("Resetting adaptive classifier (NumAdaptationsFailed=%d)\n", NumAdaptationsFailed);
+   }
+   delete AdaptedTemplates;
+-  AdaptedTemplates = new ADAPT_TEMPLATES_STRUCT(unicharset);
++  AdaptedTemplates = NewAdaptedTemplates(lang, unicharset);
+   delete BackupAdaptedTemplates;
+   BackupAdaptedTemplates = nullptr;
+   NumAdaptationsFailed = 0;
+@@ -624,7 +631,7 @@ void Classify::SwitchAdaptiveClassifier() {
+ // Resets the backup adaptive classifier to empty.
+ void Classify::StartBackupAdaptiveClassifier() {
+   delete BackupAdaptedTemplates;
+-  BackupAdaptedTemplates = new ADAPT_TEMPLATES_STRUCT(unicharset);
++  BackupAdaptedTemplates = NewAdaptedTemplates(lang, unicharset);
+ }
+ 
+ /*---------------------------------------------------------------------------*/
+diff --git a/src/classify/intmatcher.cpp b/src/classify/intmatcher.cpp
+index d32aee5..3b686d0 100644
+--- a/src/classify/intmatcher.cpp
++++ b/src/classify/intmatcher.cpp
+@@ -178,7 +178,7 @@ public:
+       for (unsigned pruner_set = 0; pruner_set < num_pruners; ++pruner_set) {
+         // Look up quantized feature in a 3-D array, an array of weights for
+         // each class.
+-        const uint32_t *pruner_word_ptr = int_templates->ClassPruners[pruner_set]->p[x][y][theta];
++        const uint32_t *pruner_word_ptr = int_templates->PrunerWords(pruner_set, x, y, theta);
+         for (int word = 0; word < WERDS_PER_CP_VECTOR; ++word) {
+           uint32_t pruner_word = *pruner_word_ptr++;
+           // This inner loop is unrolled to speed up the ClassPruner.
+@@ -336,7 +336,7 @@ for (int bit = 0; bit < BITS_PER_WERD/NUM_BITS_PER_CLASS; bit++) {
+       for (int pruner_set = 0; pruner_set < num_pruners; ++pruner_set) {
+         // Look up quantized feature in a 3-D array, an array of weights for
+         // each class.
+-        const uint32_t *pruner_word_ptr = int_templates->ClassPruners[pruner_set]->p[x][y][theta];
++        const uint32_t *pruner_word_ptr = int_templates->PrunerWords(pruner_set, x, y, theta);
+         for (int word = 0; word < WERDS_PER_CP_VECTOR; ++word) {
+           uint32_t pruner_word = *pruner_word_ptr++;
+           for (int word_class = 0; word_class < 16 && class_id < max_num_classes;
+diff --git a/src/classify/intproto.cpp b/src/classify/intproto.cpp
+index f5f08cf..1bccde7 100644
+--- a/src/classify/intproto.cpp
++++ b/src/classify/intproto.cpp
+@@ -614,7 +614,9 @@ INT_TEMPLATES_STRUCT::~INT_TEMPLATES_STRUCT() {
+     delete Class[i];
+   }
+   for (unsigned i = 0; i < NumClassPruners; i++) {
+-    delete ClassPruners[i];
++    if (PrunersByBucket.empty()) {
++      delete ClassPruners[i];
++    }
+   }
+ }
+ 
+@@ -683,7 +685,30 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
+ 
+   /* then read in the class pruners */
+   const unsigned kNumBuckets = NUM_CP_BUCKETS * NUM_CP_BUCKETS * NUM_CP_BUCKETS * WERDS_PER_CP_VECTOR;
+-  for (unsigned i = 0; i < Templates->NumClassPruners; i++) {
++  const bool by_bucket = version_id >= 2 && Templates->NumClassPruners <= MAX_NUM_CLASS_PRUNERS;
++  const size_t step = static_cast<size_t>(Templates->NumClassPruners) * WERDS_PER_CP_VECTOR;
++  // So many are put in order at once, as they share a line of the cache.
++  const unsigned kTogether = 4;
++  std::vector<uint32_t> read_words;
++  if (by_bucket) {
++    Templates->PrunersByBucket.resize(kNumBuckets / WERDS_PER_CP_VECTOR * step);
++    read_words.resize(kTogether * kNumBuckets);
++  }
++  for (unsigned i = 0; by_bucket && i < Templates->NumClassPruners; i += kTogether) {
++    const unsigned together = std::min(kTogether, Templates->NumClassPruners - i);
++    if (fp->FReadEndian(&read_words[0], sizeof(read_words[0]), together * kNumBuckets) != together * kNumBuckets) {
++      tprintf("Bad read of inttemp!\n");
++    }
++    for (size_t bucket = 0; bucket < kNumBuckets / WERDS_PER_CP_VECTOR; bucket++) {
++      uint32_t *to = &Templates->PrunersByBucket[bucket * step + i * WERDS_PER_CP_VECTOR];
++      for (unsigned t = 0; t < together; t++) {
++        for (unsigned word = 0; word < WERDS_PER_CP_VECTOR; word++) {
++          *to++ = read_words[t * kNumBuckets + bucket * WERDS_PER_CP_VECTOR + word];
++        }
++      }
++    }
++  }
++  for (unsigned i = 0; !by_bucket && i < Templates->NumClassPruners; i++) {
+     Pruner = new CLASS_PRUNER_STRUCT;
+     if (fp->FReadEndian(Pruner, sizeof(Pruner->p[0][0][0][0]), kNumBuckets) != kNumBuckets) {
+       tprintf("Bad read of inttemp!\n");
+@@ -937,7 +962,11 @@ void Classify::WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates,
+ 
+   /* then write out the class pruners */
+   for (unsigned i = 0; i < Templates->NumClassPruners; i++) {
+-    fwrite(Templates->ClassPruners[i], sizeof(CLASS_PRUNER_STRUCT), 1, File);
++    for (int bucket = 0; bucket < NUM_CP_BUCKETS * NUM_CP_BUCKETS * NUM_CP_BUCKETS; bucket++) {
++      fwrite(Templates->PrunerWords(i, bucket / (NUM_CP_BUCKETS * NUM_CP_BUCKETS), bucket / NUM_CP_BUCKETS % NUM_CP_BUCKETS,
++                                    bucket % NUM_CP_BUCKETS),
++             sizeof(uint32_t), WERDS_PER_CP_VECTOR, File);
++    }
+   }
+ 
+   /* then write out each class */
+diff --git a/src/classify/intproto.h b/src/classify/intproto.h
+index 35a1c75..3c2f590 100644
+--- a/src/classify/intproto.h
++++ b/src/classify/intproto.h
+@@ -110,6 +110,17 @@ struct TESS_API INT_TEMPLATES_STRUCT {
+   unsigned NumClassPruners;
+   INT_CLASS_STRUCT *Class[MAX_NUM_CLASSES];
+   CLASS_PRUNER_STRUCT *ClassPruners[MAX_NUM_CLASS_PRUNERS];
++  // The class pruners of templates that were read from a file, in place of ClassPruners: for a bucket of the feature space all
++  // pruners side by side, as they are read together. Apart, nearly every one of them had to come from memory.
++  std::vector<uint32_t> PrunersByBucket;
++  // The weights of pruner `set` for a bucket. Those of the next set follow at once if they are in PrunersByBucket.
++  const uint32_t *PrunerWords(unsigned set, int x, int y, int theta) const {
++    if (PrunersByBucket.empty()) {
++      return ClassPruners[set]->p[x][y][theta];
++    }
++    size_t bucket = (x * NUM_CP_BUCKETS + y) * NUM_CP_BUCKETS + theta;
++    return &PrunersByBucket[(bucket * NumClassPruners + set) * WERDS_PER_CP_VECTOR];
++  }
+ };
+ 
+ /* definitions of integer features*/
