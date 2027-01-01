@@ -246,6 +246,9 @@ blocks people marked. `scripts/train_paragraph_ends.py` makes them, and `scripts
 | | of 9,082 ends, missed / too many | 3,234 / 705 | 356 / 831 |
 | | of 1,744 titles, missed / too many | 463 / 164 | 264 / 127 |
 
+Whole pages were judged too, 100 random ones of the web that nobody had looked at, without knowing which output was which: 13 are right in LiteParse's
+way and 37 with the option, and none got worse. 28 have serious faults in both, from tables, scans, charts and the reading order.
+
 The scores of `scripts/accuracy.py` for words, order and tables are the same with it, as they don't count paragraphs. Markdown of 60 PDFs from the web, without OCR,
 takes 11% more processor time and 1% more memory.
 
