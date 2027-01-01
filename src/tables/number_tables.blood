@@ -13,7 +13,16 @@ pub struct PagePiece { x: f32, right: f32, top: f32, bottom: f32, text: str, is_
 priv struct NumberColumn { x: f32, right: f32, at: Vec<(u64, u64)> }
 
 /// A table of numbers, with the page's lines as they are without it.
-pub struct NumberTable { block: PositionedBlock, top: f32, words: Vec<u64>, items: Set<u64> }
+pub struct NumberTable {
+    block: PositionedBlock
+    top: f32
+    words: Vec<u64>
+    items: Set<u64>
+    /// Whether it was read from a few even lines between running text, which may be a part of a table.
+    is_even: bool = false
+    /// Whether it has two columns and too few rows to tell it from texts beside each other.
+    is_small: bool = false
+}
 
 /// The space between a page's two columns. Those of `is_twin` each have rows of their own, so no table goes across both.
 @derive(Copy)
