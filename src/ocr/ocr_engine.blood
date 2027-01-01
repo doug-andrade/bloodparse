@@ -6,6 +6,8 @@ namespace bloodparse;
 /// What an engine may need to know of a page besides its picture.
 pub struct OcrOptions {
     language: str
+    /// `language` is only a guess, and the engine that can tell should find out.
+    find_language: bool = false
     /// The resolution of the picture.
     dpi: f32
     /// Extra fields for the request to an OCR server.
@@ -48,6 +50,10 @@ pub shareable service OcrEngine {
     fn picture_drawn(_bytes: u64) {}
     /// That picture isn't needed after all, as what it says is known.
     fn picture_dropped(_bytes: u64) {}
+    /// Whether `script_of` works and other languages can be read, so that a page can be read in the language it is in.
+    fn finds_languages() -> bool { false }
+    /// Tesseract's name for the script of the text in a picture, or `.None` if it can't tell.
+    fn script_of(_image: OcrPixels, _options: OcrOptions, mut _kept: OcrKept) -> Option<FoundScript> fails { OcrFailure } { .None }
     /// Closes what is in `kept`. The caller of `recognize_next` calls it after the last page, also when one failed.
     fn close_kept(mut _kept: OcrKept) {}
 }
@@ -76,12 +82,14 @@ pub struct OcrRunOptions {
     page_request_fields: Map<str, Map<str, str>>
     /// Leave out pages that show nothing but text already read, lines and boxes.
     only_unread: bool = false
+    /// Find out which language each page is in, as nobody said.
+    find_language: bool = false
 }
 
 pub fn OcrRunOptions.from_config(c: LiteParseConfig, grayscale: bool) -> OcrRunOptions {
     OcrRunOptions {
         dpi: c.effective_dpi()
-        language: c.ocr_language.clone()
+        language: c.effective_ocr_language()
         render_form_fields: c.render_form_fields
         continue_on_page_error: c.continue_on_page_error
         clean_scans: c.ocr_despeckle_scans
@@ -96,7 +104,7 @@ pub fn OcrRunOptions.from_config(c: LiteParseConfig, grayscale: bool) -> OcrRunO
 struct OcrJob { order: u64, image: OcrPixels, options: OcrOptions, clear: Option<ClearText> }
 
 /// `kept` says that the page's hidden text stays, and that `read` is only what is beside it.
-priv struct OcrAnswer { order: u64, read: Result<Vec<OcrResult>, OcrFailure>, kept: bool = false, looks_written: bool = false }
+priv struct OcrAnswer { order: u64, read: Result<Vec<OcrResult>, OcrFailure>, kept: bool = false, looks_written: bool = false, missing_language: Option<MissingLanguage> = .None, found_language: Option<str> = .None }
 
 /// A page to read, with what the merge has to know of it.
 struct OcrPage {
@@ -121,6 +129,10 @@ fn run_ocr(workers: u64, ahead: u64, grows: bool, next: (bool) -> Result<Option<
     defer { jobs.release() }
     let finished: std.sync.Channel<OcrAnswer> = std.sync.Channel.unbounded<OcrAnswer>()
     defer { finished.release() }
+    let first_pages: std.sync.Shared<std.sync.Mutex<FirstPages>> = std.sync.Shared.new_mutex<FirstPages>(FirstPages {})
+    defer { std.sync.Shared.release_mutex(move first_pages) }
+    let known: std.sync.Channel<()> = std.sync.Channel.unbounded<()>()
+    defer { known.release() }
     let outcomes: Vec<PageOcrOutcome> = []
     let failure: Option<ParseError> = .None
     let most_tasks = if OcrEngine.waits_elsewhere() { std.u64.MAX } else { std.num.max(std.tasks.Tasks.width(), 1) }
@@ -161,7 +173,7 @@ fn run_ocr(workers: u64, ahead: u64, grows: bool, next: (bool) -> Result<Option<
             outcomes.push(page.outcome)
             running += 1
             if tasks.len_linear() < std.num.min(std.num.min(running, at_once), most_tasks) {
-                let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_jobs(jobs, finished) }
+                let t: std.tasks.Task<(), std.tasks.NoError> = fork { read_jobs(jobs, finished, first_pages, known) }
                 tasks.push_linear(move t)
             }
         }
@@ -179,24 +191,31 @@ priv fn record_answer(mut outcomes: Vec<PageOcrOutcome>, move a: OcrAnswer) {
         outcomes[a.order].replace_native = false
     }
     outcomes[a.order].looks_written = a.looks_written
+    outcomes[a.order].missing_language = a.missing_language.clone()
+    outcomes[a.order].found_language = a.found_language.clone()
     match move a.read {
         .Ok(results) => outcomes[a.order].results = results
         .Err(e) => outcomes[a.order].error = .Some(e.message)
     }
 }
 
-priv fn read_jobs(jobs: std.sync.Channel<OcrJob>, finished: std.sync.Channel<OcrAnswer>) needs { OcrEngine } {
+priv fn read_jobs(jobs: std.sync.Channel<OcrJob>, finished: std.sync.Channel<OcrAnswer>, first_pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>) needs { OcrEngine } {
     let kept = OcrKept {}
     // also when the run is cancelled, as `recv` answers then
     defer OcrEngine.close_kept(mut kept)
     while true {
         let job: Option<OcrJob> = try jobs.recv()
         let .Some(j) = job else { return }
-        let _ = finished.send(read_job(move j, mut kept))
+        let order = j.order
+        let language: Option<str> = .None
+        let answer = read_job(move j, first_pages, known, mut language, mut kept)
+        first_page_done(first_pages, known, order, language)
+        let _ = finished.send(answer)
     }
 }
 
-priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngine } {
+/// `language` is set if it is clear which one the page is in.
+priv fn read_job(move j: OcrJob, first_pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>, mut language: Option<str>, mut kept: OcrKept) -> OcrAnswer needs { OcrEngine } {
     if j.clear is .Some(c) && sample_holds(c, j.image, j.options, mut kept) {
         if c.alone { return OcrAnswer { order: j.order, read: .Ok([]), kept: true } }
         if c.masked { mask_native_text(mut j.image, c.page) }
@@ -204,6 +223,12 @@ priv fn read_job(move j: OcrJob, mut kept: OcrKept) -> OcrAnswer needs { OcrEngi
         let read = try OcrEngine.recognize_last(move j.image, j.options, mut kept)
         if read is .Ok(all) { read = .Ok(all.filter { r => adds_to_clear_text(r) }) }
         return OcrAnswer { order: j.order, read, kept: true }
+    }
+    if j.options.find_language {
+        let (found, image) = read_in_its_language(move j.image, j.options, j.order, first_pages, known, mut kept)
+        language = found.language.clone()
+        let is_unread = !j.options.native_text && found.read is .Ok(all) && has_few_letters(all) && looks_written(mut image, all)
+        return OcrAnswer { order: j.order, read: found.read, looks_written: is_unread, missing_language: found.missing, found_language: if found.read_as == "eng" { .None } else { .Some(found.read_as) } }
     }
     // the picture is let go of while another computer reads it, so nobody can look at it afterwards
     if OcrEngine.waits_elsewhere() || j.options.native_text {
@@ -223,6 +248,7 @@ pub fn ocr_document(input: PdfInput, pages: [Page], flattened: Set<u32>, known: 
     // someone's own server may tell more of a page than its text, so it gets those LiteParse sends
     options.only_unread = config.ocr_server_url.is_none()
     options.keep_good_text = !OcrEngine.replaces_good_text()
+    options.find_language = config.finds_ocr_language() && OcrEngine.finds_languages()
     // every request and its duplicates hold a thread while they wait
     let most = std.tasks.Tasks.carrier_limit() / (2 + config.ocr_hedge_delays_ms.len())
     let workers = std.num.max(std.num.min(config.ocr_workers(std.tasks.Tasks.width()), most), 1u64)
@@ -423,8 +449,11 @@ priv fn page_for_ocr(doc: Doc, page: Page, flatten: bool, known: Map<u64, PageCo
     if options.page_request_fields.get_view("${page.page_number}") is .Some(own) {
         for name in own.keys() { request_fields.insert(name.clone(), own.lookup(name) ?? "") }
     }
+    // Text of the page's own says it at once. Beside English text, pictures are read as they always were.
+    let own_language: Option<str> = if options.find_language { language_of_text(page) } else { .None }
+    let find_language = options.find_language && own_language != .Some("eng")
     .Some(OcrPage {
-        options: OcrOptions { language: options.language.clone(), dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native, staying }
+        options: OcrOptions { language: own_language ?? options.language.clone(), find_language, dpi: image.dpi, request_fields, tiling: options.tiling, native_text: has_native_text && !replace_native, staying }
         // nothing uses `image_rects` here
         outcome: PageOcrOutcome { page_number: page.page_number, dpi: image.dpi, has_native_text, replace_native, covered }
         image

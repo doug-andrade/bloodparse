@@ -277,7 +277,7 @@ def test_wrong_options(options, error, message):
 
 def test_config():
     config = LiteParse().get_config()
-    assert (config.ocr_language, config.ocr_backend, config.dpi, config.max_pages) == ("eng", "tesseract", 150, 1000)
+    assert (config.ocr_language, config.ocr_backend, config.dpi, config.max_pages) == ("auto", "tesseract", 150, 1000)
     assert config.num_workers >= 1
     given = dict(
         output_format="md", dpi=100.1, crop_box=(0.1, 0, 0, 0.5), page_orientation_corrections=[(1, 90)],

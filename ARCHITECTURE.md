@@ -46,6 +46,8 @@ two files have the same name, and this page names them without their folder.
    `ocr_engine.blood` opens only those again and has them read, but for those that show only text already read, lines and boxes,
    which `nothing_to_read.blood` leaves out. Pages with the same picture, byte for byte, are read once (`same_pictures.blood`). Where text of the page stays in the picture, Tesseract leaves out the lines whose
    words the merge would drop for it (`staying_text`). `ocr_merge.blood` puts the results among the page's own text.
+   `find_language.blood`, which isn't from LiteParse, finds the language of a page that Tesseract reads, with the common words of
+   `language_words.blood`, and has it read again with the right data.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five
    lines. `unread_scripts.blood` keeps text in scripts that OCR can't read. `doubtful_pages.blood` warns of pages that OCR read
@@ -245,7 +247,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | The server for AI agents | `program/mcp_server.blood` has the tools and answers the client, with Blood's packages `mcp` and `mcp.stdio` for the protocol. `program/mcp_folders.blood` says which files may be read, with `program/mcp_files.c` for what only macOS tells. `program/mcp_reader.blood` has a copy of the program with `serve` read them, so that a crash, a limit or a cancelled call ends only the copy. `program/mcp_text.blood` cuts long texts into parts and finds words, and `program/mcp_search.blood` looks for them in all documents of a folder |
 | The WebAssembly package | `packages/wasm`, `wasm/wasm.blood`, `outside_ocr.blood` |
 | Use from another Blood project | `library.blood`, with a guide and a sample in `packages/blood` |
-| Written by a script, never by hand | `tables.blood`, `bidi_tables.blood`, `file_signatures.blood`, `tessdata_files.blood`, `cmyk_colors.blood`, `standard_fonts.blood`, `encoding_tables.blood` |
+| Written by a script, never by hand | `tables.blood`, `bidi_tables.blood`, `file_signatures.blood`, `tessdata_files.blood`, `language_words.blood`, `cmyk_colors.blood`, `standard_fonts.blood`, `encoding_tables.blood` |
 
 `x_tests.blood` mostly has the tests of `x.blood`. `*_dump.blood` files, mostly in
 `program`, and `signals.blood`, print the state between

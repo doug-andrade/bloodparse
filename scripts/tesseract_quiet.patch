@@ -1,0 +1,100 @@
+diff --git a/src/ccmain/osdetect.cpp b/src/ccmain/osdetect.cpp
+index 55b3882..e31e44b 100644
+--- a/src/ccmain/osdetect.cpp
++++ b/src/ccmain/osdetect.cpp
+@@ -154,8 +154,8 @@ static void remove_nontext_regions(tesseract::Tesseract *tess, BLOCK_LIST *block
+   tesseract::TabVector_LIST h_lines;
+   int resolution;
+   if (kMinCredibleResolution > pixGetXRes(pix)) {
++    // A picture given as pixels has none, which is no fault of anybody who could read a message.
+     resolution = kMinCredibleResolution;
+-    tprintf("Warning. Invalid resolution %d dpi. Using %d instead.\n", pixGetXRes(pix), resolution);
+   } else {
+     resolution = pixGetXRes(pix);
+   }
+@@ -284,7 +284,6 @@ int os_detect_blobs(const std::vector<int> *allowed_scripts, BLOBNBOX_CLIST *blo
+ 
+   // If there are too few characters, skip this page entirely.
+   if (real_max < minCharactersToTry / 2) {
+-    tprintf("Too few characters. Skipping this page\n");
+     return 0;
+   }
+ 
+diff --git a/src/ccmain/pagesegmain.cpp b/src/ccmain/pagesegmain.cpp
+index acd6a5a..53a95a4 100644
+--- a/src/ccmain/pagesegmain.cpp
++++ b/src/ccmain/pagesegmain.cpp
+@@ -41,6 +41,7 @@
+ #include "imagefind.h"
+ #include "linefind.h"
+ #include "makerow.h"
++#include "strokewidth.h"
+ #include "tabvector.h"
+ #include "tesseractclass.h"
+ #include "tessvars.h"
+@@ -101,6 +102,8 @@ static Image RemoveEnclosingCircle(Image pixs) {
+ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract *osd_tess,
+                            OSResults *osr) {
+   ASSERT_HOST(pix_binary_ != nullptr);
++  // A page is read as English first. What is the same for each language that is tried after that is said once.
++  tells_of_diacritics = lang == "eng";
+   int width = pixGetWidth(pix_binary_);
+   int height = pixGetHeight(pix_binary_);
+   // Get page segmentation mode.
+diff --git a/src/ccmain/tessedit.cpp b/src/ccmain/tessedit.cpp
+index 701a78f..16538f2 100644
+--- a/src/ccmain/tessedit.cpp
++++ b/src/ccmain/tessedit.cpp
+@@ -315,6 +315,14 @@ int Tesseract::init_tesseract(const std::string &arg0, const std::string &textba
+     auto &lang_to_load = langs_to_load[lang_index];
+     if (!IsStrInList(lang_to_load, langs_not_to_load)) {
+       const char *lang_str = lang_to_load.c_str();
++      if (loaded_primary) {
++        // Data can ask for more that nobody has, such as Japanese for that of vertical text. It reads without, and says nothing.
++        FILE *data = fopen((datadir + lang_to_load + "." + kTrainedDataSuffix).c_str(), "rb");
++        if (data == nullptr) {
++          continue;
++        }
++        fclose(data);
++      }
+       Tesseract *tess_to_init;
+       if (!loaded_primary) {
+         tess_to_init = this;
+diff --git a/src/textord/strokewidth.cpp b/src/textord/strokewidth.cpp
+index e579eb2..b0576fd 100644
+--- a/src/textord/strokewidth.cpp
++++ b/src/textord/strokewidth.cpp
+@@ -38,6 +38,8 @@
+ 
+ namespace tesseract {
+ 
++thread_local bool tells_of_diacritics = true;
++
+ #ifndef GRAPHICS_DISABLED
+ static INT_VAR(textord_tabfind_show_strokewidths, 0, "Show stroke widths (ScrollView)");
+ #else
+@@ -378,7 +380,9 @@ void StrokeWidth::GradeBlobsIntoPartitions(PageSegMode pageseg_mode, const FCOOR
+   PartitionFindResult r = FindInitialPartitions(pageseg_mode, rerotation, true, block,
+                                                 diacritic_blobs, part_grid, big_parts, &skew);
+   if (r == PFR_NOISE) {
+-    tprintf("Detected %d diacritics\n", diacritic_blobs->length());
++    if (tells_of_diacritics) {
++      tprintf("Detected %d diacritics\n", diacritic_blobs->length());
++    }
+     // Noise was found, and removed.
+     Clear();
+     InsertBlobs(block);
+diff --git a/src/textord/strokewidth.h b/src/textord/strokewidth.h
+index cdab534..7af835b 100644
+--- a/src/textord/strokewidth.h
++++ b/src/textord/strokewidth.h
+@@ -30,6 +30,9 @@ class TO_BLOCK;
+ 
+ namespace tesseract {
+ 
++// Whether the layout made in this thread says how many diacritics it saw.
++extern thread_local bool tells_of_diacritics;
++
+ class ColPartition_LIST;
+ class TabFind;
+ class TextlineProjection;

@@ -18,11 +18,17 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   does on x86-64. There is no download for it: [CONTRIBUTING.md](CONTRIBUTING.md#set-up) says how to build it
 
 ### Changed
+- Scans in other languages are read in their language without being told, page by page. Before, every scan was read as English unless
+  `--ocr-language` named another, so a Russian or Japanese one came out as nonsense. The data for a language is downloaded the first time a page needs it,
+  3 to 16 MB for most, and without a connection a warning names the language. Such a page takes at least twice as long as before; English scans don't.
+  `--ocr-language eng` brings back the old way. The option's default is now `auto`, in the packages too
+  ([more](docs/usage.md#scans-in-other-languages))
 - Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
   `--old-tables`, and `old_tables` or `oldTables` in the packages, brings back the tables of 0.2. A later version will drop it
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
 ### Fixed
+- Scans in Japanese, Chinese and Thai no longer have a space after every word or character
 - Code in a font that joins signs, such as JetBrains Mono, Fira Code or Cascadia Code, keeps all its characters. Before, "!=" could read "=",
   and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
 - Python reports the directory name when given a folder instead of a document, before starting a parser process

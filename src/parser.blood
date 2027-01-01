@@ -399,6 +399,8 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         for p in pages {
             if PageDrawing.trouble(p.page_number) is .Some(why) { report.warnings.push(ParseWarning { page_number: .Some(p.page_number.to_u32()), message: "OCR left out the page, as $why" }) }
         }
+        if !config.quiet { for line in found_languages(outcomes) { std.sys.Stdio.eprintln("$LOG_PREFIX $line") } }
+        report.warnings.append_move(missing_language_warnings(outcomes))
         merge_ocr_results(mut pages, outcomes, config.ocr_failure_fatal, config.effective_emit_word_boxes())?
         report.warnings.append_move(doubtful_pages(pages, outcomes))
         document.read.pages = move pages

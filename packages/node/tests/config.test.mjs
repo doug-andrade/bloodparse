@@ -24,7 +24,7 @@ test("getConfig has the defaults and what was given", () => {
   const plain = new LiteParse().getConfig();
   assert.deepEqual(
     [plain.ocrLanguage, plain.ocrBackend, plain.dpi, plain.maxPages, plain.outputFormat, plain.imageMode],
-    ["eng", "tesseract", 150, 1000, "json", "placeholder"],
+    ["auto", "tesseract", 150, 1000, "json", "placeholder"],
   );
   assert.ok(plain.numWorkers >= 1);
   const cropBox = { top: 0.1, right: 0, bottom: 0, left: 0.5 };

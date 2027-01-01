@@ -11,6 +11,8 @@ namespace bloodparse;
 
 /// `PSM_AUTO`: find the blocks of text on the page, but not which way up it is.
 const PSM_AUTO: i32 = 3
+/// `PSM_OSD_ONLY`: find out only which script the text is in and which way up it is.
+const PSM_OSD_ONLY: i32 = 0
 /// `RIL_WORD`.
 const RIL_WORD: i32 = 3
 /// `RIL_TEXTLINE`.
@@ -38,6 +40,9 @@ pub shareable extern service Tesseract {
     /// that is less than that many pixels away from a piece. None is left out where `most_letters` could well be read in all.
     /// Added by scripts/tesseract_covered.patch.
     fn recognize_beside(t: TessH, monitor: u64, threads: i32, @ptr boxes: [[f32; 4]], count: i32, reach: f32, most_letters: i32) -> i32 = "TessBaseAPIRecognizeBesideText";
+    /// Which script the text is in, with the data `osd`. 0 if there is too little text to tell. The name stays Tesseract's, and is
+    /// there until `t` is closed.
+    fn detect_script(t: TessH, mut degrees: i32, mut sure_of_degrees: f32, mut name: std.ffi.CStr, mut sure: f32) -> i32 = "TessBaseAPIDetectOrientationScript";
     /// Forgets the picture and what was read, but not the data of the languages.
     fn clear(t: TessH) = "TessBaseAPIClear";
     /// Stands at the first word.

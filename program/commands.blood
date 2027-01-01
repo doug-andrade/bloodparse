@@ -33,8 +33,8 @@ struct ParseCommand {
     @cli.Command(default: "text") format: str = "text"
     /// Disable OCR: read only the text in the PDF
     no_ocr: bool
-    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu")
-    @cli.Command(default: "eng") ocr_language: str = "eng"
+    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu+eng"), or "auto" to find it on each page
+    @cli.Command(default: "auto") ocr_language: str = "auto"
     /// URL of an OCR server to read pages without usable text, instead of the built-in Tesseract
     ocr_server_url: Option<str>
     /// Extra header for OCR server requests, "Name: Value" (repeatable)
@@ -123,8 +123,8 @@ struct BatchParseCommand {
     @cli.Command(default: "text") format: str = "text"
     /// Disable OCR: read only the text in the PDF
     no_ocr: bool
-    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu")
-    @cli.Command(default: "eng") ocr_language: str = "eng"
+    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu+eng"), or "auto" to find it on each page
+    @cli.Command(default: "auto") ocr_language: str = "auto"
     /// URL of an OCR server to read pages without usable text, instead of the built-in Tesseract
     ocr_server_url: Option<str>
     /// Extra header for OCR server requests, "Name: Value" (repeatable)
@@ -247,8 +247,8 @@ struct McpCommand {
     @cli.Command(positional: true) folders: Vec<str>
     /// Disable OCR: read only the text in the PDF
     no_ocr: bool
-    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu")
-    @cli.Command(default: "eng") ocr_language: str = "eng"
+    /// OCR language (Tesseract format, e.g. "eng", "fra", "deu+eng"), or "auto" to find it on each page
+    @cli.Command(default: "auto") ocr_language: str = "auto"
     /// Stop a document that takes longer than this many seconds; 0 is no limit [default: 300, and 60 more for each page that OCR or a table model reads]
     timeout: Option<u64>
     /// Stop a document that needs more than this many MB of memory; 0 is no limit [default: 4096, or three quarters of the computer's memory if that is less]

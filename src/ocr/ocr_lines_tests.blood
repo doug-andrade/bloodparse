@@ -188,3 +188,19 @@ test "words that look right" {
     for w in ["r1ver", "rlvcr", "riVer", "%%"] { assert looks_right(to_chars(w)) == .Some(false) }
     for w in ["1984", "of"] { assert looks_right(to_chars(w)).is_none() }
 }
+
+/// The first item of a line of words 10 wide and high that begin `gap` behind each other.
+priv fn joined_with_gap(gap: f32, words: [str]) -> str needs { std.sys.Stdio } fails { ParseError } {
+    let items: Vec<OcrResult> = []
+    for w in words { items.push(word_of_line(w, 5.0 + items.len().to_f32() * (10.0 + gap), 10.0, 10.0, 10.0, .Some(0))) }
+    texts_after(items)?[0].clone()
+}
+
+test "there are no spaces inside Chinese, Japanese and Thai" {
+    provide { std.sys.Stdio.Null } {
+        assert joined_with_gap(3.0, ["料金", "を", "設定", "し", "た", "。"])? == "料金を設定した。"
+        assert joined_with_gap(2.0, ["平成", "20", "年", "PDF", "の", "説明"])? == "平成20年 PDF の説明"
+        assert joined_with_gap(1.0, ["ส", "ภา", "เม"])? == "สภาเม" && joined_with_gap(4.0, ["งาน", "โรง"])? == "งาน โรง"
+        assert joined_with_gap(2.0, ["한국어", "문서", "red"])? == "한국어 문서 red"
+    }
+}

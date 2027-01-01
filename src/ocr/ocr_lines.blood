@@ -56,7 +56,9 @@ priv fn TextItem.append_word(mut it: TextItem, word: TextItem) {
     if it.confidence is .Some(a) && word.confidence is .Some(b) {
         it.confidence = .Some(((a * own + b * more) / (own + more) * 1000.0).round() / 1000.0)
     }
-    it.text = "${it.text} ${word.text}"
+    let height = it.height.max(word.height)
+    let has_space = has_space_between(it.text, word.text, if height > 0.0 { (word.x - it.x - it.width) / height } else { 0.0 })
+    it.text = if has_space { "${it.text} ${word.text}" } else { "${it.text}${word.text}" }
     let top = it.y.min(word.y)
     let bottom = (it.y + it.height).max(word.y + word.height)
     it.width = word.x + word.width - it.x
@@ -66,3 +68,26 @@ priv fn TextItem.append_word(mut it: TextItem, word: TextItem) {
     it.ocr_faint = it.ocr_faint && word.ocr_faint
     it.words.append_cloned(word.words)
 }
+
+/// Up to this gap, in heights of the line, there is no space beside Thai letters or between a digit and a Chinese character.
+priv const SCRIPT_MAX_GAP: f32 = 0.3
+
+/// Whether there is a space between two words of a phrase that OCR gave one by one. Chinese, Japanese, Thai and a few other languages are
+/// written without spaces between words, but Tesseract gives their words, often of one character, like those of others.
+priv fn has_space_between(before: str, after: str, gap: f32) -> bool {
+    let (a, b) = (to_chars(before), to_chars(after))
+    if a.is_empty() || b.is_empty() { return true }
+    let (last, first) = (a[a.len() - 1], b[0])
+    let (east_before, east_after) = (is_chinese_or_kana(last), is_chinese_or_kana(first))
+    if east_before && east_after { return false }
+    let has_no_spaces = (is_unspaced_letter(last) && is_unspaced_letter(first)) || (east_before && is_ascii_digit(first)) || (east_after && is_ascii_digit(last))
+    !has_no_spaces || gap > SCRIPT_MAX_GAP
+}
+
+/// With their punctuation, but without Korean, which has spaces.
+priv fn is_chinese_or_kana(c: u32) -> bool {
+    (c >= 0x2E80 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF)
+}
+
+/// Thai, Lao, Burmese and Khmer.
+priv fn is_unspaced_letter(c: u32) -> bool { (c >= 0xE00 && c <= 0xEFF) || (c >= 0x1000 && c <= 0x109F) || (c >= 0x1780 && c <= 0x17FF) }
