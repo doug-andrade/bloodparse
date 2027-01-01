@@ -10,13 +10,13 @@ Most checks compare `./bp` with what LiteParse 2.26.0 gave, saved in `fixtures`,
 
 | Check | Compares | Saved in `fixtures/` |
 |:---|:---|:---|
-| `compare.py` | Text, JSON and Markdown, byte for byte. It and the other checks read with `--old-paragraphs` to compare Markdown and layout blocks with LiteParse's. It also compares the default way to cut paragraphs with ours, saved in `paragraphs`, and looks that no text is lost by it. `--with LITEPARSE [PDF...]` compares with a LiteParse build instead | `expected`, `shapes`, `markdown`, `paragraphs` |
+| `compare.py` | Text, JSON and Markdown, byte for byte. It and the other checks read with `--old-paragraphs` to compare Markdown and layout blocks with LiteParse's. It also compares the default way to cut paragraphs with ours, saved in `paragraphs`. `--with LITEPARSE [PDF...]` compares with a LiteParse build instead | `expected`, `shapes`, `markdown`, `paragraphs` |
 | `compare_items.py` | Every text item and page field before layout (`dump`, `dump --markdown`) | `items` |
 | `compare_layout.py` | The pages after layout (`dump --layout`) | `layout` |
 | `compare_signals.py` | What the Markdown text rules say of each page and line (`dump --signals`) | `signals` |
 | `compare_text_tables.py` | Tables without drawn lines (`dump --text-tables`) | `text_tables` |
 | `compare_ruled_tables.py` | Tables with drawn lines (`dump --ruled-tables`) | `ruled_tables` |
-| `compare_blocks.py` | Layout blocks (`--extract-blocks`), also with OCR and table models | `blocks` |
+| `compare_blocks.py` | Layout blocks (`--extract-blocks`), also with OCR and table models. The blocks of the default way to cut paragraphs must hold the same letters | `blocks` |
 | `compare_extras.py` | The opt-in extras, image files and metadata (`dump --metadata`) | `extras` |
 | `compare_screenshots.py` | Pictures of pages (`bp screenshot`, `dump --screenshots`), as digests | `screenshots` |
 | `compare_complexity.py` | Which pages need OCR and why (`is-complex`, `--complexity`) | `complexity` |

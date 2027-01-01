@@ -93,6 +93,18 @@ test "a tag or bookmark over a whole paragraph makes no title of it" {
     assert blocks_of_page(page, BlockOptions {})[0].block is .Heading { level: 2, .. }
 }
 
+test "a title over several lines that one tag names is one" {
+    let lines: Vec<ProjectedLine> = [body_line("Tip Income Not Reported on", 72.0, 88.0), body_line("Line 1a", 72.0, 100.0)]
+    for k in 0..3 { lines.push(body_line(FIRST_TALK[k], 72.0, 124.0 + 12.0 * k.to_f32())) }
+    for l in mut lines { l.mcid = .Some(8) }
+    lines[0].mcid = .Some(7)
+    lines[1].mcid = .Some(7)
+    let page = page_of(lines)
+    page.struct_nodes = [StructNode { role: "H4", mcids: [7], bbox: .None, alt_text: .None }]
+    let blocks = blocks_of_page(page, BlockOptions {})
+    assert blocks.len() == 2 && blocks[0].block is .Heading { level: 4, text } && text == "Tip Income Not Reported on Line 1a"
+}
+
 test "code, rules and blank lines stand between parts" {
     let blocks = new_blocks([body_line(FIRST_TALK[0], 72.0, 100.0), mono_line("let x = 1", 112.0), body_line(SECOND_TALK[0], 72.0, 124.0), body_line("-----", 72.0, 136.0), body_line(" ", 72.0, 148.0)])
     assert blocks.len() == 4 && blocks[1] == "other" && blocks[3] == "other"

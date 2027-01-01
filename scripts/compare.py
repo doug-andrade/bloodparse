@@ -3,8 +3,8 @@
 
 This and the other checks that compare Markdown or layout blocks with LiteParse's read with --old-paragraphs, as LiteParse
 cuts text into paragraphs, titles and lists in another way than ./bp does by default. That way is compared here too, with
-ours in fixtures/paragraphs, which has the PDFs where it differs. For all others it must give the same as --old-paragraphs,
-and for all, its layout blocks must hold the same text. To save those after looking at each: compare.py --save-paragraphs
+ours in fixtures/paragraphs, which has the PDFs where it differs. For all others it must give the same as --old-paragraphs.
+compare_blocks.py looks that no text is lost by it. To save those after looking at each: compare.py --save-paragraphs
 
 The PDFs in fixtures/shapes are read with the glyph shapes in fixtures/shapes/db, which scripts/dump_shapes.rs made; only
 their text and JSON are saved. fixtures/markdown has the Markdown of generated PDFs, those of the other checks included.
@@ -12,7 +12,7 @@ On a Mac, scripts/without_mac_fonts.sh has to run this, as the saved outputs are
 Where the output differs on purpose (DIFFERENCES.md), fixtures/fixed/markdown has the file that ./bp must match instead. To
 save those from ./bp, by the name of the PDF: compare.py --save-fixed NAME...
 To compare with a LiteParse build instead of the saved outputs, with the fonts of this system: compare.py --with LITEPARSE [PDF...]"""
-import difflib, json, os, pathlib, subprocess, sys
+import difflib, os, pathlib, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXED = ROOT / "fixtures/fixed/markdown"
@@ -30,14 +30,8 @@ for folder in ("markdown", "text_tables", "ruled_tables", "extras"):
     cases += [(pdf, ROOT / "fixtures/markdown", env, MARKDOWN) for pdf in sorted((ROOT / "fixtures" / folder).glob("*.pdf"))]
 
 
-def blocks_hold(pdf, *options):
-    """The places of the text items in the layout blocks of each page."""
-    run = subprocess.run([ROOT / "bp", "parse", pdf, "--no-ocr", "--quiet", "--format", "json", "--extract-blocks", *options], capture_output=True, env=env)
-    return [{i for block in page["blocks"] for i in block["text_item_indices"]} for page in json.loads(run.stdout)["pages"]]
-
-
 def check_paragraphs(pdf, old):
-    """Whether the default way gives what is saved, or else the same as LiteParse's way, `old`, and loses no text."""
+    """Whether the default way gives what is saved, or else the same as LiteParse's way, `old`."""
     saved = PARAGRAPHS / f"{pdf.stem}.md"
     run = subprocess.run([ROOT / "bp", "parse", pdf, "--no-ocr", "--quiet", "--format", "markdown"], capture_output=True, env=env)
     if save_paragraphs:
@@ -45,12 +39,11 @@ def check_paragraphs(pdf, old):
         else: saved.write_bytes(run.stdout)
     want = saved.read_bytes() if saved.exists() else old
     is_same = run.returncode == 0 and run.stdout == want
-    is_whole = blocks_hold(pdf) == blocks_hold(pdf, "--old-paragraphs")
-    print(f"{'ok  ' if is_same and is_whole else 'FAIL'} {pdf.stem}.md, paragraphs cut in our way{' (saved)' if saved.exists() else ''}{'' if is_whole else ': its blocks lack text'}")
+    print(f"{'ok  ' if is_same else 'FAIL'} {pdf.stem}.md, paragraphs cut in our way{' (saved)' if saved.exists() else ''}")
     if not is_same:
         a, b = (s.decode(errors="replace").splitlines() for s in (want, run.stdout))
         print("\n".join(list(difflib.unified_diff(a, b, "saved", "bp", n=0, lineterm=""))[:20]), run.stderr.decode(errors="replace")[-300:])
-    return is_same and is_whole
+    return is_same
 
 
 reference = None

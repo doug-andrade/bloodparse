@@ -176,6 +176,11 @@ priv fn has_nothing_between(lines: Vec<ProjectedLine>, from: u64, to: u64) -> bo
     true
 }
 
+/// Whether a line is in the same piece of tagged text as the one above, which the file names a title.
+priv fn is_in_title_tag(line: ProjectedLine, above: ProjectedLine, page: ParsedPage) -> bool {
+    line.mcid is .Some(m) && above.mcid == .Some(m) && struct_heading_level(line, page.struct_nodes).is_some()
+}
+
 /// The text lines `texts`, cut into parts.
 fn text_parts(lines: Vec<ProjectedLine>, texts: Vec<u64>, interruptions: Vec<Interruption>, page: ParsedPage, rules: PageRules, covered: Set<u64>, listed: Set<u64>) -> Vec<TextPart> {
     let shapes = shapes_of(lines, texts, page.page_width)
@@ -189,8 +194,8 @@ fn text_parts(lines: Vec<ProjectedLine>, texts: Vec<u64>, interruptions: Vec<Int
         let goes_on = is_next && !are_names_of_table(shapes, lines, texts, k, covered, interruptions) && (is_cut_title(shapes, lines, texts, k, rules.styles.body) || !starts_block(shapes, lines, texts, k))
         let level = finder.level_of(lines, i, if goes_on { .Some(texts[k - 1]) } else { .None }, page, rules, covered, interruptions)
         let marker = item_marker(lines[i], listed.contains(i))
-        // a bookmark says how far its title goes
-        if is_next && level is .Some(l) && l.is_later { goes_on = true }
+        // a bookmark says how far its title goes, and so does one tag over several lines
+        if is_next && level is .Some(l) && (l.is_later || is_in_title_tag(lines[i], lines[texts[k - 1]], page)) { goes_on = true }
         if marker is .Some(m) && (listed.contains(i) || is_sure_marker(m)) { goes_on = false }
         if goes_on {
             // what the file names a title is one as a whole
