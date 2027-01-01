@@ -228,11 +228,13 @@ priv fn first_word_of(text: str) -> str {
 /// Whether the lines at `starts` are those of texts side by side, and not names: half of them or more go on with a small letter in a
 /// column whose own text begins with a large one.
 priv fn is_text_beside_text(lines: Vec<Vec<PieceLine>>, goes_on: Vec<Vec<bool>>, starts: Vec<f32>, near: f32, items: Vec<TextItem>) -> bool {
+    // two may be a name of two lines beside two rows
+    if starts.len() < 3 { return false }
     let texts = (Vec.from_fn(lines.len()) { c => c }).filter { c =>
         !lines[c].is_empty() && !starts_small(text_of_pieces(lines[c][0], items)) && 2 * lines[c].count({ l => words_of(text_of_pieces(l, items)).len() > 1 }) > lines[c].len()
     }
     let on = starts[1..].to_vec().count { h => texts.any { c => (Vec.from_fn(lines[c].len()) { i => i }).any { i =>
-        i > 0 && !goes_on[c][i] && (lines[c][i].mid - h).abs() <= near && starts_small(text_of_pieces(lines[c][i], items))
+        i > 0 && !goes_on[c][i] && (lines[c][i].mid - h).abs() <= near && starts_small(text_of_pieces(lines[c][i], items)) && words_of(text_of_pieces(lines[c][i], items)).len() > 1
     } } }
     2 * on >= starts.len() - 1
 }
