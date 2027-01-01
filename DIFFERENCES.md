@@ -86,7 +86,9 @@ step of our own before that, for Markdown and `--extract-blocks`:
   `%` or `)` stays with its number.
 - The heading of each such table is read once more when all tables are found, also of those that LiteParse's rules found
   (`table_headings.blood`). Lines above the numbers that were left in a text become part of it, and a title in it a text.
-  No word is lost: a heading stays as it was where that isn't sure, or where a name would be cut or be over fewer columns. Lists of contents keep theirs.
+  No word is lost: a heading stays as it was where that isn't sure, or where a name would be cut or be over fewer columns.
+- A table of text, without numbers, gets the names above it too, and so does a list with pages, if each column has one. The names stand close above it,
+  with more than a space between them, so that no sentence, title of a part or head of the page is taken for names.
 - When a line has as many names as the table has columns, each gets one, also where they stand close. Where the names below
   repeat, as in "2024 | 2023 | 2024 | 2023", each name above is over one round of them.
 - Names over names that repeat, such as "2024" and "2023" each over "Home | Abroad | Total", are over their group also where they

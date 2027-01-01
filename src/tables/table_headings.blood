@@ -167,7 +167,7 @@ priv fn is_title_row(row: Vec<Cell>) -> bool {
 
 /// Where the columns of a table are, by its rows from `start` on. `.None` for one without numbers, or with a column that has
 /// no text at all.
-priv fn heading_place(mut page: HeadingPage, by_item: Map<u64, Vec<u64>>, rows: Vec<Vec<Cell>>, start: u64) -> Option<HeadingPlace> {
+priv fn heading_place(mut page: HeadingPage, by_item: Map<u64, Vec<u64>>, rows: Vec<Vec<Cell>>, start: u64, takes_text: bool = false) -> Option<HeadingPlace> {
     let n = rows[0].len()
     let reach: Vec<Option<(f32, f32)>> = Vec.filled(n, .None)
     let count = Vec.filled(n, 0u64)
@@ -193,7 +193,7 @@ priv fn heading_place(mut page: HeadingPage, by_item: Map<u64, Vec<u64>>, rows: 
         }
         if c > 0 && values > 0 && values * 2 >= count[c] { has_values = true }
     }
-    if !has_values || highs.is_empty() { return .None }
+    if (!has_values && !takes_text) || highs.is_empty() { return .None }
     // a column that is empty below is where its name is
     for r in 0..start {
         for c in 0..n {
@@ -860,8 +860,8 @@ pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move w
         let n = rows[0].len()
         if n < 2 || n > MOST_HEADING_COLUMNS || rows.len() < 2 || !(rows.all { r => r.len() == n }) { continue }
         rows = with_boxes(rows, page.text_items)
-        // the titles above parts of a list of contents are entries
-        if n <= 3 && has_page_numbers(rows, n - 1) { continue }
+        // the titles above parts of a list of contents are entries, and only a name for each column is none
+        let needs_all = n <= 3 && has_page_numbers(rows, n - 1)
         let start = first_body_row(rows)
         // a name that stands twice as one of its columns is empty
         if start > 0 && start < rows.len() {
@@ -872,7 +872,14 @@ pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move w
         // several rows that have a label and more are text above the numbers
         if (rows[..start].to_vec().count { r => !is_blank(r[0].text) && filled_count(row_texts(r)) > 1 }) > 2 { continue }
         if !state.spend(state.words.len() + tables.len()) { break }
-        let .Some(place) = heading_place(mut state, by_item, rows, start) else { continue }
+        let found = heading_place(mut state, by_item, rows, start)
+        if found.is_none() {
+            // the first row of a table of text may be a row like the others, below names that stand apart
+            needs_all = true
+            start = 0
+            found = heading_place(mut state, by_item, rows, 0, true)
+        }
+        let .Some(place) = found else { continue }
         let .Some(named) = old_heading(state.words, by_item, rows[..start].to_vec()) else { continue }
         let old: Set<u64> = Set.new()
         for cell in named { for w in cell.1 { old.insert(w) } }
@@ -882,7 +889,8 @@ pub fn with_headings(move blocks: Vec<PositionedBlock>, page: ParsedPage, move w
         let runs = heading_runs(mut state, place, lines, old)
         if state.looks > MOST_HEADING_LOOKS || has_same_rows(state.words, runs[rows_of_sizes(state.words, runs, n)..].to_vec()) { continue }
         runs.truncate(whole_texts(state.words, lines[..runs.len()].to_vec(), old, owners))
-        if runs.is_empty() { continue }
+        if needs_all { runs.truncate(names_apart(state.words, runs, place)) }
+        if runs.is_empty() || (needs_all && !has_all_names(state.words, runs, n)) { continue }
         // rows such as "Parameters 7B 16B" are the first of the body
         let sizes = if title.is_empty() { rows_of_sizes(state.words, runs, n) } else { 0 }
         let first_rows = Vec.from_fn(sizes) { i => row_of_runs(state.words, runs[sizes - 1 - i], n) }
@@ -1004,6 +1012,34 @@ priv fn row_of_runs(words: Vec<PageWord>, line: Vec<NameRun>, n: u64) -> Vec<Cel
 /// Whether the lines are rows of a table and no names: a column has the same text in two that follow each other.
 priv fn has_same_rows(words: Vec<PageWord>, lines: Vec<Vec<NameRun>>) -> bool {
     (Vec.from_fn(lines.len()) { i => i }).any { i => i > 0 && lines[i].any { r => lines[i - 1].any { o => o.from == r.from && o.to == r.to && text_of_words(words, o.words) == text_of_words(words, r.words) } } }
+}
+
+/// How many of the lines of names, from below, stand close to the table and to each other, with more than a space between the names of
+/// two columns. Else they are a sentence, a title or the head of the page.
+priv fn names_apart(words: Vec<PageWord>, lines: Vec<Vec<NameRun>>, place: HeadingPlace) -> u64 {
+    let (high, next) = (place.high, place.top)
+    let first = words.fold(std.f32.INFINITY) { a, w => a.min(w.bottom) }
+    let bottoms = lines.map { l => l.fold(-std.f32.INFINITY) { a, r => a.max(r.box.bottom) } }
+    let tops = lines.map { l => l.fold(std.f32.INFINITY) { a, r => a.min(r.box.top) } }
+    let count = lines.len()
+    for i in 0..lines.len() {
+        let most = if tops[i] < first { 0.8 } else if i == 0 { 2.5 } else if has_all_names(words, lines[..i].to_vec(), place.cols.len()) { 0.6 } else { 1.8 }
+        let is_close = lines[i].any { a => lines[i].any { b => a.to < b.from && b.box.left - a.box.right < 1.2 * high } }
+        if next - bottoms[i] > most * high || is_close {
+            count = i
+            break
+        }
+        next = tops[i]
+    }
+    if count < 2 || (place.across.any { r => r.at >= bottoms[0] - 0.5 * high && r.at <= place.top + 0.5 * high }) { return count }
+    // with no drawn line below them, whole lines, or many right above the table, are more rows of a list, such as one of people
+    let is_whole = lines[0].len() >= place.cols.len() && lines[1].len() >= place.cols.len()
+    if is_whole || (count > 2 && place.top - bottoms[0] <= 0.6 * high) { 0 } else { count }
+}
+
+/// Whether each column has a name of its own that is no number.
+priv fn has_all_names(words: Vec<PageWord>, lines: Vec<Vec<NameRun>>, n: u64) -> bool {
+    (Vec.from_fn(n) { c => c }).all { c => lines.any { l => l.any { r => r.from == c && r.to == c && is_cell_text(words, r.words) } } }
 }
 
 /// Whether the lowest line stands apart below a whole line of names, over less than half of the columns: it is a row of the table.
