@@ -505,7 +505,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         // what is left after that, by the space between columns, on parts of the page that may have any
         let left: Vec<NumberPage> = []
         for k in 0..parts.len() { if open[k] { left.push(parts[k].clone()) } }
-        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) }
+        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) && !has_running_column(t) }
         give_way(mut found, all)
         let taken: Set<u64> = Set.new()
         for t in found { for w in t.words { taken.insert(w) } }
