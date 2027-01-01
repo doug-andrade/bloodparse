@@ -83,6 +83,26 @@ test "words go from a text into the heading below it, and none is lost" {
     assert text_without("Repaid Due", "paid").is_none()
     assert text_without("**Paid Due**", "Due").is_none()
     assert text_without("Paid", "").is_none()
+    // a word that was parted by a hyphen, its end first
+    assert text_without("Sound slow response", "${REST_OF_WORD}sponse", true) == .Some("Sound slow re")
+    assert text_without("Sound slow re", "slow re-", true) == .Some("Sound")
+    assert text_without("Sound slow response", "slow re-", true) == .Some("Sound sponse")
+    assert text_without("Sound slow response", "slow re-").is_none()
+    assert text_without("Sound slow response", "${REST_OF_WORD}slow", true).is_none()
+}
+
+test "a name whose word is parted between two lines stands over its column" {
+    let lines = [
+        pieces_line(100.0, [("Sound", 300.0)])
+        pieces_line(112.0, [("Hours a day", 72.0), ("slow re-", 296.0)])
+        pieces_line(124.0, [("sponse", 300.0)])
+        pieces_line(142.0, [("8", 72.0), ("90", 310.0)])
+        pieces_line(156.0, [("6", 72.0), ("92", 310.0)])
+        pieces_line(170.0, [("4", 72.0), ("95", 310.0)])
+        pieces_line(184.0, [("3", 72.0), ("97", 310.0)])
+    ]
+    let read = read_page(lines, [])
+    assert read[read.len() - 1][..2].to_vec() == ["Hours a day | Sound slow re-sponse", "8 | 90"]
 }
 
 test "a title and a text that runs past the table are no heading" {
@@ -118,6 +138,49 @@ test "the parts of a list of contents are no heading" {
     let table = PositionedBlock { block: .Table { header: .Some(rows[0].clone()), rows: rows[1..].to_vec() }, bbox: .Some(Rect { x: 72.0, y: 114.0, width: 340.0, height: 40.0 }) }
     let kept = with_headings([table], page_of(lines.to_vec()), page_words(lines.to_vec(), 612.0))
     assert kept[0].block is .Table { header: .Some(h), .. } && row_of_texts(h) == ["Section 5.1", "Engagement", "7"]
+}
+
+/// The first row of a table of these cells, whose first line is at height 114, below the line `above` at height `y`.
+priv fn named_by(y: f32, above: [(str, f32)], cells: [[str; 3]], xs: [f32]) -> Vec<str> { named_below([pieces_line(y, above)], cells, xs) }
+
+priv fn named_below(above: Vec<ProjectedLine>, cells: [[str; 3]], xs: [f32]) -> Vec<str> {
+    // the head of the page
+    let lines = [pieces_line(30.0, [("Part 15", 72.0), ("Rules of 2023", 420.0)])].to_vec()
+    lines.append_cloned(above)
+    let rows: Vec<Vec<Cell>> = []
+    for r in 0..cells.len() {
+        let own = cells_row(cells[r])
+        for c in 0..xs.len() {
+            own[c].text_item_indices = [(r + 1) * 14 * 10 + 1000 + c]
+            own[c].bbox = .Some(Rect { x: xs[c], y: 114.0 + r.to_f32() * 14.0, width: 40.0, height: 10.0 })
+        }
+        rows.push(own)
+        lines.push(pieces_line(114.0 + r.to_f32() * 14.0, Vec.from_fn(xs.len()) { c => (cells[r][c].clone(), xs[c]) }))
+    }
+    let table = PositionedBlock { block: .Table { header: .Some(rows[0].clone()), rows: rows[1..].to_vec() }, bbox: .Some(Rect { x: 72.0, y: 114.0, width: 340.0, height: 14.0 * cells.len().to_f32() }) }
+    let kept = with_headings([table], page_of(lines.clone()), page_words(lines, 612.0))
+    row_of_texts((plain_rows(kept[kept.len() - 1].block) ?? [[]])[0])
+}
+
+test "names above a table of text are its heading, and so are those of a list with pages" {
+    let sorts = [["Alaska", "Brown bear", "Open"], ["Oregon", "Black bear", "Closed"], ["Maine", "Moose", "Open"]]
+    assert named_by(98.0, [("State", 72.0), ("Animal", 200.0), ("Season", 330.0)], sorts, [72.0, 200.0, 330.0]) == ["State", "Animal", "Season"]
+    let pages = [["15.1", "Scope", "7"], ["15.3", "Terms", "9"], ["15.5", "Fees", "12"]]
+    assert named_by(98.0, [("Section", 72.0), ("Subject", 200.0), ("Page", 330.0)], pages, [72.0, 200.0, 330.0]) == ["Section", "Subject", "Page"]
+}
+
+test "a sentence, too few names and the head of the page are no names of a table of text" {
+    let sorts = [["Alaska", "Brown bear", "Open"], ["Oregon", "Black bear", "Closed"], ["Maine", "Moose", "Open"]]
+    let first = ["Alaska", "Brown bear", "Open"]
+    assert named_by(98.0, [("You may hunt these in the", 72.0), ("states below, if you have", 202.0), ("a permit", 332.0)], sorts, [72.0, 200.0, 330.0]) == first
+    assert named_by(98.0, [("State", 72.0), ("Season", 330.0)], sorts, [72.0, 200.0, 330.0]) == first
+    assert named_by(60.0, [("State", 72.0), ("Animal", 200.0), ("Season", 330.0)], sorts, [72.0, 200.0, 330.0]) == first
+    // more rows of a list
+    let more = [pieces_line(86.0, [("Texas", 72.0), ("Coyote", 200.0), ("Open", 330.0)]), pieces_line(100.0, [("Utah", 72.0), ("Elk", 200.0), ("Closed", 330.0)])]
+    assert named_below(more.to_vec(), sorts, [72.0, 200.0, 330.0]) == first
+    // entries of an index with their pages
+    let entries = [pieces_line(86.0, [("Aliens 22", 72.0), ("Credits 25", 200.0)]), pieces_line(100.0, [("Annuities 12", 72.0), ("Crops 12", 200.0), ("Tips", 330.0)])]
+    assert named_below(entries.to_vec(), sorts, [72.0, 200.0, 330.0]) == first
 }
 
 test "a heading that asks for too much work stays as it was" {

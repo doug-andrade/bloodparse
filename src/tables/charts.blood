@@ -1,0 +1,452 @@
+/// Finds drawn charts by the numbers along an axis. Their numbers and names stay together as lines of text, and make neither tables nor
+/// titles. LiteParse has no such step.
+namespace bloodparse;
+
+/// A chart has at least this many numbers along an axis.
+const LEAST_TICKS: u64 = 3
+/// How far a grid line or a mark may be from the middle of its number, in heights of it. The lines of a table are between its rows.
+const MOST_TICK_SHIFT: f32 = 0.35
+/// How far from its number it may start, in heights of it.
+const MOST_TICK_GAP: f32 = 3.0
+/// Names in a chart are narrower than this, in heights of their letters.
+const MOST_NAME_WIDTH: f32 = 20.0
+/// This many names with one value each are a list, such as of bars.
+const LEAST_BARS: u64 = 6
+/// How many lines of names and explanations can stand below a chart.
+const MOST_LINES_BELOW: u64 = 6
+/// A page with more runs of even numbers has no charts to read, such as a long list. Each run takes a look at a part of the page.
+const MOST_TICK_RUNS: u64 = 2_000
+/// So many rows of a chart tell whether it is a table.
+const MOST_VALUE_ROWS: u64 = 40
+/// So many names tell it too.
+const MOST_CHART_NAMES: u64 = 300
+
+/// A number that may stand at an axis. `at` is its middle along the axis, and `near` and `far` are its edges across it.
+@derive(Copy)
+priv struct Tick { value: f64, at: f32, near: f32, far: f32, high: f32, word: u64 }
+
+/// The edge that numbers below each other share: the far one, the near one or the middle.
+priv fn Tick.edge(t: Tick, side: u64) -> f32 { if side == 0 { t.far } else if side == 1 { t.near } else { (t.near + t.far) / 2.0 } }
+
+/// Numbers in even steps with a line or mark at each, and the box that these lines are in.
+priv struct ChartAxis { ticks: Vec<Tick>, pitch: f32, is_down: bool, x: f32, right: f32, top: f32, bottom: f32 }
+
+/// The numbers on the page that stand alone, by their places down the page or across it.
+priv fn lone_ticks(rows: Vec<Vec<PagePiece>>, words: Vec<PageWord>, is_down: bool) -> Vec<Tick> {
+    let out: Vec<Tick> = []
+    for row in rows { for p in row {
+        if p.words.len() != 1 { continue }
+        let w: view PageWord = words[p.words[0]]
+        let .Some(value) = axis_number(w.text.replace("−", "-").replace("–", "-")) else { continue }
+        let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
+        let high = (w.bottom - w.top).max(1.0)
+        out.push(if is_down { Tick { value, at: y, near: w.x, far: w.right, high, word: p.words[0] } } else { Tick { value, at: x, near: w.top, far: w.bottom, high, word: p.words[0] } })
+    } }
+    out
+}
+
+/// Whether `c` goes on after `a` and `b`: by the same step at about the same distance, or as many times larger at the same distance.
+priv fn is_next_tick(a: Tick, b: Tick, c: Tick) -> bool {
+    let (step, next) = (b.value - a.value, c.value - b.value)
+    let (pitch, after) = (b.at - a.at, c.at - b.at)
+    if (next - step).abs() <= 0.001 * step.abs() { return after > 0.7 * pitch && after < 1.45 * pitch }
+    (after - pitch).abs() <= 0.06 * pitch + 0.5 && a.value > 0.0 && b.value > 0.0 && c.value > 0.0 && (c.value * a.value - b.value * b.value).abs() <= 0.001 * b.value * b.value
+}
+
+/// The runs of numbers that go on by equal steps at equal distances, with one edge or the middle in common. Those down the page fall.
+priv fn even_runs(ticks: Vec<Tick>, is_down: bool) -> Vec<Vec<Tick>> {
+    let out: Vec<Vec<Tick>> = []
+    for side in 0u64..3 {
+        let all = ticks.clone()
+        all.sort_by { a, b => total_cmp(a.edge(side), b.edge(side)) }
+        let from: u64 = 0
+        for k in 1..=all.len() {
+            if k < all.len() && all[k].edge(side) - all[k - 1].edge(side) <= 0.15 * all[k].high { continue }
+            let own = all[from..k].to_vec()
+            from = k
+            own.sort_by { a, b => total_cmp(a.at, b.at) }
+            let start: u64 = 0
+            while start + LEAST_TICKS <= own.len() {
+                let (step, pitch) = (own[start + 1].value - own[start].value, own[start + 1].at - own[start].at)
+                let end = start + 1
+                while end + 1 < own.len() && is_next_tick(own[end - 1], own[end], own[end + 1]) { end += 1 }
+                let is_even = end - start + 1 >= LEAST_TICKS && pitch > 1.15 * own[start].high && (if is_down { step < 0.0 } else { step > 0.0 })
+                if is_even { out.push(own[start..end + 1].to_vec()) }
+                start = if is_even { end } else { start + 1 }
+            }
+        }
+    }
+    out
+}
+
+/// The lines drawn on the page as they are, by where they are across their length.
+priv struct ChartLines { flat: Vec<Rule>, upright: Vec<Rule> }
+
+/// Those of the sorted `rules` from `low` to `high`.
+priv fn rules_between(rules: Vec<Rule>, low: f32, high: f32) -> [Rule] {
+    let all = rules.view_of()
+    let from = all.partition_point { r => r.at < low }
+    all[from..std.num.max(from, all.partition_point { r => r.at <= high })]
+}
+
+/// The rows of a page whose middle is from `low` to `high`.
+priv fn chart_rows(rows: Vec<Vec<PagePiece>>, low: f32, high: f32) -> [Vec<PagePiece>] {
+    let all = rows.view_of()
+    let from = all.partition_point { r => r[0].top + r[0].bottom < 2.0 * low }
+    all[from..std.num.max(from, all.partition_point { r => r[0].top + r[0].bottom <= 2.0 * high })]
+}
+
+/// The chart that the numbers `ticks` are an axis of, if most of them have a line or a mark at their middle. It ends where
+/// one of the axes `below` it has its numbers. It stands on the side of the numbers with most marks, or on the other one, if there are
+/// any, if `is_turned`.
+priv fn axis_of(ticks: Vec<Tick>, is_down: bool, below: Vec<Vec<Tick>>, drawn: ChartLines, graphics: Vec<GraphicPrimitive>, is_turned: bool) -> Option<ChartAxis> {
+    let along: view Vec<Rule> = if is_down { drawn.flat } else { drawn.upright }
+    let high = ticks[0].high
+    let pitch = ticks[1].at - ticks[0].at
+    let (low, top, marked) = (std.f32.INFINITY, -std.f32.INFINITY, 0u64)
+    // how many marks stand on each side of the numbers
+    let (ahead, behind) = (0u64, 0u64)
+    for t in ticks {
+        let has_mark = false
+        for r in rules_between(along, t.at - MOST_TICK_SHIFT * high, t.at + MOST_TICK_SHIFT * high) {
+            let (after, before) = (r.from - t.far, t.near - r.to)
+            if !(after > -0.5 * high && after < MOST_TICK_GAP * high) && !(before > -0.5 * high && before < MOST_TICK_GAP * high) { continue }
+            has_mark = true
+            if before > -0.5 * high && before < MOST_TICK_GAP * high { ahead += 1 } else { behind += 1 }
+            low = low.min(r.from)
+            top = top.max(r.to)
+        }
+        if has_mark { marked += 1 }
+    }
+    if is_turned && (ahead == 0 || behind == 0) { return .None }
+    let is_after = (behind > ahead) != is_turned
+    if marked < LEAST_TICKS || marked * 10 < ticks.len() * 6 { return .None }
+    let (first, last) = (ticks[0].at, ticks[ticks.len() - 1].at)
+    let (from, to) = (first - 1.2 * pitch, last + 1.2 * pitch)
+    // how far it can go
+    let (roof, floor) = (from, to)
+    // a box around the chart starts left of its marks
+    let (left, end) = if !is_down { (from, to) } else if is_after { (low - 2.0, std.f32.INFINITY) } else { (-std.f32.INFINITY, top + 2.0) }
+    if is_down {
+        for b in below { if b[0].near > last && b[0].at < top && b[b.len() - 1].at > low { floor = floor.min(b[0].near + 0.3 * high) } }
+    } else {
+        roof = if is_after { ticks[0].near } else { -std.f32.INFINITY }
+        floor = if is_after { std.f32.INFINITY } else { ticks[0].far }
+    }
+    let a = if is_down { ChartAxis { ticks: ticks.clone(), pitch, is_down, x: low, right: top, top: first, bottom: last } } else { ChartAxis { ticks: ticks.clone(), pitch, is_down, x: first, right: last, top: low, bottom: top } }
+    // the lines that touch these belong to the chart too
+    let grown = true
+    while grown {
+        grown = false
+        for is_flat in [true, false] {
+            let (least, most) = if is_flat { (a.top - 2.0, a.bottom + 2.0) } else { (a.x - 2.0, a.right + 2.0) }
+            for r in rules_between(if is_flat { drawn.flat } else { drawn.upright }, least, most) {
+                let (x, right, y, bottom) = if is_flat { (r.from, r.to, r.at, r.at) } else { (r.at, r.at, r.from, r.to) }
+                if y < roof || bottom > floor || x < left || right > end { continue }
+                if x > a.right + 2.0 || right < a.x - 2.0 || y > a.bottom + 2.0 || bottom < a.top - 2.0 { continue }
+                if x >= a.x && right <= a.right && y >= a.top && bottom <= a.bottom { continue }
+                a = a.around(x, right, y, bottom)
+                grown = true
+            }
+        }
+    }
+    // marks alone don't show how far the chart goes, but its lines and bars do
+    let is_narrow = a.right - a.x < 4.0 * high
+    while is_down && is_narrow {
+        let next: Option<Rect> = .None
+        let gap = if a.right - a.x < 4.0 * high { 4.0 * high } else { high }
+        for g in graphics {
+            let b = g.bbox()
+            if b.y < roof || b.y + b.height > floor || b.x > a.right + gap || b.x + b.width <= a.right + 0.1 || b.x < a.x - 2.0 { continue }
+            if next is .Some(n) && n.x + n.width >= b.x + b.width { continue }
+            next = .Some(b)
+        }
+        let .Some(b) = next else { break }
+        a = a.around(a.x, b.x + b.width, b.y, b.y + b.height)
+    }
+    if a.right - a.x < 4.0 * high || a.bottom - a.top < 3.0 * high { return .None }
+    .Some(a)
+}
+
+priv fn ChartAxis.around(a: ChartAxis, x: f32, right: f32, top: f32, bottom: f32) -> ChartAxis {
+    ChartAxis { ticks: a.ticks.clone(), pitch: a.pitch, is_down: a.is_down, x: a.x.min(x), right: a.right.max(right), top: a.top.min(top), bottom: a.bottom.max(bottom) }
+}
+
+/// Whether a piece of text starts a caption or a note, or is a part of running text.
+priv fn is_text_of_page(p: PagePiece, wide: f32) -> bool {
+    let words = words_of(p.text)
+    if words.is_empty() { return false }
+    let first = std.text.ascii_lower_str(words[0])
+    if first.starts_with("fig") || first.starts_with("source") || first.starts_with("note") || first.starts_with("table") || first.starts_with("chart") { return true }
+    words.len() > 9 && (p.right - p.x > 0.6 * wide || p.right - p.x > MOST_NAME_WIDTH * (p.bottom - p.top))
+}
+
+/// Whether two texts stand in one column: they share an edge or their middle.
+priv fn is_in_column(a: PagePiece, b: PagePiece, near: f32) -> bool {
+    (a.x - b.x).abs() < near || (a.right - b.right).abs() < near || (a.x + a.right - b.x - b.right).abs() < 2.0 * near
+}
+
+/// Whether most of the numbers, one below the other, are the first column of a table: a name and a value stand behind the line of each.
+priv fn has_names_behind(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    let high = a.ticks[0].high
+    let count = a.ticks.count { t => (chart_rows(rows, t.at - high, t.at + high).any { row =>
+        let own = row.filter { p => p.x > t.far }
+        !own.is_empty() && ((row[0].top + row[0].bottom) / 2.0 - t.at).abs() <= MOST_TICK_SHIFT * high && own[0].x > a.right && own[0].x < a.right + MOST_TICK_GAP * high
+            && !own[0].is_value && axis_number(own[0].text).is_none() && own.any { p => p.is_value }
+    }) }
+    count >= LEAST_TICKS && 10 * count >= 6 * a.ticks.len()
+}
+
+/// Whether names repeat right below numbers such as years, as "Men" and "Women" below each. Below the numbers of a chart are names of their own.
+priv fn has_names_below_each(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    let (high, far) = (a.ticks[0].high, a.ticks[0].far)
+    for row in chart_rows(rows, far, far + 3.0 * high) {
+        if row[0].top < far - 0.5 * high { continue }
+        let names = a.ticks.map { t => std.text.join(row.filter({ p => ((p.x + p.right) / 2.0 - t.at).abs() < 0.5 * a.pitch }).map({ p => p.text.clone() }), " ") }
+        return words_of(names[0]).len() > 1 && (words_of(names[0]).all { w => axis_number(w).is_none() }) && names.all { n => n == names[0] }
+    }
+    false
+}
+
+/// Whether the rows below numbers such as years have values in the same columns: two or more behind a name, or three or more without one.
+/// In a chart values stand where they fall. Short words such as "Yes" count too in rows with a name below the numbers.
+priv fn has_rows_of_values(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    let high = a.ticks[0].high
+    for with_words in [false, true] {
+        let found: Vec<(Vec<PagePiece>, u64)> = []
+        let wide = if with_words { 0.5 * a.pitch } else { high }
+        for row in chart_rows(rows, a.top, a.bottom) {
+            if with_words && row[0].top < a.ticks[0].far { continue }
+            let own = row.filter { p => (if with_words { words_of(p.text).len() < 3 } else { p.is_value }) && p.x > a.x - wide && p.right < a.right + wide }
+            // the name itself
+            if with_words && !own.is_empty() && own[0].x <= row[0].x { own = own[1..].to_vec() }
+            if own.len() < 2 { continue }
+            let is_named = row.any { p => p.right < own[0].x && axis_number(p.text).is_none() && !p.is_value }
+            if is_named || (own.len() > 2 && !with_words) { found.push((own, if is_named { 2 } else { 3 })) }
+            if found.len() == MOST_VALUE_ROWS { break }
+        }
+        for (row, least) in found {
+            let alike: u64 = 0
+            for (other, more) in found { if row.count({ p => other.any { q => is_in_column(p, q, 0.3 * high) } }) >= std.num.max(least, more) { alike += 1 } }
+            if alike >= LEAST_TICKS && 3 * alike >= 2 * found.len() { return true }
+        }
+    }
+    false
+}
+
+/// Whether a line runs below three rows or more that have a name on the left and a text below one of the numbers, as in a table. The
+/// lines of a chart begin behind its names.
+priv fn has_lines_under_names(a: ChartAxis, rows: Vec<Vec<PagePiece>>, segs: RuleSegments) -> bool {
+    let left = a.ticks[0].at - 0.5 * a.pitch
+    let across = segs.raw_hs.filter { r => r.at > a.top && r.at < a.bottom && r.to > a.ticks[a.ticks.len() - 1].at && r.from < left }
+    if across.len() < LEAST_TICKS { return false }
+    (chart_rows(rows, a.top, a.bottom).to_vec().count { row =>
+        let (name, high) = (row[0].clone(), row[0].bottom - row[0].top)
+        name.right < left && axis_number(name.text).is_none() && name.top > a.top && name.bottom < a.bottom
+            && (row[1..].to_vec().any { p => a.ticks.any { t => ((p.x + p.right) / 2.0 - t.at).abs() < 0.5 * high } })
+            && across.any { r => r.from < name.x && r.at > name.top && r.at < name.bottom + 1.5 * high }
+    }) >= LEAST_TICKS
+}
+
+/// Whether names stand below each other in the chart or right below it, each with values beside it.
+priv fn has_table_rows(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    if if a.is_down { has_names_behind(a, rows) } else { has_names_below_each(a, rows) || has_rows_of_values(a, rows) } { return true }
+    let high = a.ticks[0].high
+    let names: Vec<(f32, f32, u64)> = []
+    for row in chart_rows(rows, a.top - 2.0 * high, a.bottom + 9.0 * high) {
+        if names.len() > MOST_CHART_NAMES { break }
+        let inside = row.filter { p => p.x > a.x && p.right < a.right && p.top > a.top - high && p.bottom < a.bottom + 8.0 * high }
+        // the chart's own numbers and names may stand before them
+        for at in 0..inside.len() {
+            if axis_number(inside[at].text).is_some() { continue }
+            let end = at + 1
+            while end < inside.len() && (inside[end].is_value || is_ascii_digit(first_char(inside[end].text))) { end += 1 }
+            if end - at > 1 { names.push((inside[at].x, inside[at].right, end - at - 1)) }
+        }
+    }
+    for n in names {
+        let below = names.filter { m => (m.0 - n.0).abs() < 0.3 * high }
+        if (below.count { m => m.2 > 1 }) > 3 || (below.count { m => m.2 > 2 }) > 2 { return true }
+        // bars that each have a name and a value read well as a table
+        if below.len() >= LEAST_BARS || (names.count { m => (m.1 - n.1).abs() < 0.3 * high }) >= LEAST_BARS { return true }
+    }
+    false
+}
+
+/// The words of a chart: those in its box, the numbers along its axis, the names right below and beside it, and values right above.
+priv fn words_of_chart(mut a: ChartAxis, rows: Vec<Vec<PagePiece>>, segs: RuleSegments) -> Option<Set<u64>> {
+    let own: Set<u64> = Set.new()
+    for t in a.ticks { own.insert(t.word) }
+    let high = a.ticks[0].high
+    let wide = a.right - a.x
+    let sentences: u64 = 0
+    // a caption or text that the lines of the chart run into ends it
+    let (above, below) = (if a.is_down { a.ticks[0].at } else { a.top }, if a.is_down { a.ticks[a.ticks.len() - 1].at } else { a.ticks[0].far })
+    for row in chart_rows(rows, a.top - 3.0 * high, a.bottom + 3.0 * high) { for p in row {
+        if p.right < a.x || p.x > a.right || p.bottom < a.top || p.top > a.bottom || !is_text_of_page(p, wide) { continue }
+        if p.top > below { a.bottom = a.bottom.min(p.top - 0.5 * high) } else if p.bottom < above { a.top = a.top.max(p.bottom) }
+    } }
+    // a table that stands in the chart or below it has names with values beside them, below each other
+    if (!a.is_down && has_lines_under_names(a, rows, segs)) || has_table_rows(a, rows) { return .None }
+    for row in chart_rows(rows, a.top - 3.0 * high, a.bottom + 3.0 * high) { for p in row {
+        let (x, y) = ((p.x + p.right) / 2.0, (p.top + p.bottom) / 2.0)
+        if y < a.top - 1.5 * high || y > a.bottom + 0.5 * high { continue }
+        let is_in = x > a.x && x < a.right
+        let is_beside = !a.is_down && p.x < a.x && p.right > a.x - 3.0 * high && p.right < a.x + high && y > a.top
+        if !is_in && !is_beside { continue }
+        // above it only the values of bars
+        if y < a.top && !(words_of(p.text).all { w => axis_number(w).is_some() }) { continue }
+        if is_text_of_page(p, wide) { sentences += 1 }
+        for w in p.words { own.insert(w) }
+    } }
+    if sentences > 2 { return .None }
+    // the numbers of an axis below are the first line there
+    let (reach, lines) = if a.is_down || a.ticks[0].far < a.bottom { (a.bottom, 0u64) } else { (a.ticks[0].far, 1u64) }
+    for row in chart_rows(rows, a.bottom, a.bottom + 25.0 * high) {
+        let near = row.filter { p => p.right > a.x - 3.0 * high && p.x < a.right + 3.0 * high && !(p.words.all { w => own.contains(w) }) }
+        if near.is_empty() { continue }
+        let y = (near[0].top + near[0].bottom) / 2.0
+        if y <= a.bottom + 0.5 * high { continue }
+        if lines == MOST_LINES_BELOW || near[0].top > reach + (if lines == 0 { 2.5 } else { 1.3 }) * high { break }
+        // a table starts with a line across
+        if (segs.raw_hs.any { r => r.at > (if lines == 0 { reach + 1.0 } else { reach - 0.5 * high }) && r.at < y && r.to - r.from > 0.5 * wide && r.from < a.right && r.to > a.x }) { break }
+        if (near.any { p => p.x < a.x - 4.0 * high || p.right > a.right + 4.0 * high || p.bottom - p.top > 1.6 * high || is_text_of_page(p, wide) }) { break }
+        for p in near { for w in p.words { own.insert(w) } }
+        reach = near.fold(reach) { m, p => m.max(p.bottom) }
+        lines += 1
+    }
+    .Some(own)
+}
+
+priv fn shares(a: Set<u64>, b: Set<u64>) -> bool {
+    for w in a.items_view() { if b.contains(w) { return true } }
+    false
+}
+
+/// The charts of a page, as lines of text. Those that share words or lie over each other are one.
+pub fn charts_of(words: Vec<PageWord>, segs: RuleSegments, graphics: Vec<GraphicPrimitive>) -> Vec<NumberTable> {
+    if segs.raw_hs.len() + segs.raw_vs.len() < LEAST_TICKS { return [] }
+    let rows = page_rows(words, Vec.from_fn(words.len()) { i => i })
+    // `chart_rows` needs their first pieces in order
+    rows.sort_by { a, b => total_cmp(a[0].top + a[0].bottom, b[0].top + b[0].bottom) }
+    // the box, the words and the axes of each
+    let found: Vec<(Rect, Set<u64>, Vec<Vec<u64>>)> = []
+    let across = even_runs(lone_ticks(rows, words, false), false)
+    let down = even_runs(lone_ticks(rows, words, true), true)
+    if down.len() + across.len() > MOST_TICK_RUNS { return [] }
+    let drawn = ChartLines { flat: segs.raw_hs.clone(), upright: segs.raw_vs.clone() }
+    drawn.flat.sort_by { a, b => total_cmp(a.at, b.at) }
+    drawn.upright.sort_by { a, b => total_cmp(a.at, b.at) }
+    for is_down in [true, false] {
+        let runs: view Vec<Vec<Tick>> = if is_down { down } else { across }
+        for run in runs {
+            let read: Option<(ChartAxis, Set<u64>)> = .None
+            for is_turned in [false, true] {
+                let .Some(a) = axis_of(run, is_down, across, drawn, graphics, is_turned) else { continue }
+                let .Some(own) = words_of_chart(mut a, rows, segs) else { continue }
+                read = .Some((a, own))
+                break
+            }
+            let .Some((a, own)) = read else { continue }
+            let box = Rect { x: a.x, y: a.top, width: a.right - a.x, height: a.bottom - a.top }
+            let axes: Vec<Vec<u64>> = [a.ticks.map { t => t.word }]
+            let apart: Vec<(Rect, Set<u64>, Vec<Vec<u64>>)> = []
+            for (b, others, more) in move found {
+                let meets = b.x < box.x + box.width && box.x < b.x + b.width && b.y < box.y + box.height && box.y < b.y + b.height
+                if !meets && !shares(others, own) {
+                    apart.push((b, others, more))
+                    continue
+                }
+                for w in others.items_view() { own.insert(w) }
+                axes.append_cloned(more)
+                let all: Option<Rect> = .Some(box)
+                Rect.extend(mut all, b)
+                box = all ?? box
+            }
+            apart.push((box, own, axes))
+            found = apart
+        }
+    }
+    found.map { c => chart_block(c.0, c.1, c.2, words) }
+}
+
+/// Writes the values in a chart to `lines`: those over each name below the chart behind that name, or all on a line, from the left. What
+/// is left of the rows is given back.
+priv fn values_by_name(box: Rect, rows: Vec<Vec<PagePiece>>, mut lines: Vec<str>) -> Vec<Vec<PagePiece>> {
+    let is_value = rows.map { row => row.map { p => p.top < box.y + box.height && words_of(p.text).all { w => axis_number(w).is_some() } } }
+    let values: Vec<PagePiece> = []
+    for r in 0..rows.len() { for k in 0..rows[r].len() { if is_value[r][k] { values.push(rows[r][k].clone()) } } }
+    if values.len() < 3 { return rows.clone() }
+    values.sort_by { a, b => total_cmp(a.x + a.right, b.x + b.right) }
+    // parts of one bar from the top
+    let from: u64 = 0
+    for k in 1..=values.len() {
+        if k < values.len() && (values[k].x + values[k].right - values[k - 1].x - values[k - 1].right) / 2.0 < 0.3 * (values[k].bottom - values[k].top) { continue }
+        let bar = values[from..k].to_vec()
+        bar.sort_by { a, b => total_cmp(a.top, b.top) }
+        for i in from..k { values[i] = bar[i - from].clone() }
+        from = k
+    }
+    let named: Option<u64> = .None
+    for r in 0..rows.len() {
+        if rows[r][0].top < box.y + box.height - 1.0 { continue }
+        if rows[r].len() > 1 && (rows[r].all { p => axis_number(p.text).is_none() }) { named = .Some(r) }
+        break
+    }
+    if named is .Some(r) {
+        let names: view Vec<PagePiece> = rows[r]
+        let of_name: Vec<Vec<str>> = Vec.filled(names.len(), [])
+        for v in values {
+            let best: u64 = 0
+            for k in 1..names.len() { if (names[k].x + names[k].right - v.x - v.right).abs() < (names[best].x + names[best].right - v.x - v.right).abs() { best = k } }
+            of_name[best].push(v.text.clone())
+        }
+        // the values of some bars may be drawn as shapes
+        if (of_name.count { l => !l.is_empty() }) * 4 >= 3 * names.len() {
+            for k in 0..names.len() { lines.push(if of_name[k].is_empty() { names[k].text.clone() } else { "${names[k].text}: ${std.text.join(of_name[k], " ")}" }) }
+        } else { named = .None }
+    }
+    if named.is_none() { lines.push(std.text.join(values.map { v => v.text.clone() }, " ")) }
+    let out: Vec<Vec<PagePiece>> = []
+    for r in 0..rows.len() {
+        if named is .Some(n) && n == r { continue }
+        let left: Vec<PagePiece> = []
+        for k in 0..rows[r].len() { if !is_value[r][k] { left.push(rows[r][k].clone()) } }
+        if !left.is_empty() { out.push(left) }
+    }
+    out
+}
+
+/// The text of a chart: the numbers of each axis on a line of their own, and the other words as they stand below each other.
+priv fn chart_block(box: Rect, own: Set<u64>, axes: Vec<Vec<u64>>, words: Vec<PageWord>) -> NumberTable {
+    let order = Vec.from_fn(words.len()) { i => i }.filter { w => own.contains(w) }
+    let lines: Vec<str> = []
+    let on_axis: Set<u64> = Set.new()
+    // where the axes down the page start
+    let heights: Vec<f32> = []
+    // the same axis may be found by each edge of its numbers, and not always all of it
+    let by_length = axes.clone()
+    by_length.sort_by { a, b => b.len().cmp(a.len()) }
+    for a in by_length {
+        let new = a.filter { w => !on_axis.contains(w) }
+        for w in new { on_axis.insert(w) }
+        if new.is_empty() { continue }
+        lines.push(std.text.join(new.map { w => words[w].text.clone() }, " "))
+        if new.len() > 1 && (words[new[0]].top - words[new[1]].top).abs() > 1.0 { heights.push(words[new[0]].top) }
+    }
+    let rest = page_rows(words, order.filter { w => !on_axis.contains(w) })
+    // charts below each other have names of their own
+    if !heights.is_empty() && (heights.all { y => (y - heights[0]).abs() < 3.0 }) { rest = values_by_name(box, rest, mut lines) }
+    for row in rest { lines.push(std.text.join(row.map { p => p.text.clone() }, " ")) }
+    let all: Option<Rect> = .Some(box)
+    let items: Set<u64> = Set.new()
+    for w in order {
+        Rect.extend(mut all, Rect { x: words[w].x, y: words[w].top, width: words[w].right - words[w].x, height: words[w].bottom - words[w].top })
+        if words[w].item is .Some(i) { items.insert(i) }
+    }
+    let used: Vec<u64> = []
+    for i in items.items_view() { used.push(i) }
+    used.sort()
+    let bbox = all ?? box
+    NumberTable { block: PositionedBlock { block: .GridFallback { lines }, bbox: .Some(bbox), text_item_indices: used }, top: bbox.y, words: order, items }
+}

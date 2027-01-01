@@ -122,6 +122,14 @@ test "a lone number at the foot stays, a column of them in the gutter goes" {
     assert column.is_empty()
 }
 
+test "the numbers of a chart in the middle of the page stay, those of lines go" {
+    for (numbers, stays) in [(["2", "5", "21", "71"], true), (["40", "30", "20", "10"], true), (["5", "10", "15", "20"], false), (["1", "2", "3", "5"], false)] {
+        let items = flat(form_lines(Vec.from_fn(4) { i => item_at(numbers[i], 310.0, 100.0 + 20.0 * i.to_f32(), 8.0, 10.0) }, 10.0, 10.0, 612.0, 792.0, true))
+        clean_projected_items(mut items, 612.0, 792.0)
+        assert items.is_empty() != stays
+    }
+}
+
 test "numbers in the middle of the page don't make the page number a line number" {
     // ticks of a chart in line, and numbers spread over the gutter
     for x in [(310f32, 310f32), (299f32, 321f32)] {

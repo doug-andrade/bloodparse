@@ -78,6 +78,25 @@ priv fn mark_gutter_numbers(mut items: Vec<ProjectedTextItem>, page_width: f32, 
     }
 }
 
+/// Whether the `likely` numbers go up by the same step most of the time, as those of lines do. LiteParse doesn't ask, and drops the
+/// numbers of a chart or table in the middle of the page.
+priv fn count_lines(items: Vec<ProjectedTextItem>, likely: Vec<bool>) -> bool {
+    let all: Vec<(f32, i64)> = []
+    for i in 0..items.len() {
+        if !likely[i] { continue }
+        let text = trim_both(items[i].item.text).to_owned().replace("O", "0")
+        let number: Option<i64> = try std.num.parse_i64(text)
+        if number is .Some(v) { all.push((items[i].item.y, v)) }
+    }
+    all.sort_by { a, b => total_cmp(a.0, b.0) }
+    let steps: Vec<i64> = []
+    for k in 1..all.len() { steps.push(all[k].1 - all[k - 1].1) }
+    // OCR may read the same number again and again, as LiteParse's tests have it
+    if (steps.all { s => s == 0 }) { return true }
+    for s in steps { if s > 0 && (steps.count { t => t == s }) * 2 >= steps.len() { return true } }
+    false
+}
+
 /// Drops the gutter's numbers once the text is laid out, but for those on a line with content.
 priv fn clean_projected_items(mut items: Vec<ProjectedTextItem>, page_width: f32, page_height: f32) {
     if !(items.any { p => p.is_margin_line_number || is_gutter_number_candidate(p, page_width) }) { return }
@@ -90,6 +109,7 @@ priv fn clean_projected_items(mut items: Vec<ProjectedTextItem>, page_width: f32
         if margin { let _ = rows.insert(row_of(p)) }
         likely.push(margin)
     }
+    if rows.len() >= MIN_GUTTER_ROWS && !count_lines(items, likely) { return }
     let keep: Vec<bool> = []
     for i in 0..items.len() {
         keep.push(!likely[i] || (rows.len() < MIN_GUTTER_ROWS && !items[i].is_margin_line_number)

@@ -24,6 +24,9 @@ const MULTILINE_DROP_FACTOR: f32 = 1.8
 const LINE_MAX_THICKNESS: f32 = 2.0
 /// The part of a word or item that a strikethrough has to cover.
 const STRIKE_MIN_COVER: f32 = 0.6
+/// The part of a line that the texts at its height have to cover, so that it strikes them through. The grid lines and axes of a chart
+/// go on far beyond the few numbers that they cross.
+const STRIKE_LINE_COVERED: f32 = 0.3
 
 priv fn covers_middle(r: RectF, x: f32, y: f32, w: f32, h: f32) -> bool {
     let (cx, cy) = (x + w / 2.0, y + h / 2.0)
@@ -266,6 +269,8 @@ pub fn assign_text_decorations(mut items: Vec<TextItem>, graphics: [GraphicPrimi
     let near = sweep_bands(move strike_bands)
     for l in from_top(move strikes) {
         move_to(mut near, l.y)
+        let on = near.here.filter { b => b.x < l.x1 && b.x + b.width > l.x0 }
+        if on.is_empty() || covered_length(on, l) < (l.x1 - l.x0) * STRIKE_LINE_COVERED { continue }
         for k in 0..near.here.len() {
             // the usual answer on a crowded row, so it comes first
             if near.here[k].x >= l.x1 || near.here[k].x + near.here[k].width <= l.x0 { continue }
@@ -279,6 +284,23 @@ pub fn assign_text_decorations(mut items: Vec<TextItem>, graphics: [GraphicPrimi
         underline_items(mut items, mut styles, near.here, l)
     }
     for i in 0..items.len() { split_by_style(mut items[i], mut styles[i]) }
+}
+
+/// How much of the line `l` is above, in or below the texts `on`.
+priv fn covered_length(on: [Band], l: TextLine) -> f32 {
+    // in the order of the items, as rounding makes the sum below depend on it
+    let all = on.to_vec()
+    all.sort_by { a, b => a.item.cmp(b.item) }
+    let spans: Vec<(f32, f32)> = []
+    for b in all { spans.push((b.x.max(l.x0), (b.x + b.width).min(l.x1))) }
+    spans.sort_by { a, b => total_cmp(a.0, b.0) }
+    let covered: f32 = 0.0
+    let reach = std.f32.NEG_INFINITY
+    for s in spans {
+        covered += (s.1 - s.0.max(reach)).max(0.0)
+        reach = reach.max(s.1)
+    }
+    covered
 }
 
 /// Strikes through what the line `l`, which is at the height of `b`, crosses of an item.
@@ -304,19 +326,7 @@ priv fn underline_items(mut items: Vec<TextItem>, mut styles: Vec<ItemStyles>, n
         if near[k].x >= l.x1 || near[k].x + near[k].width <= l.x0 { continue }
         if l.visible || near[k].white { on.push(near[k]) }
     }
-    if on.is_empty() { return }
-    // in the order of the items, as rounding makes the sum below depend on it
-    on.sort_by { a, b => a.item.cmp(b.item) }
-    let spans: Vec<(f32, f32)> = []
-    for b in on { spans.push((b.x.max(l.x0), (b.x + b.width).min(l.x1))) }
-    spans.sort_by { a, b => total_cmp(a.0, b.0) }
-    let covered: f32 = 0.0
-    let reach = std.f32.NEG_INFINITY
-    for s in spans {
-        covered += (s.1 - s.0.max(reach)).max(0.0)
-        reach = reach.max(s.1)
-    }
-    if covered < len * 0.7 { return }
+    if on.is_empty() || covered_length(on, l) < len * 0.7 { return }
     for b in on {
         let i = b.item
         let whole = overlap(b.x, b.width, l) >= b.width * 0.5

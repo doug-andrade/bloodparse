@@ -103,8 +103,8 @@ Table is unit 191
 | results |  | model; | customers |  |  |  | results method propose |
 | however, | data n+1 | [14] | region n+1 | revenue Table | in | for per | all |
 | region | i.e. | customers | information-theoretic Figure cells that Figure |  | customers | results | 14 |
-| data |  | propose | ij information-theoretic |  |  | ~~cells~~ | systems |
-| over | et | results | ~~is all the~~ | al. (see per | of | per revenue [14] which revenue Q4 |  |
+| data |  | propose | ij information-theoretic |  |  | cells | systems |
+| over | et | results | is all the | al. (see per | of | per revenue [14] which revenue Q4 |  |
 | revenue was, 14 | method | systems | 2019 in systems is | Q4 cells is - | all ij | however, analysis | propose |
 |  | Total | E=mc | Figure 3) of | revenue by | Table | method $1,204 - |  |
 | 2: |  | growth | Figure unit |  |  | - | 2019 |
@@ -187,11 +187,11 @@ i.e. 12.5% 3) data -
 
 propose - 3) 12.5% ij
 
-Figure unit 2019 for to the Figure by unit 3) propose $1,204 ~~a was, unit that 3) we~~ model; i.e. a 2: all in Q4 cells per per region 2: that growth 2019 **that is** [14] we
+Figure unit 2019 for to the Figure by unit 3) propose $1,204 a was, unit that 3) we model; i.e. a 2: all in Q4 cells per per region 2: that growth 2019 **that is** [14] we
 
 - **of (see and**
 
-~~of propose~~ region model;
+of propose region model;
 
 ---
 

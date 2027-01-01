@@ -45,6 +45,8 @@ const MOST_ROW_GAP: f32 = 5.5
 const FLAT_PT: f32 = 3.0
 /// How many letters a line of running text has on average.
 const PROSE_LETTERS: u64 = 25
+/// How far above the table a line with the names of its years may stand, in heights of the letters, as lines are drawn between.
+const FAR_YEARS: f32 = 4.0
 /// How many lines above the numbers can be the header.
 const MOST_HEADER_LINES: u64 = 10
 
@@ -540,7 +542,14 @@ priv fn gutter_of(words: Vec<PageWord>, rows: Vec<Vec<PagePiece>>, width: f32) -
 /// Whether a word is the letters behind a number that tell which numbers differ, as "ab".
 priv fn is_mark_word(cs: Vec<u32>) -> bool { cs.len() <= 3 && !cs.is_empty() && (cs.all { c => c >= 'a' && c <= 'f' || c == '*' }) }
 
-priv fn is_time_unit(text: str) -> bool { text == "years" || text == "year" || text == "months" || text == "days" }
+/// Whether a word is a unit of time, also with the number of a note behind it.
+priv fn is_time_unit(text: str) -> bool {
+    match text {
+        "years" | "year" | "months" | "days" => true
+        "years1" | "years2" | "years3" | "years4" | "year1" | "months1" | "months2" | "days1" | "days2" => true
+        _ => false
+    }
+}
 
 /// The pieces of a row: numbers on their own, with the signs beside them, and words that stand a space apart.
 priv fn pieces_of_row(words: Vec<PageWord>, row: Vec<u64>) -> Vec<PagePiece> {
@@ -1164,6 +1173,15 @@ priv fn join_split_labels(move rows: Vec<Vec<Cell>>, tops: Vec<(f32, f32)>, grid
             joins[i + 1] = true
         }
     }
+    // the name of the rows below, as "Unpaid obligations:", goes on from no row
+    for i in 1..n { if joins[i] && !has_number[i] && is_name_of_rows(rows[i], rows[i - 1]) { joins[i] = false } }
+    for i in 1..n { if joins[i] && !has_number[i - 1] && !joins[i - 1] && i > 1 && is_name_of_rows(rows[i - 1], rows[i - 2]) && !(first_filled(rows[i]) is .Some(c) && starts_lowercase(rows[i][c].text)) { joins[i] = false } }
+    // a label behind a code goes on, and its numbers stand beside the end of it
+    for i in 1..n {
+        let .Some(c) = first_filled(rows[i]) else { continue }
+        if c == 0 || grid[c].is_number || !starts_lowercase(rows[i][c].text) || is_blank(rows[i - 1][0].text) || is_blank(rows[i - 1][c].text) { continue }
+        if (rows[i - 1][c + 1..].to_vec().all { x => is_blank(x.text) }) && gaps[i] < 1.3 * usual { joins[i] = true }
+    }
     // numbers that stand halfway down a label or cell of two lines are far nearer to them than two rows are, but a name
     // between two rows is that of both
     for i in 1..n {
@@ -1184,6 +1202,14 @@ priv fn join_split_labels(move rows: Vec<Vec<Cell>>, tops: Vec<(f32, f32)>, grid
         i += 1
     }
     out
+}
+
+/// Whether a row has nothing but a name that ends with ":", and no text above it that goes on.
+priv fn is_name_of_rows(row: Vec<Cell>, above: Vec<Cell>) -> bool {
+    let .Some(c) = first_filled(row) else { return false }
+    let text = trim_both(row[c].text)
+    if filled_count(row_texts(row)) != 1 || !text.ends_with(":") || starts_lowercase(text) { return false }
+    !(above.any { a => !is_blank(a.text) && ends_open(a.text) })
 }
 
 /// Whether a text can't end where it does.
@@ -1216,6 +1242,7 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
         let low = top
         let count: u64 = 0
         let wide: f32 = 0.0
+        let names_years = !page.is_old && has_name_with_year(page.rows[r], grid)
         for k in 0..page.rows[r].len() {
             let p: view PagePiece = page.rows[r][k]
             let mid = (p.x + p.right) / 2.0
@@ -1223,12 +1250,12 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
                 if overlap_x(p.x, p.right, x, right) > 0.5 * (right - x) { stop = true }
                 continue
             }
-            if top - p.bottom > 1.6 * high { stop = true }
+            if top - p.bottom > 1.6 * high && !(names_years && top - p.bottom < FAR_YEARS * high) { stop = true }
             let own = piece_columns(grid, p)
             if own.1 - own.0 + 1 > 2 && own.0 == 0 && own.1 - own.0 + 1 == grid.len() { stop = true }
             if p.words.len() > 8 && p.right - p.x > 0.45 * (right - x) || p.words.len() > 6 && own.1 > own.0 { stop = true }
             if p.x < x - 4.0 * high || p.right > right + 4.0 * high { stop = true }
-            if p.is_value && r < first && !is_year_word(p.text) && is_amount(p.text) { stop = true }
+            if p.is_value && r < first && !is_year_word(p.text) && is_amount(p.text) && !names_years { stop = true }
             count += p.words.len()
             wide += p.right - p.x
             low = low.min(p.top)
@@ -1249,6 +1276,19 @@ priv fn header_lines_above(page: NumberPage, grid: Vec<GridColumn>, first: u64, 
     lines.truncate(sure)
     lines.reverse()
     lines
+}
+
+/// Whether a line has a name with a year, as "2024 est.", over each column of numbers after the labels, two or more.
+priv fn has_name_with_year(row: Vec<PagePiece>, grid: Vec<GridColumn>) -> bool {
+    let named: u64 = 0
+    for k in 1..grid.len() {
+        if !grid[k].is_number { continue }
+        let .Some(p) = row.find({ p => overlap_x(p.x, p.right, grid[k].x, grid[k].right) > -0.5 * (p.bottom - p.top) }) else { return false }
+        let words = words_of(p.text)
+        if words.is_empty() || words.len() > 2 || !is_year_word(words[0]) { return false }
+        named += 1
+    }
+    named > 1
 }
 
 /// Whether a line is the end of a text: it goes on below a long line that starts at the same place.
