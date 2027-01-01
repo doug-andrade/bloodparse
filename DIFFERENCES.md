@@ -155,6 +155,8 @@ A second round, for Markdown and `--extract-blocks`:
   the same sum. So a table that was cut in pieces is one again, and a cell of several lines is one cell. It stays as found
   where the new reading would lose text, take in a text beside the table, or part what drawn lines hold together.
 - **Charts** whose axis was read as a table, such as "80% | 60% | 40%" below each other, are written as lines of text.
+- **The grid lines of a chart** no longer strike through the numbers and names that they cross (`decorations.blood`, `strike` in JSON
+  too). A line strikes through text only if the texts at its height cover at least 30% of it.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
   the layout blocks, cells are plain text still.
 - **Yearly reports** with a link to their contents on every page aren't taken for a table of contents.
