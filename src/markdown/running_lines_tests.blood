@@ -249,6 +249,9 @@ test "titles that count something else than pages stay" {
     assert heads([211, 212, 213, 214], "Report") == 1
     assert heads([11, 12, 73, 14], "Report") == 1
     assert heads([2, 2, 2, 3], "Chapter") == 1
+    // pages taken out of a longer document, and only its odd ones
+    for word in ["Manual", "Operations Manual", "Página |", "Seite"] { assert heads([3, 17, 42, 88], word) == 1 && heads([1, 4, 5, 9], word) == 1 }
+    for word in ["Operations Manual", "Página |", "Seite"] { assert heads([1, 3, 5, 7], word) == 1 }
 }
 
 /// A page with text turned in its margin, which layout stacks above the rest: every level line comes `down` lower.

@@ -99,7 +99,7 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
     let out: std.BTreeSet<str> = std.BTreeSet.new()
     if pages.len() < HEADER_FOOTER_MIN_PAGES { return out }
     let seen: std.BTreeMap<str, Repeats> = std.BTreeMap.new()
-    let numbered: std.BTreeMap<str, Vec<(u64, u64)>> = std.BTreeMap.new()
+    let numbered: std.BTreeMap<str, Vec<u64>> = std.BTreeMap.new()
     for page in pages {
         for line in page.projected_lines {
             let at_top = is_in_header_band(line, page)
@@ -114,9 +114,9 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
                 if r.last != .Some(page.page_number) { r.pages += 1 }
                 r.last = .Some(page.page_number)
                 r.is_chrome = r.is_chrome || is_chrome
-                if !is_chrome && only_number(line.text) is .Some(n) {
+                if !is_chrome && band == "h" && number_of_title(line.text) is .Some(n) {
                     let numbers = numbered.get_cloned(key) ?? []
-                    numbers.push((page.page_number, n))
+                    numbers.push(n)
                     numbered.insert(key.clone(), numbers)
                 }
                 seen.insert(key, r)
@@ -140,37 +140,23 @@ pub fn compute_header_footer_set(pages: Vec<ParsedPage>) -> std.BTreeSet<str> {
     out
 }
 
-/// The number in a text that has letters and one number, such as "Step 3".
-priv fn only_number(text: str) -> Option<u64> {
-    let (found, in_number) = (false, false)
-    let (value, letters) = (0u64, 0u64)
-    for c in text.chars() {
-        let is_digit = is_ascii_digit(c)
-        if is_digit {
-            if found && !in_number || value > 99999 { return .None }
-            found = true
-            value = value * 10 + (c - '0').to_u64()
-        } else if is_alphabetic(c) { letters += 1 }
-        in_number = is_digit
-    }
-    if found && letters > 0 { .Some(value) } else { .None }
+/// The number in a text of one word and a number, such as "Step 3".
+priv fn number_of_title(text: str) -> Option<u64> {
+    let words = lower_text(trim_both(text).to_owned()).split(" ")
+    if words.len() != 2 || !(to_chars(words[0]).all { c => is_alphabetic(c) }) || (PAGE_WORDS.any { w => w == words[0] }) { return .None }
+    if !is_digits(words[1]) || words[1].len() > 4 { return .None }
+    let value: u64 = 0
+    for c in words[1].chars() { value = value * 10 + (c - '0').to_u64() }
+    .Some(value)
 }
 
-/// Whether a line that repeats but for its number, given with the page of each, counts something else than pages: "Step 1",
-/// "Step 3" and "Step 5" at the top of pages 1 to 3 are titles. LiteParse drops them.
-priv fn is_count_of_titles(numbers: Vec<(u64, u64)>) -> bool {
-    let sorted = numbers.map { n => n.1 }
-    sorted.sort()
-    for i in 1..sorted.len() { if sorted[i] == sorted[i - 1] { return false } }
-    // a page number stays as far ahead of the page
-    let ahead = numbers.map { n => n.1.to_i64() - n.0.to_i64() }
-    ahead.sort()
-    let same: u64 = 1
-    for i in 1..ahead.len() {
-        same = if ahead[i] == ahead[i - 1] { same + 1 } else { 1 }
-        if same * 2 > ahead.len() { return false }
-    }
-    ahead.len() > 1
+/// Whether the numbers of titles, in the order of the pages, go up evenly by two or more from the start: "Step 1", "Step 3"
+/// and "Step 5" on pages 1 to 3 are titles. LiteParse drops them. Uneven gaps are those of pages taken out of a longer document.
+priv fn is_count_of_titles(numbers: Vec<u64>) -> bool {
+    if numbers.len() < 2 || numbers[0] > 3 || numbers[1] < numbers[0] + 2 { return false }
+    let step = numbers[1] - numbers[0]
+    for i in 1..numbers.len() { if numbers[i] != numbers[i - 1] + step { return false } }
+    true
 }
 
 priv fn is_in_header_band(line: ProjectedLine, page: ParsedPage) -> bool { shown_box(line, page).y <= page.page_height * HEADER_BAND_FRACTION }

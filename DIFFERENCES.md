@@ -246,7 +246,8 @@ JSON, Markdown and `--extract-blocks` unless one is named:
   page with the same line there, or words that only running lines have, such as "Page 4 of 9", "©", or an address alone. A volume
   with pages also goes on the first page. More than two numbers alone in one band belong to a chart or a calendar, and stay.
 - **Titles that count,** such as "Step 1", "Step 3" and "Step 5" at the top of pages 1 to 3, stay (Markdown, layout blocks). LiteParse
-  takes them for one running line with the number of the page.
+  takes them for one running line with the number of the page. It has to be one word and a number that goes up evenly by two or more.
+  "Step 1" to "Step 4" on pages 1 to 4 can't be told from page numbers, and are still dropped.
 - **On pages with text turned in the margin** running lines are looked for where the page shows them (Markdown, layout blocks). Layout
   stacks such text above the rest, which moves all other lines down, and LiteParse then takes text from the middle for the foot of the
   page, and misses the real one. Nearly all pages of the Code of Federal Regulations and the Federal Register are like that.
