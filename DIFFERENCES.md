@@ -361,6 +361,12 @@ JSON, Markdown and `--extract-blocks` unless one is named:
   spot half a line high and as wide, or on a stretch of any one color that is three times as wide as the line is high while
   most lines have ink. The hidden text goes then even if OCR finds nothing. Not noticed: single short words under white or
   light grey, and a few wrong words. With `--no-ocr` nothing looks at the picture, so covered text is printed, as in LiteParse.
+- **Scans are read in their own language** (`find_language.blood`), where LiteParse reads every scan as English unless told otherwise. This
+  holds for the built-in Tesseract and only without `--ocr-language`. English scans come out the same, but a poor one can take longer, as its script is looked for too unless enough
+  common English words came out. A page counts as another language with Latin letters if its common words
+  say so clearly, and as another script if Tesseract, unsure of its English reading, sees one and is surer of its reading there.
+  There are no spaces between Chinese, Japanese and Thai words, which Tesseract gives one by one, also with `--ocr-language`.
+  Beside 200 letters or more of English text in the PDF, pictures are read as English, as before.
 - **Columns that these cuts still tear** are read as the page draws them, line after line, where at least three lines of prose
   were drawn in a row and text from beside them came in between (`stream_order.blood`). A label or two aren't enough, and few short
   lines need more of it. Text in a figure or a drawn table, from OCR, or set sideways has no say. A drawn table stays whole when

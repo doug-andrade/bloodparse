@@ -66,7 +66,7 @@ test "batches of an Office file read directly" {
                 let kept = KeptDocument {}
                 let pages: Vec<str> = []
                 let markdown: Vec<str> = []
-                while session.next_batch_kept(.None, mut kept)? is .Some(b) {
+                while session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)? is .Some(b) {
                     assert b.start_page.to_u64() == pages.len() + 1 && b.result.total_pages == 2
                     for p in b.result.pages { pages.push(std.json.encode(p)) }
                     markdown.push(b.result.markdown.clone())

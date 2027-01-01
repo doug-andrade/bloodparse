@@ -1,0 +1,425 @@
+/// This port's.
+namespace bloodparse;
+
+const IN_GERMAN: str = "Die Gemeinde hat in der Sitzung vom Montag beschlossen, dass die Arbeiten an der Schule im Mai beginnen und nicht wie geplant im Herbst. Für die Kosten ist ein Betrag von der Stadt zu erwarten, der auch für das neue Dach reicht."
+const IN_ENGLISH: str = "The council has decided at the meeting on Monday that the work at the school will begin in May and not in the autumn as it was planned. For the costs there is an amount from the city, which will also be enough for the new roof."
+const IN_RUSSIAN: str = "Совет решил на заседании в понедельник, что работы в школе начнутся в мае, а не осенью, как это было запланировано. На расходы есть сумма от города, которой хватит и на новую крышу, и на все остальное для учеников."
+const IN_BULGARIAN: str = "Съветът реши на заседанието в понеделник, че работата в училището ще започне през май, а не през есента, както беше планирано. За разходите има сума от града, която ще стигне и за новия покрив, и за всичко останало за учениците."
+/// What the engine makes of Cyrillic letters when it takes them for English.
+const AS_LATIN: str = "Coset pewnn Ha 3acenannn BNOHENENbHNK yTo paGotbl WKONe HayHyTCA mae OCeHbiO KaK 6binO 3annaHnpoBaHO pacxonbl ectb"
+
+/// What an engine reads of a picture with one language, and how sure it is.
+priv struct Speech { language: str, text: str, sure: f32 }
+
+/// Reads what `speeches` has for the language, or has no data for it. `script` is empty where the data for that is missing, and
+/// followed by "perhaps" or "hardly" if the engine isn't sure, and by "surely" if it is very sure.
+/// `asked` gets the languages in the order they are asked for. The shade of the picture says which speeches are for it: those at
+/// that place and after it, up to one in English.
+layer OcrEngine.Speaking(move speeches: Vec<Speech>, move script: str, asked: std.sync.Channel<str>): OcrEngine {
+    fn replaces_good_text() -> bool { false }
+    fn finds_languages() -> bool { true }
+    fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
+        let _ = asked.send(options.language.clone())
+        for i in image.data[0].to_u64()..speeches.len() {
+            if speeches[i].language == options.language { return words_of_speech(speeches[i].text, speeches[i].sure) }
+            if speeches[i].language == "eng" { break }
+        }
+        fail OcrFailure { message: "no ${options.language}" }
+    }
+    fn script_of(_image: OcrPixels, _options: OcrOptions, mut _kept: OcrKept) -> Option<FoundScript> fails { OcrFailure } {
+        let _ = asked.send("osd")
+        if script.is_empty() { fail OcrFailure { message: "no osd" } }
+        let parts = script.split(" ")
+        .Some(FoundScript { name: parts[0].clone(), sure_of_turn: if script.ends_with(" surely") { 12.0 } else if script.ends_with(" perhaps") { 2.0 } else if script.ends_with(" hardly") { 0.3 } else { 9.0 } })
+    }
+}
+
+/// Ten words in a line.
+priv fn words_of_speech(text: str, sure: f32) -> Vec<OcrResult> {
+    let out: Vec<OcrResult> = []
+    let i: u64 = 0
+    for w in text.split(" ") {
+        let (x, y) = ((i % 10 * 60).to_f32(), (i / 10 * 20).to_f32())
+        out.push(OcrResult { text: w.clone(), bbox: [x, y, x + 50.0, y + 12.0], confidence: sure, line: .Some(i / 10) })
+        i += 1
+    }
+    out
+}
+
+priv fn page_in(shade: u8, order: u64) -> OcrPage {
+    OcrPage {
+        outcome: PageOcrOutcome { page_number: order + 1, dpi: 72.0 }
+        image: OcrPixels { data: [shade], width: 1, height: 1, grayscale: true, dpi: 72.0 }
+        options: OcrOptions { language: "eng", find_language: true, dpi: 72.0 }
+    }
+}
+
+/// Reads pages of these shades. Gives, for each, the language it was read as with its first word, and all that was asked for.
+priv fn read_spoken_pages(speeches: [Speech], script: str, shades: [u8], workers: u64) -> (Vec<PageOcrOutcome>, str) needs { std.tasks.Tasks } fails { ParseError } {
+    let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    defer { asked.release() }
+    provide { OcrEngine.Speaking(speeches.to_vec(), script.clone(), asked) } {
+        let sent: u64 = 0
+        let outcomes = run_ocr(workers, 0, false, { can_send =>
+            if can_send { sent += 1 }
+            if !can_send || sent > shades.len() { .Ok(.None) } else { .Ok(.Some(page_in(shades[sent - 1], sent - 1))) }
+        })?
+        let languages: Vec<str> = []
+        while asked.try_recv() is .Ok(l) { languages.push(l) }
+        (outcomes, std.text.join(languages, " "))
+    }
+}
+
+test "common words tell the language" {
+    for (language, text) in [
+        ("eng", IN_ENGLISH)
+        ("deu", IN_GERMAN)
+        ("fra", "Le conseil a décidé lors de la réunion de lundi que les travaux dans l'école vont commencer en mai et non pas à l'automne, comme il était prévu pour les élèves et leurs parents.")
+        ("spa", "El consejo ha decidido en la reunión del lunes que las obras de la escuela van a empezar en mayo y no en el otoño, como estaba previsto para los alumnos y sus padres.")
+        ("pol", "Rada zdecydowała na posiedzeniu w poniedziałek, że prace w szkole rozpoczną się w maju, a nie jesienią, jak to było planowane dla uczniów i ich rodziców oraz dla nauczycieli.")
+        // without its accents, as the English data reads it
+        ("ces", "Rada rozhodla na zasedani v pondeli, ze prace ve skole zacnou v kvetnu a ne na podzim, jak bylo planovano pro zaky a jejich rodice, a to se tyka take vsech ucitelu, kteri jsou ve skole.")
+    ] {
+        let g = latin_guess(text)
+        assert g.language == language && g.is_clear()
+    }
+}
+
+test "names, numbers and a few words don't tell the language" {
+    for text in ["", "12.50 3,400 17", "Berlin Madrid Warszawa", "Die Hard", "Sheet metal, 40 mm, DIN 912, M8 x 30, A2-70, die cast"] { assert !latin_guess(text).is_clear() }
+}
+
+test "one word again and again doesn't tell the language" {
+    // "fi" is a Romanian word, and what garbled text of fonts can be full of
+    let garbled = std.text.join(Vec.filled(40, "fi ffi"), " ")
+    assert latin_guess(garbled).language == "ron" && !latin_guess(garbled).is_clear()
+    assert own_language(garbled) == .None
+}
+
+test "languages of one script are told apart" {
+    assert language_within("rus", IN_RUSSIAN) == "rus"
+    assert language_within("rus", IN_BULGARIAN) == "bul"
+    // as the Russian data reads it, which has no і
+    assert language_within("rus", "Рада вирiшила на засiданнi в понедiлок, що роботи у школi почнуться у травнi, а не восени, як це було заплановано. На витрати є сума вiд мiста, якої вистачить та на новий дах, та для учнiв. Про це йдеться у рiшеннi, що було прийнято.") == "ukr"
+    assert language_within("ara", "قررت البلدية في الاجتماع أن العمل في المدرسة سوف يبدأ من هذا الشهر") == "ara"
+    assert language_within("ara", "شورا در جلسه روز دوشنبه تصمیم گرفت که کار در مدرسه از ماه آینده شروع می شود و این برای همه دانش آموزان است که با هم به مدرسه می آیند") == "fas"
+    assert language_within("tha", "anything") == "tha"
+}
+
+priv fn own_language(text: str) -> Option<str> { language_of_items([TextItem { text: text.clone() }]) }
+
+test "text of the page's own tells its language" {
+    assert own_language("${IN_GERMAN} ${IN_GERMAN}") == .Some("deu") && own_language("${IN_ENGLISH} ${IN_ENGLISH}") == .Some("eng")
+    // a footer can be in another language than the scan above it
+    assert own_language(IN_ENGLISH) == .None
+    assert own_language(IN_RUSSIAN) == .Some("rus") && own_language(IN_BULGARIAN) == .Some("bul")
+    assert own_language("これは日本語の文章です。来月から学校で工事が始まることになりましたのでお知らせします。") == .Some("jpn")
+    // simplified or traditional isn't told, and nor is anything of little text
+    assert own_language("学校的工程将于下个月开始，而不是原来计划的秋天，市政府将支付全部费用，包括新的屋顶和教室的设备。") == .None
+    assert own_language("Привет") == .None && own_language("") == .None && own_language("12 34") == .None
+}
+
+priv fn page_saying(text: str) -> Page { Page { page_number: 1, page_width: 600.0, page_height: 800.0, text_items: [TextItem { text: text.clone() }] } }
+
+test "garbled text of the page's own doesn't tell its language" {
+    let unknown = std.text.join(Vec.filled(600, "\u{FFFD}"), "")
+    assert language_of_text(page_saying("${IN_GERMAN} ${IN_GERMAN}")) == .Some("deu")
+    assert language_of_text(page_saying("${IN_GERMAN} ${IN_GERMAN} $unknown")) == .None
+    // in another script the text is kept if English can't be read there
+    assert language_of_text(page_saying(IN_RUSSIAN)) == .Some("rus") && language_of_text(page_saying("$IN_RUSSIAN $unknown")) == .Some("eng")
+}
+
+test "a page is read again in the language of its words" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let speeches = [Speech { language: "deu", text: IN_GERMAN, sure: 0.95 }, Speech { language: "eng", text: IN_GERMAN, sure: 0.9 }]
+        let (outcomes, asked) = read_spoken_pages(speeches, "", [0], 1)?
+        assert asked == "eng deu" && outcomes[0].found_language is .Some(l) && l == "deu"
+        assert outcomes[0].results[0].confidence == 0.95 && outcomes[0].missing_language.is_none()
+        // unless the engine is clearly less sure of that
+        speeches[0].sure = 0.8
+        let (kept, _) = read_spoken_pages(speeches, "", [0], 1)?
+        assert kept[0].found_language.is_none() && kept[0].results[0].confidence == 0.9
+    }
+}
+
+test "a better reading can tell of a closer language" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let spanish = "El consejo ha decidido en la reunión del lunes que las obras de la escuela van a empezar en mayo y no en el otoño, como estaba previsto para los alumnos y sus padres."
+        let speeches = [
+            Speech { language: "spa", text: spanish.clone(), sure: 0.8 }
+            Speech { language: "cat", text: spanish, sure: 0.75 }
+            Speech { language: "eng", text: "El consell ha decidit a la reunió de dilluns que les obres de la escola han de començar al maig i no a la tardor, com estava previst per als alumnes i els seus pares.", sure: 0.72 }
+        ]
+        let (outcomes, asked) = read_spoken_pages(speeches, "Latin", [0], 1)?
+        assert asked.ends_with("cat spa") && outcomes[0].found_language is .Some(l) && l == "spa"
+        let (without, _) = read_spoken_pages(speeches[1..3], "Latin", [0], 1)?
+        assert missing_language_warnings(without)[0].message.starts_with("The page seems to be in Spanish (spa), but was read as Catalan")
+        // noise has a few words of some language too
+        let noise = "ap ou die mn is qk wrld en tse"
+        let (kept, _) = read_spoken_pages([Speech { language: "afr", text: noise.clone(), sure: 0.6 }, Speech { language: "eng", text: "$noise die is en", sure: 0.55 }], "Latin", [0], 1)?
+        assert kept[0].found_language.is_none()
+    }
+}
+
+test "a page in English is read once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (outcomes, asked) = read_spoken_pages([Speech { language: "eng", text: IN_ENGLISH, sure: 0.92 }], "", [0], 1)?
+        assert asked == "eng" && outcomes[0].found_language.is_none()
+        // numbers and names tell nothing, and are left as they are
+        assert read_spoken_pages([Speech { language: "eng", text: "1,250.00 3,400.00 Total ACME", sure: 0.92 }], "", [0], 1)?.1 == "eng"
+        // unsure, but the words are clear
+        assert read_spoken_pages([Speech { language: "eng", text: IN_ENGLISH, sure: 0.75 }], "", [0], 1)?.1 == "eng"
+    }
+}
+
+priv fn with_japanese(text: str) -> Vec<Speech> {
+    [Speech { language: "jpn", text: "の", sure: 0.9 }, Speech { language: "eng", text: text.clone(), sure: 0.5 }]
+}
+
+test "a page that is read badly as English, but with its words, needs no other data" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert read_spoken_pages(with_japanese(IN_ENGLISH), "Japanese", [0], 1)?.1 == "eng"
+        // handwriting of which few words are read
+        let few = "The mn qk wrld of tse and mmk lp for oq rrnz the sd qwe in bnm lk"
+        assert read_spoken_pages(with_japanese(few), "Japanese perhaps", [0], 1)?.1 == "eng osd"
+        assert read_spoken_pages(with_japanese(few), "Japanese", [0], 1)?.1.starts_with("eng osd jpn")
+        // Latin letters are seldom taken for these, so an unsure guess counts, as on a Chinese page with English names
+        assert read_spoken_pages(with_japanese(few), "Han hardly", [0], 1)?.1.starts_with("eng osd jpn")
+    }
+}
+
+test "a page that is read badly as English is read in its script" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let speeches = [
+            Speech { language: "rus", text: IN_BULGARIAN, sure: 0.88 }
+            Speech { language: "bul", text: IN_BULGARIAN, sure: 0.94 }
+            Speech { language: "eng", text: AS_LATIN, sure: 0.55 }
+        ]
+        let (outcomes, asked) = read_spoken_pages(speeches, "Cyrillic", [0], 1)?
+        assert asked == "eng osd rus bul" && outcomes[0].found_language is .Some(l) && l == "bul"
+        assert outcomes[0].results[0].text == "Съветът"
+        // no surer than as English: a drawing, or a page that stands on its head
+        let unsure = [Speech { language: "rus", text: IN_RUSSIAN, sure: 0.58 }, Speech { language: "eng", text: AS_LATIN, sure: 0.55 }]
+        assert read_spoken_pages(unsure, "Cyrillic", [0], 1)?.0[0].found_language.is_none()
+        // the same where the engine isn't sure of the script, as there are no English words
+        assert read_spoken_pages(speeches, "Cyrillic perhaps", [0], 1)?.1 == "eng osd rus bul"
+        assert read_spoken_pages(speeches, "Cyrillic hardly", [0], 1)?.1 == "eng osd"
+        // Latin letters after all
+        assert read_spoken_pages(speeches, "Latin", [0], 1)?.1 == "eng osd"
+    }
+}
+
+test "kana tell Japanese from Chinese" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chinese = "学校 的 工程 将 于 下个月 开始 而 不是 原来 计划 的 秋天 市政府 将 支付 全部 费用"
+        let speeches = [
+            Speech { language: "jpn", text: chinese.clone(), sure: 0.8 }
+            Speech { language: "chi_sim", text: chinese.clone(), sure: 0.93 }
+            Speech { language: "chi_tra", text: chinese.clone(), sure: 0.85 }
+            Speech { language: "eng", text: AS_LATIN, sure: 0.5 }
+        ]
+        assert read_spoken_pages(speeches, "Han", [0], 1)?.0[0].found_language is .Some(l) && l == "chi_sim"
+        speeches[0].text = "これ は 日本語 の 文章 です 来月 から 学校 で 工事 が 始まる こと に なり まし た"
+        let (outcomes, asked) = read_spoken_pages(speeches, "Han", [0], 1)?
+        assert asked == "eng osd jpn" && outcomes[0].found_language is .Some(j) && j == "jpn"
+    }
+}
+
+test "a few kana in an unsure reading can be Chinese" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // one in ten is kana
+        let speeches = [
+            Speech { language: "jpn", text: "地市中正区済南路電話の", sure: 0.83 }
+            Speech { language: "chi_sim", text: "地址台北市中正区济南路", sure: 0.84 }
+            Speech { language: "chi_tra", text: "地址臺北市中正區濟南路", sure: 0.9 }
+            Speech { language: "eng", text: AS_LATIN, sure: 0.5 }
+        ]
+        assert read_spoken_pages(speeches, "Han", [0], 1)?.0[0].found_language == .Some("chi_tra")
+        speeches[0].sure = 0.91
+        assert read_spoken_pages(speeches, "Han", [0], 1)?.1 == "eng osd jpn"
+        // without data for Chinese it stays as it is
+        let (outcomes, _) = read_spoken_pages([Speech { sure: 0.83, ..speeches[0].clone() }, speeches[3].clone()], "Han", [0], 1)?
+        assert outcomes[0].found_language == .Some("jpn") && missing_language_warnings(outcomes).is_empty()
+    }
+}
+
+test "handwriting that looks like kana isn't Japanese" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // as an English letter of 1861 comes out
+        let kana = std.text.join(Vec.filled(30, "ルンメダ みんこの"), " ")
+        let speeches = [Speech { language: "jpn", text: kana.clone(), sure: 0.58 }, Speech { language: "eng", text: "aff A be The res cern le ds pst", sure: 0.5 }]
+        assert read_spoken_pages(speeches, "Japanese", [0], 1)?.0[0].found_language.is_none()
+        // it is with Chinese characters among them, or if the engine is surer
+        speeches[0].text = std.text.join(Vec.filled(30, "学校の工事 みんこの"), " ")
+        assert read_spoken_pages(speeches, "Japanese", [0], 1)?.0[0].found_language == .Some("jpn")
+        speeches[0].text = kana
+        speeches[0].sure = 0.75
+        assert read_spoken_pages(speeches, "Japanese", [0], 1)?.0[0].found_language == .Some("jpn")
+    }
+}
+
+test "without the data, a page stays English and a warning says so" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (outcomes, _) = read_spoken_pages([Speech { language: "eng", text: IN_GERMAN, sure: 0.9 }], "", [0, 0, 0], 2)?
+        assert outcomes[0].results[0].text == "Die" && outcomes[0].error.is_none() && outcomes[0].found_language.is_none()
+        let warnings = missing_language_warnings(outcomes)
+        assert warnings.len() == 1 && warnings[0].page_number.is_none()
+        assert warnings[0].message == "Pages 1, 2 and 3 seem to be in German (deu), but were read as English, as there is no data for that language: no deu"
+        // no data to tell the script
+        let unread = missing_language_warnings(read_spoken_pages([Speech { language: "eng", text: AS_LATIN, sure: 0.5 }], "", [0], 1)?.0)
+        // also if a few English words came out
+        let (some, _) = read_spoken_pages([Speech { language: "eng", text: "$AS_LATIN the of and in is qk to rn", sure: 0.5 }], "", [0], 1)?
+        assert missing_language_warnings(some).len() == 1
+        // one of the script is there, but not the page's own
+        let speeches = [Speech { language: "rus", text: IN_BULGARIAN, sure: 0.88 }, Speech { language: "eng", text: AS_LATIN, sure: 0.55 }]
+        let (close, _) = read_spoken_pages(speeches, "Cyrillic", [0], 1)?
+        assert close[0].found_language is .Some(l) && l == "rus"
+        assert missing_language_warnings(close)[0].message == "The page seems to be in Bulgarian (bul), but was read as Russian, as there is no data for that language: no bul"
+        assert unread.len() == 1 && unread[0].page_number == .Some(1)
+        assert unread[0].message.contains("may be in a script other than Latin") && unread[0].message.contains("--ocr-language") && unread[0].message.ends_with(": no osd")
+    }
+}
+
+test "a page whose own text is in a language is read in that" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (has_data, reads) in [(true, "deu"), (false, "deu eng")] {
+            let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+            defer { asked.release() }
+            let speeches: Vec<Speech> = if has_data { [Speech { language: "deu", text: "Umsatz in Mio.", sure: 0.6 }] } else { [Speech { language: "eng", text: "Umsatz in Mio.", sure: 0.6 }] }
+            provide { OcrEngine.Speaking(move speeches, "", asked) } {
+                let is_sent = false
+                let outcomes = run_ocr(1, 0, false, { can_send =>
+                    if !can_send || is_sent { return .Ok(.None) }
+                    is_sent = true
+                    let page = page_in(0, 0)
+                    page.options.language = "deu"
+                    .Ok(.Some(page))
+                })?
+                assert outcomes[0].results.len() == 3 && outcomes[0].missing_language.is_none() == has_data
+            }
+            let languages: Vec<str> = []
+            while asked.try_recv() is .Ok(l) { languages.push(l) }
+            assert std.text.join(languages, " ") == reads
+        }
+    }
+}
+
+test "many pages of a warning are counted" {
+    assert pages_in_words([4]) == "The page" && pages_in_words([1, 9]) == "Pages 1 and 9"
+    let many: Vec<u64> = []
+    for i in 1..=14u64 { many.push(i) }
+    assert pages_in_words(many) == "Pages 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 4 more"
+}
+
+test "after the first pages, a document is read in its language at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // at 0 a page in German, at 2 one in English, and at 3 one with only numbers
+        let speeches = [
+            Speech { language: "deu", text: IN_GERMAN, sure: 0.95 }
+            Speech { language: "eng", text: IN_GERMAN, sure: 0.9 }
+            Speech { language: "eng", text: IN_ENGLISH, sure: 0.95 }
+            Speech { language: "deu", text: "17 25", sure: 0.92 }
+            Speech { language: "eng", text: "17 26", sure: 0.92 }
+        ]
+        let german: Vec<u8> = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 3]
+        let (outcomes, asked) = read_spoken_pages(speeches, "", german, 1)?
+        // twice for the first eight but the one with numbers, and once for the two after them
+        assert asked == "eng deu eng deu eng eng deu eng deu eng deu eng deu eng deu deu deu deu eng"
+        assert outcomes[2].found_language.is_none() && outcomes[2].results[1].text == "26"
+        // a page that tells nothing goes with the others
+        assert outcomes[10].found_language is .Some(l) && l == "deu" && outcomes[10].results[1].text == "25"
+        // in whatever order they are done
+        for workers in [2u64, 5, 16] {
+            let (again, _) = read_spoken_pages(speeches, "", german, workers)?
+            for i in 0..german.len() { assert again[i].found_language == outcomes[i].found_language && again[i].results.len() == outcomes[i].results.len() }
+        }
+        // one page in English is enough for all to begin with that
+        let mixed: Vec<u8> = [0, 2, 0, 0, 0, 0, 0, 0, 0, 3]
+        assert read_spoken_pages(speeches, "", mixed, 1)?.0[9].found_language.is_none()
+    }
+}
+
+test "a part of a page tells whether it is worth reading in another script" {
+    // in the last one it is so sure which way up the page is that all of it is read at once
+    for (sure, script, expected) in [(0.5f32, "Cyrillic", "eng osd rus"), (0.0, "Cyrillic", "eng osd rus"), (0.88, "Cyrillic", "eng osd rus rus"), (0.5, "Cyrillic surely", "eng osd rus")] {
+        let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+        defer { asked.release() }
+        let is_sent = false
+        let speeches: Vec<Speech> = [Speech { language: "rus", text: IN_RUSSIAN, sure }, Speech { language: "eng", text: AS_LATIN, sure: 0.55 }]
+        provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.Speaking(move speeches, script.clone(), asked) } {
+            let outcomes = run_ocr(1, 0, false, { can_send =>
+                if !can_send || is_sent { .Ok(.None) } else {
+                    is_sent = true
+                    .Ok(.Some(OcrPage { image: OcrPixels { data: Vec.filled(600 * 400, 0u8), width: 600, height: 400, grayscale: true, dpi: 72.0 }, ..page_in(0, 0) }))
+                }
+            })?
+            let all: Vec<str> = []
+            while asked.try_recv() is .Ok(l) { all.push(l) }
+            assert std.text.join(all, " ") == expected
+            assert outcomes[0].found_language == (if sure > 0.8 { .Some("rus") } else { .None })
+        }
+    }
+}
+
+priv fn word_at_x(text: str, x: f32, sure: f32, line: u64) -> OcrResult {
+    OcrResult { text: text.clone(), bbox: [x, 10.0, x + 40.0, 20.0], confidence: sure, line: .Some(line) }
+}
+
+test "a page that shows writing but gives no letters as English is asked for its script" {
+    let speeches: Vec<Speech> = [Speech { language: "tha", text: "สภาเมืองได้ตัดสินใจ ในการประชุมเมื่อวันจันทร์", sure: 0.95 }, Speech { language: "eng", text: "", sure: 0.0 }]
+    for is_empty in [false, true] {
+        let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+        defer { asked.release() }
+        let is_sent = false
+        provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.Speaking(speeches.clone(), "Thai", asked) } {
+            let outcomes = run_ocr(1, 0, false, { can_send =>
+                if !can_send || is_sent { .Ok(.None) } else {
+                    is_sent = true
+                    let image = sheet(230)
+                    if !is_empty { write_lines(mut image, 12, 40) }
+                    fill(mut image, 0, 0, 1, 1, 0)
+                    .Ok(.Some(OcrPage { image, ..page_in(0, 0) }))
+                }
+            })?
+            assert outcomes[0].found_language == (if is_empty { .None } else { .Some("tha") })
+            assert asked.try_recv() is .Ok(first) && first == "eng"
+            assert asked.try_recv().is_ok() == !is_empty
+        }
+    }
+}
+
+test "English words stay among those of another script" {
+    let own: Vec<OcrResult> = [word_at_x("यह", 0.0, 0.9, 0), word_at_x("oT", 50.0, 0.4, 0), word_at_x("है", 150.0, 0.9, 0)]
+    let english: Vec<OcrResult> = [
+        word_at_x("Te", 0.0, 0.5, 3)
+        word_at_x("Google", 50.0, 0.96, 3)
+        word_at_x("Maps", 100.0, 0.95, 3)
+        // one could be Cyrillic, and the other isn't a word
+        word_at_x("HOB", 200.0, 0.95, 3)
+        word_at_x("12", 200.0, 0.95, 3)
+    ]
+    let both = with_english_words(own, english)
+    assert std.text.join(both.map { r => r.text.clone() }, " ") == "यह Google Maps है"
+    assert both.all { r => r.line == .Some(0) }
+    // a line from right to left
+    let arabic: Vec<OcrResult> = [word_at_x("هذا", 150.0, 0.9, 0), word_at_x("هو", 0.0, 0.9, 0)]
+    assert std.text.join(with_english_words(arabic, [word_at_x("Google", 60.0, 0.96, 0)]).map { r => r.text.clone() }, " ") == "هذا Google هو"
+    // what is on no line gets one of its own
+    let below = OcrResult { bbox: [0.0, 90.0, 40.0, 100.0], ..word_at_x("Google", 0.0, 0.96, 0) }
+    let apart = with_english_words(own, [below])
+    assert apart.len() == 4 && apart[3].line == .Some(1)
+    // a surer reading stays
+    assert with_english_words([word_at_x("гугл", 50.0, 0.95, 0)], [word_at_x("Google", 50.0, 0.96, 0)])[0].text == "гугл"
+}
+
+test "there is data and a name for every language that can be found" {
+    let languages: Vec<str> = ["chi_sim", "chi_tra"]
+    for list in [LATIN_WORDS.to_vec(), CYRILLIC_WORDS.to_vec(), ARABIC_WORDS.to_vec(), DEVANAGARI_WORDS.to_vec()] { for l in list { languages.push(l.0.clone()) } }
+    for s in READ_SCRIPTS { languages.push(s.language.clone()) }
+    for l in languages {
+        assert TESSDATA_FILES.any { f => f.0 == l } && TESSDATA_FAST_FILES.any { f => f.0 == l }
+        assert language_name(l) != l
+    }
+    assert TESSDATA_FILES.any { f => f.0 == SCRIPT_DATA } && TESSDATA_FAST_FILES.any { f => f.0 == SCRIPT_DATA }
+    assert LATIN_WORDS[0].0 == "eng"
+}

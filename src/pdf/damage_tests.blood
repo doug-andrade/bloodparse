@@ -186,13 +186,13 @@ test "a rebuilt file is kept open between batches, not the damaged one" {
         let session = open_session(path, c, 1)?
         let kept = KeptDocument {}
         defer { kept.close() }
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.warnings.is_empty()
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.warnings.is_empty()
         assert kept.open.doc.is_some()
         std.sys.Fs.remove_tree(dir)?
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.pages[0].text.contains("Page number 2")
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.warnings.len() == 1
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.pages[0].text.contains("Page number 2")
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.warnings.len() == 1
         assert kept.open.doc.is_some()
-        let last = session.next_batch_kept(.None, mut kept)?.get()?.result
+        let last = session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result
         assert last.pages.is_empty() && last.warnings.len() == 1
         assert kept.open.doc.is_none()
     }

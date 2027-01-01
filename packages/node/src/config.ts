@@ -100,7 +100,7 @@ type Check = (v: unknown) => unknown;
 
 /** Every option: its default and its check. */
 const OPTIONS: { [K in keyof Required<LiteParseConfig>]: [unknown, Check] } = {
-  ocrLanguage: ["eng", str],
+  ocrLanguage: ["auto", str],
   ocrEnabled: [true, bool],
   ocrServerUrl: [undefined, str],
   ocrServerHeaders: [undefined, fields],

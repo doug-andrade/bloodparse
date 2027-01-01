@@ -63,23 +63,27 @@ priv fn ocr_server(c: LiteParseConfig) -> Option<OcrServer> {
 
 /// Parses the file at `path`, and writes its images if the configuration names a directory. LibreOffice makes a PDF
 /// of a file that is none.
-pub fn parse_file(path: str, config: LiteParseConfig) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+pub fn parse_file(path: str, config: LiteParseConfig) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } { parse_file_within(path, config, LanguageDownloads.new())? }
+
+/// The same with what is known about downloading language data, and how long that may take.
+pub fn parse_file_within(path: str, config: LiteParseConfig, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
     if !is_pdf(path) { check_input(path)? }
     check_ported(config)?
-    parse_file_with(path, config, configured_table_model(config), OcrServerHealth.new())?
+    parse_file_with(path, config, configured_table_model(config), OcrServerHealth.new(), downloads)?
 }
 
 /// The same with `net` as its table model, whatever the configuration names, to read the model once for several files.
-/// `health` is for the same files, so that they needn't all wait for an OCR server that is down.
-pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+/// `health` is for the same files, so that they needn't all wait for an OCR server that is down. `downloads` is for
+/// all documents of a program, for the same reason.
+pub fn parse_file_with(path: str, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
-    if is_pdf(path) { return parse_input(.File(path.clone()), config, net, health)? }
+    if is_pdf(path) { return parse_input(.File(path.clone()), config, net, health, downloads)? }
     check_input(path)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
     if reads_directly(path, config)? && parse_office(path, read_office_file(path)?, config)? is .Some(r) { return r }
-    parse_converted(convert_file(path, config.password, config.svg_linked_pictures)?, config, net, health)?
+    parse_converted(convert_file(path, config.password, config.svg_linked_pictures)?, config, net, health, downloads)?
 }
 
 /// Whether `parse_file_alone` gives what `parse_file_with` would with this configuration, which `with_installed_engine` made.
@@ -131,44 +135,50 @@ priv fn read_document_alone(file: PdfInput, config: LiteParseConfig, angle: Angl
 }
 
 /// Parses a file held in memory, whose type shows in its bytes.
-pub fn parse_data(data: [u8], config: LiteParseConfig) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+pub fn parse_data(data: [u8], config: LiteParseConfig) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } { parse_data_within(data, config, LanguageDownloads.new())? }
+
+/// The same with `downloads`, as for `parse_file_within`.
+pub fn parse_data_within(data: [u8], config: LiteParseConfig, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
     let name = name_of_data(data)
-    if is_pdf(name) { return parse_bytes(data, config)? }
+    if is_pdf(name) {
+        check_ported(config)?
+        return parse_input(.Bytes(data), config, configured_table_model(config), OcrServerHealth.new(), downloads)?
+    }
     check_input(name)?
     check_ported(config)?
-    parse_data_with(data, config, configured_table_model(config))?
+    parse_data_with(data, config, configured_table_model(config), OcrServerHealth.new(), downloads)?
 }
 
-/// The same with `net` as its table model, whatever the configuration names.
-pub fn parse_data_with(data: [u8], config: LiteParseConfig, net: Option<TableNet>) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+/// The same with `net` as its table model, whatever the configuration names. `health` and `downloads` are as for `parse_file_with`.
+pub fn parse_data_with(data: [u8], config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
     let name = name_of_data(data)
-    if is_pdf(name) { return parse_input(.Bytes(data), config, net, OcrServerHealth.new())? }
+    if is_pdf(name) { return parse_input(.Bytes(data), config, net, health, downloads)? }
     check_input(name)?
     // making a PDF takes seconds, so this comes before
     check_ported(config)?
     if reads_directly(name, config)? && parse_office(name, data, config)? is .Some(r) { return r }
-    parse_converted(convert_data(data, name, config.password, config.svg_linked_pictures)?, config, net, OcrServerHealth.new())?
+    parse_converted(convert_data(data, name, config.password, config.svg_linked_pictures)?, config, net, health, downloads)?
 }
 
 /// Parses a PDF that was made from another file. The facts about the document would be about this PDF, so it has none.
-priv fn parse_converted(data: [u8], config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+priv fn parse_converted(data: [u8], config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let c = config.clone()
     c.extract_document_metadata = false
-    parse_input(.Bytes(data), c, net, health)?
+    parse_input(.Bytes(data), c, net, health, downloads)?
 }
 
 /// Parses a PDF held in memory.
 pub fn parse_bytes(data: [u8], config: LiteParseConfig) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     check_output_config(config)?
     check_ported(config)?
-    parse_input(.Bytes(data), config, configured_table_model(config), OcrServerHealth.new())?
+    parse_input(.Bytes(data), config, configured_table_model(config), OcrServerHealth.new(), LanguageDownloads.new())?
 }
 
-pub fn parse_input(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+pub fn parse_input(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, health: OcrServerHealth, downloads: LanguageDownloads) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let open = OpenDocument {}
-    parse_part(input, config, net, .None, health, mut open)?
+    parse_part(input, config, net, .None, health, downloads, mut open)?
 }
 
 /// A run of pages to parse in place of those the configuration chooses, for `parse_session.blood`.
@@ -194,7 +204,7 @@ struct OpenDocument {
     own: Option<Result<OwnFile, Refusal>> = .None
 }
 
-fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, range: Option<PageRange>, health: OcrServerHealth, mut open: OpenDocument) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, range: Option<PageRange>, health: OcrServerHealth, downloads: LanguageDownloads, mut open: OpenDocument) -> ParseResult needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     let config = config.with_installed_engine()
     let outside: Option<OutsideOcr> = .None
     if ocr_server(config) is .Some(s) {
@@ -220,7 +230,7 @@ fn parse_part(input: PdfInput, config: LiteParseConfig, net: Option<TableNet>, r
         return provide { OcrEngine.Nano(dir.clone()) } { parse_with_cache(.Nano(dir), input, config, net, range, mut open, mut outside)? }
     }
     let dir = tessdata_dir(config)
-    provide { OcrEngine.Tesseract(dir.clone(), config.ocr_data, config.ocr_workers(std.tasks.Tasks.width())) } { parse_with_cache(.Tesseract(dir), input, config, net, range, mut open, mut outside)? }
+    provide { OcrEngine.Tesseract(dir.clone(), config.ocr_data, config.ocr_workers(std.tasks.Tasks.width()), downloads) } { parse_with_cache(.Tesseract(dir), input, config, net, range, mut open, mut outside)? }
 }
 
 /// The same with the OCR engine that is in place, which is `reader`, and with the folder for what it reads if there is one.
@@ -399,6 +409,8 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         for p in pages {
             if PageDrawing.trouble(p.page_number) is .Some(why) { report.warnings.push(ParseWarning { page_number: .Some(p.page_number.to_u32()), message: "OCR left out the page, as $why" }) }
         }
+        if !config.quiet { for line in found_languages(outcomes) { std.sys.Stdio.eprintln("$LOG_PREFIX $line") } }
+        report.warnings.append_move(missing_language_warnings(outcomes))
         merge_ocr_results(mut pages, outcomes, config.ocr_failure_fatal, config.effective_emit_word_boxes())?
         report.warnings.append_move(doubtful_pages(pages, outcomes))
         document.read.pages = move pages

@@ -76,11 +76,12 @@ export class Engine {
   private stopped: EngineStopped | undefined;
   private readonly started: Promise<unknown>;
 
-  /** `hasDeadline` is whether the caller ends what takes too long, in place of the program's own limit on time. */
-  constructor(config: EngineConfig, hasDeadline = false) {
+  /** `deadlineMs` is the time after which the caller ends a request, in place of the program's own limit on time. */
+  constructor(config: EngineConfig, deadlineMs?: number) {
     // its messages go where those of Node go
     try {
-      const child = spawn(programPath(), hasDeadline ? ["serve", "--timeout=0"] : ["serve"], { stdio: ["pipe", "pipe", "inherit"] });
+      const limits = deadlineMs === undefined ? [] : ["--timeout=0", `--caller-timeout-ms=${Math.floor(deadlineMs)}`];
+      const child = spawn(programPath(), ["serve", ...limits], { stdio: ["pipe", "pipe", "inherit"] });
       child.on("error", (e) => this.end(e.message));
       child.on("close", (code, signal) => this.end(`worker exited (code=${code}, signal=${signal})`));
       // without file descriptors to spare, Node gives a child without pipes, and an error later

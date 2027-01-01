@@ -8,12 +8,59 @@ namespace bloodparse;
 /// Words that Tesseract is less sure of are left out.
 priv const MIN_CONFIDENCE: f32 = 0.3
 
-/// What became of making sure of each language's data: the message of the failure, or `.None` if it is there.
-priv struct LanguageData { checked: Map<str, Option<str>> }
+/// The data that tells scripts apart, which Tesseract calls "orientation and script detection".
+const SCRIPT_DATA: str = "osd"
+
+/// What became of making sure of each language's data: the message of the failure, or `.None` if it is there. `spent_ns` is the
+/// time that went into downloading data that nobody asked for by name.
+priv struct LanguageData { checked: Map<str, Option<str>>, spent_ns: u64 = 0 }
+
+/// What a run, which can be a batch or a program that goes on for days, learned about downloading data that nobody asked for
+/// by name. The page has been read as English by then, so this is given up much sooner than what is needed.
+pub struct LanguageDownloads {
+    /// When one failed last, by the program's clock. `NEVER` before the first.
+    priv failed_at: std.sync.Atomic<u64>
+    /// The most time for all of a document.
+    priv most_ms: u64
+}
+
+/// Long enough for a language and the data for scripts at 220 KB a second.
+priv const MOST_DOWNLOAD_MS: u64 = 120000
+/// With less time a download isn't tried.
+priv const LEAST_TO_TRY_MS: u64 = 100
+/// After a failure the next try waits so long, as each can cost seconds.
+priv const TRY_AGAIN_NS: u64 = 600000000000
+
+pub fn LanguageDownloads.new() -> LanguageDownloads { LanguageDownloads.within(MOST_DOWNLOAD_MS) }
+
+/// With no more than `most_ms` for a document, such as half of the time that it may take.
+pub fn LanguageDownloads.within(most_ms: u64) -> LanguageDownloads {
+    LanguageDownloads { failed_at: std.sync.Atomic.new(NEVER), most_ms: std.num.min(most_ms, MOST_DOWNLOAD_MS) }
+}
+
+/// As it was when `failed_at` gave this.
+fn LanguageDownloads.after(failed_at: u64) -> LanguageDownloads {
+    LanguageDownloads { failed_at: std.sync.Atomic.new(failed_at), most_ms: MOST_DOWNLOAD_MS }
+}
+
+fn LanguageDownloads.failed_at(d: LanguageDownloads) -> u64 { d.failed_at.load(.SeqCst) }
+
+fn LanguageDownloads.failed_lately(d: LanguageDownloads, now: u64) -> bool {
+    let at = d.failed_at.load(.SeqCst)
+    at != NEVER && (now < at || now - at < TRY_AGAIN_NS)
+}
+
+/// How long a download may wait for each step, and take in all. 0 is no limit.
+@derive(Copy) priv struct DownloadTime { connect_ms: u64, answer_ms: u64, pause_ms: u64, all_ms: u64 }
+
+/// For data that is needed. A slow connection may take long in all.
+priv const PATIENT: DownloadTime = DownloadTime { connect_ms: 30000, answer_ms: 60000, pause_ms: 60000, all_ms: 0 }
+/// For data that may help.
+priv const IMPATIENT: DownloadTime = DownloadTime { connect_ms: 3000, answer_ms: 5000, pause_ms: 5000, all_ms: MOST_DOWNLOAD_MS }
 
 /// Reads pages with Tesseract, whose language data is in the folder `data_dir`. What isn't there yet is downloaded.
-/// `which` says which data that is. `workers` is the most threads that read at once: where there are fewer pages, they share the lines of a page.
-pub layer OcrEngine.Tesseract(move data_dir: str, which: OcrData, workers: u64): OcrEngine needs { Tesseract, http.Client, std.tasks.Tasks, std.sys.Fs } {
+/// `which` says which data that is, and `downloads` is for all documents of a run. `workers` is the most threads that read at once: where there are fewer pages, they share the lines of a page.
+pub layer OcrEngine.Tesseract(move data_dir: str, which: OcrData, workers: u64, downloads: LanguageDownloads): OcrEngine needs { Tesseract, http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
     let data: std.sync.Shared<std.sync.Mutex<LanguageData>> = std.sync.Shared.new_mutex<LanguageData>(LanguageData { checked: Map.new() });
     // Tesseract turns a page into black and white first, so it needs no colors
     fn prefers_grayscale() -> bool { true }
@@ -22,12 +69,17 @@ pub layer OcrEngine.Tesseract(move data_dir: str, which: OcrData, workers: u64):
     fn recognize(image: OcrPixels, options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } {
         let kept = OcrKept {}
         defer close_tesseract(mut kept)
-        let languages = check_languages(data, data_dir, which, options.language)?
+        let languages = check_languages(data, data_dir, which, options.language, is_guess_of(options), downloads)?
         read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
     }
     fn recognize_next(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Vec<OcrResult> fails { OcrFailure } {
-        let languages = check_languages(data, data_dir, which, options.language)?
+        let languages = check_languages(data, data_dir, which, options.language, is_guess_of(options), downloads)?
         read_words(data_dir, languages, image, options.dpi, workers, options.staying, mut kept)?
+    }
+    fn finds_languages() -> bool { true }
+    fn script_of(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Option<FoundScript> fails { OcrFailure } {
+        let name = check_languages(data, data_dir, which, SCRIPT_DATA, true, downloads)?
+        script_in(data_dir, name, image, options.dpi, mut kept)?
     }
     fn close_kept(mut kept: OcrKept) { close_tesseract(mut kept) }
 }
@@ -35,15 +87,21 @@ pub layer OcrEngine.Tesseract(move data_dir: str, which: OcrData, workers: u64):
 /// Tesseract with the data of `languages`, which takes about as long to load as a page with little text to read.
 pub struct LoadedTesseract { priv handle: TessH, priv languages: str }
 
-/// Tesseract's names for the wanted languages, whose data is there afterwards.
-priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, which: OcrData, wanted: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
+/// Whether nobody named the language. English is needed in any case.
+priv fn is_guess_of(options: OcrOptions) -> bool { options.find_language && options.language != "eng" }
+
+/// Tesseract's names for the wanted languages, whose data is there afterwards. With `is_guess` the download is given up soon.
+priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, data_dir: str, which: OcrData, wanted: str, is_guess: bool, downloads: LanguageDownloads) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { OcrFailure } {
     let languages = normalize_languages(wanted)
     for language in languages.split("+") {
         // the other pages wait here for the download
         let failure = std.sync.Shared.with_mutex<LanguageData, Option<str>>(data, |mut d: LanguageData| {
             if !d.checked.contains(language) {
                 let found: Option<str> = .None
-                if (try ensure_language(data_dir, which, language)) is .Err(e) { found = .Some(e.message.clone()) }
+                let start = std.sys.Clock.now()
+                let time = if is_guess { DownloadTime { all_ms: ms_left(downloads.most_ms, d.spent_ns), ..IMPATIENT } } else { PATIENT }
+                if (try ensure_language(data_dir, which, language, time, downloads)) is .Err(e) { found = .Some(e.message.clone()) }
+                if is_guess { d.spent_ns += std.sys.Clock.now() - start }
                 d.checked.insert(language.clone(), move found)
             }
             d.checked.lookup(language) ?? .None
@@ -51,6 +109,12 @@ priv fn check_languages(data: std.sync.Shared<std.sync.Mutex<LanguageData>>, dat
         if failure is .Some(message) { fail OcrFailure { message } }
     }
     languages
+}
+
+/// At least 1, as 0 would be no limit.
+priv fn ms_left(all_ms: u64, spent_ns: u64) -> u64 {
+    let spent_ms = spent_ns / 1000000
+    if spent_ms >= all_ms { 1 } else { all_ms - spent_ms }
 }
 
 /// Tesseract's name for a language.
@@ -100,8 +164,9 @@ priv fn default_tessdata_dir(macos: bool) -> str needs { std.sys.Env } {
     if cache is .Some(c) { std.path.join(c, "tessdata") } else { "tessdata" }
 }
 
-/// Makes sure that `dir` has the data of a language, of the set `which`.
-priv fn ensure_language(dir: str, which: OcrData, language: str) needs { http.Client, std.tasks.Tasks, std.sys.Fs } fails { OcrFailure } {
+/// Makes sure that `dir` has the data of a language, of the set `which`. With a limit for all of `time` it is data that may help
+/// and isn't tried soon after a failure.
+priv fn ensure_language(dir: str, which: OcrData, language: str, time: DownloadTime, downloads: LanguageDownloads) needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { OcrFailure } {
     let path = std.path.join(dir, "$language.traineddata")
     if has_file(path) { return }
     let hash = ""
@@ -113,26 +178,48 @@ priv fn ensure_language(dir: str, which: OcrData, language: str) needs { http.Cl
     if hash.is_empty() {
         fail OcrFailure { message: "there is no Tesseract data for language \"$language\": neither $path nor a file to download" }
     }
-    let turn = wait_for_turn(std.path.parent(path) ?? ".", path)
-    let got = try download_language(which, language, hash, path)
+    let now = std.sys.Clock.now()
+    let may_help = time.all_ms > 0
+    if may_help && downloads.failed_lately(now) {
+        fail OcrFailure { message: "a download of such data failed before, so this one wasn't tried (to have it, save the file as $path, or name the language with --ocr-language)" }
+    }
+    // what was downloaded before took all of the document's time, which says nothing of the next one
+    if may_help && time.all_ms < LEAST_TO_TRY_MS {
+        fail OcrFailure { message: "there was no time left to download it (to have it, save the file as $path, or name the language with --ocr-language)" }
+    }
+    check_folder(language, path)?
+    let start = std.sys.Clock.now()
+    let turn = wait_for_turn(std.path.parent(path) ?? ".", path, if time.all_ms == 0 { MOST_TURN_PAUSES } else { time.all_ms / TURN_PAUSE_MS.to_u64() })
+    let left = if time.all_ms == 0 { time } else { DownloadTime { all_ms: ms_left(time.all_ms, std.sys.Clock.now() - start), ..time } }
+    let got = try download_language(which, language, hash, path, left)
+    if may_help && got is .Err(_) { downloads.failed_at.store(std.sys.Clock.now(), .SeqCst) }
     if move turn is .Some(fd) { let _ = try std.sys.Fs.close(move fd) }
     got?
 }
 
-/// Downloads the data of a language, whose file has this hash, to `path`, unless it is there by now.
-priv fn download_language(which: OcrData, language: str, hash: str, path: str) needs { http.Client, std.sys.Fs } fails { OcrFailure } {
-    if has_file(path) { return }
-    let files = if which == .Fast { "tessdata_fast/$TESSDATA_FAST_COMMIT" } else { "tessdata_best/$TESSDATA_COMMIT" }
-    let url = "https://raw.githubusercontent.com/tesseract-ocr/$files/$language.traineddata"
-    // Blood's TLS is unaudited, so the file has to prove itself
-    let bytes = download(url, MAX_LANGUAGE_BYTES) catch { e => fail download_failure(language, url, path, e.message) }
-    if git_hash(bytes) != hash { fail download_failure(language, url, path, "the file isn't the one expected") }
+/// Fails if no file can be made beside `path`, as it would be downloaded in vain each time.
+priv fn check_folder(language: str, path: str) needs { std.sys.Fs } fails { OcrFailure } {
     try {
         // a script's file is in a folder of its own
         let folder = std.path.parent(path) ?? ""
         if !folder.is_empty() { std.sys.Fs.make_dir_all(folder)? }
-        std.sys.Fs.write_atomic(path, bytes)?
-    } catch { e => fail OcrFailure { message: "failed to save tessdata for language \"$language\": ${e.path}: ${e.kind.message()}" } }
+        std.sys.AtomicFile.create(path, 0o644)?.abort()
+    } catch { e => fail save_failure(language, e) }
+}
+
+priv fn save_failure(language: str, e: std.sys.IoError) -> OcrFailure {
+    OcrFailure { message: "failed to save tessdata for language \"$language\": ${e.path}: ${e.kind.message()}" }
+}
+
+/// Downloads the data of a language, whose file has this hash, to `path`, unless it is there by now.
+priv fn download_language(which: OcrData, language: str, hash: str, path: str, time: DownloadTime) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { OcrFailure } {
+    if has_file(path) { return }
+    let files = if which == .Fast { "tessdata_fast/$TESSDATA_FAST_COMMIT" } else { "tessdata_best/$TESSDATA_COMMIT" }
+    let url = "https://raw.githubusercontent.com/tesseract-ocr/$files/$language.traineddata"
+    // Blood's TLS is unaudited, so the file has to prove itself
+    let bytes = download(url, MAX_LANGUAGE_BYTES, time) catch { e => fail download_failure(language, url, path, e.message) }
+    if git_hash(bytes) != hash { fail download_failure(language, url, path, "the file isn't the one expected") }
+    try { std.sys.Fs.write_atomic(path, bytes)? } catch { e => fail save_failure(language, e) }
 }
 
 /// Whether there is a file at `path`. A link that leads nowhere doesn't count, which `exists` would let pass.
@@ -151,7 +238,7 @@ priv const MOST_TURN_PAUSES: u64 = 1200
 ///
 /// Gives `.None` where the caller goes on without a lock: if the folder can't be locked, if the program that had the lock
 /// left no file, as those that wait would then fail one after the other, or if it takes too long.
-priv fn wait_for_turn(folder: str, path: str) -> Option<std.os.Fd> needs { std.tasks.Tasks, std.sys.Fs } {
+priv fn wait_for_turn(folder: str, path: str, most_pauses: u64) -> Option<std.os.Fd> needs { std.tasks.Tasks, std.sys.Fs } {
     if (try std.sys.Fs.make_dir_all(folder)) is .Err(_) { return .None }
     let fd = try { std.sys.Fs.open(folder, .Read)? } catch { _ => return .None }
     let pauses: u64 = 0
@@ -163,7 +250,7 @@ priv fn wait_for_turn(folder: str, path: str) -> Option<std.os.Fd> needs { std.t
             }
             .Err(e) => { if e.kind != .WouldBlock { break } }
         }
-        if has_file(path) || pauses == MOST_TURN_PAUSES { break }
+        if has_file(path) || pauses >= std.num.min(most_pauses, MOST_TURN_PAUSES) { break }
         if (try std.tasks.sleep(std.time.millis(TURN_PAUSE_MS))) is .Err(_) { break }
         pauses += 1
     }
@@ -178,19 +265,40 @@ priv fn download_failure(language: str, url: str, path: str, why: str) -> OcrFai
 /// The most of a language's file that is read. The largest has 101 MB.
 priv const MAX_LANGUAGE_BYTES: u64 = 256 * 1024 * 1024
 
+/// After so long the speed of a download tells how long it takes.
+priv const SPEED_IS_KNOWN_NS: u64 = 2000000000
+
 /// The file at `url`, if it has no more than `most` bytes.
-priv fn download(url: str, most: u64) -> Vec<u8> needs { http.Client } fails { OcrFailure } {
+priv fn download(url: str, most: u64, time: DownloadTime) -> Vec<u8> needs { http.Client, std.sys.Clock } fails { OcrFailure } {
     let request = http.ClientRequest.get(url)
-    // a slow connection may take long in all
-    request.timeout = http.ClientTimeout { connect_ms: 30000, headers_ms: 60000, total_ms: 0, idle_ms: 60000 }
+    request.timeout = http.ClientTimeout { connect_ms: time.connect_ms, headers_ms: time.answer_ms, total_ms: time.all_ms, idle_ms: time.pause_ms }
     request.max_response_bytes = most
+    let start = std.sys.Clock.now()
     let opened = try { http.Client.open(request)? } catch { _ => fail OcrFailure { message: "error sending request" } }
+    let size: Option<u64> = if opened.header("content-length") is .Some(n) { try std.num.parse_u64(n) } else { .None }
     let (status, _headers, handle) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move handle)
     if status != 200 { fail OcrFailure { message: "HTTP $status" } }
-    let body = try { read_body(mut handle, most)? } catch { _ => fail OcrFailure { message: "the connection broke off" } }
-    let .Some(data) = body else { fail OcrFailure { message: "the file is too large" } }
-    data
+    let body: Vec<u8> = []
+    let began = std.sys.Clock.now()
+    while true {
+        let chunk = try { http.Client.read_body(mut handle, 65536)? } catch { _ => fail OcrFailure { message: "the connection broke off" } }
+        if body.len() + chunk.data.len() > most { fail OcrFailure { message: "the file is too large" } }
+        body.push_bytes(chunk.data)
+        if chunk.done { break }
+        if time.all_ms == 0 { continue }
+        let now = std.sys.Clock.now()
+        if is_too_slow(body.len(), size, now - began, time.all_ms * 1000000, now - start) { fail OcrFailure { message: "the connection is too slow" } }
+    }
+    body
+}
+
+/// Whether a download of `size` bytes can't be done in `all_ns`, of which `spent_ns` are over. `got` bytes came in `took_ns`.
+priv fn is_too_slow(got: u64, size: Option<u64>, took_ns: u64, all_ns: u64, spent_ns: u64) -> bool {
+    if spent_ns >= all_ns { return true }
+    let .Some(n) = size else { return false }
+    if took_ns < SPEED_IS_KNOWN_NS || got >= n { return false }
+    (n - got).to_f64() * took_ns.to_f64() > (all_ns - spent_ns).to_f64() * std.num.max(got, 1u64).to_f64()
 }
 
 /// The hash by which Git knows a file.
@@ -206,15 +314,35 @@ priv fn git_hash(data: [u8]) -> str {
 /// The words in the picture, read with the Tesseract in `kept` if there is one. It stays there for the next page, but not
 /// after a failure, nor if it learns from the pages.
 priv fn read_words(data_dir: str, languages: str, image: OcrPixels, dpi: f32, workers: u64, staying: StayingText, mut kept: OcrKept) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
+    let t = tesseract_for(data_dir, languages, image, mut kept)?
+    errdefer close_tesseract(mut kept)
+    let out = words_in(t, image, dpi, workers, staying)?
+    if Tesseract.uses_old_engine(t) != 0 { close_tesseract(mut kept) } else { Tesseract.clear(t) }
+    out
+}
+
+/// The Tesseract in `kept` if it has the data of `languages`, and else a new one in its place, so that two are never in memory.
+priv fn tesseract_for(data_dir: str, languages: str, image: OcrPixels, mut kept: OcrKept) -> TessH needs { Tesseract } fails { OcrFailure } {
     if image.width == 0 || image.height == 0 { fail OcrFailure { message: "Invalid dimensions" } }
     if image.data.len() < image.width.to_u64() * image.height.to_u64() * channels_of(image) { fail OcrFailure { message: "Invalid image data" } }
     if kept.tesseract is .Some(k) && k.languages != languages { close_tesseract(mut kept) }
     let t = if kept.tesseract is .Some(k) { k.handle } else { load_tesseract(data_dir, languages)? }
     kept.tesseract = .Some(LoadedTesseract { handle: t, languages: languages.clone() })
-    errdefer close_tesseract(mut kept)
-    let out = words_in(t, image, dpi, workers, staying)?
-    if Tesseract.uses_old_engine(t) != 0 { close_tesseract(mut kept) } else { Tesseract.clear(t) }
-    out
+    t
+}
+
+/// Tesseract's name for the script of the text in the picture, or `.None` if there is too little text to tell.
+priv fn script_in(data_dir: str, languages: str, image: OcrPixels, dpi: f32, mut kept: OcrKept) -> Option<FoundScript> needs { Tesseract } fails { OcrFailure } {
+    let t = tesseract_for(data_dir, languages, image, mut kept)?
+    give_picture(t, image, dpi, PSM_OSD_ONLY)
+    let (turn, sure_of_turn, sure) = (0i32, 0f32, 0f32)
+    let name: std.ffi.CStr = c""
+    let script: Option<FoundScript> = .None
+    if Tesseract.detect_script(t, mut turn, mut sure_of_turn, mut name, mut sure) != 0 {
+        if (try name.to_str()) is .Ok(n) { script = .Some(FoundScript { name: n, sure_of_turn }) }
+    }
+    Tesseract.clear(t)
+    script
 }
 
 priv fn channels_of(image: OcrPixels) -> u64 { if image.grayscale { 1 } else { 3 } }
@@ -243,20 +371,20 @@ priv fn close_tesseract(mut kept: OcrKept) needs { Tesseract } {
 priv fn words_in(t: TessH, image: OcrPixels, dpi: f32, workers: u64, staying: StayingText) -> Vec<OcrResult> needs { Tesseract } fails { OcrFailure } {
     let threads = std.num.min(workers, 1000u64).to_i32()
     if !staying.boxes.is_empty() {
-        give_picture(t, image, dpi)
+        give_picture(t, image, dpi, PSM_AUTO)
         let left_out = Tesseract.recognize_beside(t, 0, threads, staying.boxes, staying.boxes.len().to_i32(), staying.reach ?? -1.0, staying.most_letters())
         if left_out < 0 { fail OcrFailure { message: "OCR operation failed" } }
         let words = words_read(t)?
         // rare, as Tesseract keeps a line that is covered and leaves out none where much more is read than stays
         if left_out == 0 || staying.outweighs(words, left_out.to_u64()) { return words }
     }
-    give_picture(t, image, dpi)
+    give_picture(t, image, dpi, PSM_AUTO)
     if Tesseract.recognize(t, 0, threads) != 0 { fail OcrFailure { message: "OCR operation failed" } }
     words_read(t)?
 }
 
-priv fn give_picture(t: TessH, image: OcrPixels, dpi: f32) needs { Tesseract } {
-    Tesseract.set_page_mode(t, PSM_AUTO)
+priv fn give_picture(t: TessH, image: OcrPixels, dpi: f32, mode: i32) needs { Tesseract } {
+    Tesseract.set_page_mode(t, mode)
     let (width, height, channels) = (image.width.to_i32(), image.height.to_i32(), channels_of(image).to_i32())
     Tesseract.set_image(t, image.data, width, height, channels, width * channels)
     // Tesseract can't tell the resolution from pixels, and would guess

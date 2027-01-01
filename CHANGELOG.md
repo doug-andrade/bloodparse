@@ -22,11 +22,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   found, such as those of sections of laws. On pages that it wasn't made with, those with every paragraph cut right went from 58 to 229 of 426 and from 225 to 583 of 993.
   Markdown of a PDF takes about 11% more processor time for it. `--old-paragraphs`, and `old_paragraphs` or `oldParagraphs` in the packages, brings back the old way.
   A later version will drop it
+- Scans in other languages are read in their language without being told, page by page. Before, every scan was read as English unless
+  `--ocr-language` named another, so a Russian or Japanese one came out as nonsense. The data for a language is downloaded the first time a page needs it,
+  3 to 16 MB for most, and without a connection a warning names the language. Such a page takes at least twice as long as before. Clear English scans
+  take as long as they did, but poor copies and handwriting can take longer and need 11 MB once, to see that they aren't in another script.
+  `--ocr-language eng` brings back the old way. The option's default is now `auto`, in the packages too
+  ([more](docs/usage.md#scans-in-other-languages))
 - Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
   `--old-tables`, and `old_tables` or `oldTables` in the packages, brings back the tables of 0.2. A later version will drop it
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported
 
 ### Fixed
+- Scans in Japanese, Chinese and Thai no longer have a space after every word or character
 - Code in a font that joins signs, such as JetBrains Mono, Fira Code or Cascadia Code, keeps all its characters. Before, "!=" could read "=",
   and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
 - The numbers and names of a drawn chart are written as a few lines of text in Markdown and layout blocks. Before, they often became tables,

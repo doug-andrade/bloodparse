@@ -130,7 +130,9 @@ class BloodParse:
             ocr_page_request_fields: Per-page form fields, keyed by 1-based
                 page number, merged over ``ocr_request_fields`` for that page
                 (default: none)
-            ocr_language: Language code for OCR (e.g., "eng", "fra")
+            ocr_language: Language code for OCR (e.g., "eng", "fra"), or
+                "auto" to find it on each page, which only the built-in
+                Tesseract can (default: "auto")
             tessdata_path: Path to tessdata directory for Tesseract
             ocr_data: Language data for Tesseract: ``"best"``, or ``"fast"``,
                 smaller files that read scans in about half the processor

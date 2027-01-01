@@ -15,7 +15,7 @@ _U64 = 2**64 - 1
 
 #: What LiteParse's configuration starts from, as the program names it.
 _DEFAULTS: Dict[str, Any] = {
-    "ocr_language": "eng",
+    "ocr_language": "auto",
     "ocr_enabled": True,
     "ocr_server_url": None,
     "ocr_server_headers": {},

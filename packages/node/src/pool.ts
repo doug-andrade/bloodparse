@@ -71,7 +71,7 @@ export class WorkerPool {
   }
 
   private start(): Engine {
-    return new Engine(this.config, this.timeoutMs !== undefined);
+    return new Engine(this.config, this.timeoutMs);
   }
 
   private replace(worker: Engine): void {

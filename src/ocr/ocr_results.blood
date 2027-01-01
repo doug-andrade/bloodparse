@@ -42,6 +42,10 @@ pub struct PageOcrOutcome {
     results: Vec<OcrResult> = []
     /// Next to nothing was read, but the picture seems to show writing.
     looks_written: bool = false
+    /// The page seems to be in a language whose data isn't there, so it was read as English.
+    missing_language: Option<MissingLanguage> = .None
+    /// The language other than English that OCR found the page to be in, and read it as.
+    found_language: Option<str> = .None
     /// Why the engine failed. There are no results then.
     error: Option<str> = .None
 }

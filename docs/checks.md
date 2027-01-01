@@ -27,6 +27,7 @@ Most checks compare `./bp` with what LiteParse 2.26.0 gave, saved in `fixtures`,
 | `compare_table_model.py` | Table models with made-up weights (`dump --table-model MODEL`) | `table_model` |
 | `compare_office.py` | How files other than PDFs are read. `office_stand_in.sh` plays LibreOffice | `office` |
 | `compare_pictures.py` | The PDFs made of picture files (`dump --picture-pdf`) | `pictures` |
+| `check_languages.py` | That the language of a scan is found with Tesseract's real data: pages drawn in ten languages, what is said without a connection, that `--ocr-language` wins, and that a Japanese page leaves those after it as they are. It downloads about 150 MB and needs Pillow and fonts for the languages, so run it without `without_mac_fonts.sh`. Run it after a change to `find_language.blood` or the build of Tesseract | nothing |
 | `check_draw_guard.py` | That a page PDFium crashes on, or never ends, costs only its own OCR: from a file, stdin, in a batch and through `serve`; and that a crash while a batch reads files ahead loses and repeats none. Linux only | nothing |
 | `check_limits.py` | That a document over the limits on time and memory is stopped, with what it says: in `parse`, `screenshot`, a batch, also one that reads files at once, and `serve`, and that time in which the program is suspended doesn't count | nothing |
 | `check_mcp.py` | The server for AI agents, as its client: each version of the protocol, that files outside its folders are refused, also by way of links, that it goes on after a crash, a limit and a cancelled call, that a search of a folder finds what its documents have, and that what a search shows stands in the document with every sign | nothing |
@@ -156,14 +157,17 @@ Edit the script, not the file.
 | `letter_tables.blood` | `gen_letter_tables.py`, which asks the PDFium in `vendor/lib` |
 | `letter_ways.blood` | `gen_letter_ways.py`, from a checkout of PDFium |
 | `tessdata_files.blood` | `gen_tessdata_files.py` |
+| `language_words.blood` | `gen_language_words.py`, which downloads word lists of Tesseract |
 | `standard_fonts.blood` | `gen_standard_fonts.py`, which needs PDFium's source and freetype-py |
 
 `setup.sh` runs `build_tesseract.sh` and `build_resvg.sh`. The settings of the first are those of the crate tesseract-rs.
 `tesseract_lines.patch` makes Tesseract read several lines at once, with the same results, and bloodparse doesn't link against one
 built without it. `tesseract_pictures.patch` speeds up what it does before reading, `tesseract_loading.patch` loads its language
-data faster, and `tesseract_network.patch` speeds up the steps between the matrix products of its networks, all also with the same
-results. `tesseract_covered.patch` leaves out lines whose words the merge would drop, as the
-page's own text covers them. The second pins resvg and two of its parts to LiteParse's versions, so change them
+data faster, `tesseract_network.patch` speeds up the steps between the matrix products of its networks, and
+`tesseract_scripts.patch` puts a table in order that it reads to tell the script of a page
+and leaves out memory it never uses for that, all also with the same results. `tesseract_covered.patch` leaves out lines whose words the merge would drop, as the
+page's own text covers them, and `tesseract_quiet.patch` messages that nobody can act on, or that come again for each language tried.
+`tesseract_languages.patch` keeps what the data of Japanese and Chinese sets from changing how pages in other languages are read. The second pins resvg and two of its parts to LiteParse's versions, so change them
 together with the reference; `resvg_licenses.py` collects their licences.
 
 On Linux it then runs `build_start_libraries.sh`, or goes on without it where that fails. It makes `vendor/start/lib`, which programs here

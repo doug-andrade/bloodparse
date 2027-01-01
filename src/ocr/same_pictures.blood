@@ -4,7 +4,7 @@ namespace bloodparse;
 
 /// All that an engine on this computer gets of a page and that isn't the same for the whole document.
 @derive(Eq, Hash)
-priv struct PictureKey { hash: (u64, u64), width: u32, height: u32, grayscale: bool, dpi: u32, native_text: bool }
+priv struct PictureKey { hash: (u64, u64), width: u32, height: u32, grayscale: bool, dpi: u32, native_text: bool, language: str, find_language: bool }
 
 /// A page that isn't sent, as its picture is that of page `same_as`.
 priv struct PictureCopy { outcome: PageOcrOutcome, same_as: u64 }
@@ -22,7 +22,7 @@ fn SamePictures.is_new(mut s: SamePictures, p: OcrPage) -> bool {
     if p.clear.is_some() || !p.options.staying.boxes.is_empty() { return true }
     let i = p.image
     let hash = (std.hash.xxh64(i.data, 0), std.hash.xxh64(i.data, 1))
-    let key = PictureKey { hash, width: i.width, height: i.height, grayscale: i.grayscale, dpi: i.dpi.to_bits(), native_text: p.options.native_text }
+    let key = PictureKey { hash, width: i.width, height: i.height, grayscale: i.grayscale, dpi: i.dpi.to_bits(), native_text: p.options.native_text, language: p.options.language.clone(), find_language: p.options.find_language }
     let .Some(same_as) = s.sent.lookup(key) else {
         s.sent.insert(key, p.outcome.page_number)
         return true
@@ -38,8 +38,8 @@ fn SamePictures.add_copies(s: SamePictures, mut outcomes: Vec<PageOcrOutcome>) {
     for i in 0..outcomes.len() { places.insert(outcomes[i].page_number, i) }
     for c in s.copies {
         let .Some(i) = places.lookup(c.same_as) else { continue }
-        let (results, error, looks_written) = (outcomes[i].results.clone(), outcomes[i].error.clone(), outcomes[i].looks_written)
-        outcomes.push(PageOcrOutcome { results, error, looks_written, ..c.outcome.clone() })
+        let (results, error, looks_written, missing_language, found_language) = (outcomes[i].results.clone(), outcomes[i].error.clone(), outcomes[i].looks_written, outcomes[i].missing_language.clone(), outcomes[i].found_language.clone())
+        outcomes.push(PageOcrOutcome { results, error, looks_written, missing_language, found_language, ..c.outcome.clone() })
     }
     outcomes.sort_by { a, b => a.page_number.cmp(b.page_number) }
 }

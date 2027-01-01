@@ -54,7 +54,7 @@ class WorkerPool:
         self._idle = [None] * self._size
 
     def _start(self) -> Engine:
-        worker = Engine(self._config, self._timeout is not None)
+        worker = Engine(self._config, self._timeout)
         self._workers.add(worker)
         return worker
 

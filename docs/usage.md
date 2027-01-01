@@ -126,10 +126,33 @@ the page instead. `--no-ocr` doesn't look at the picture, so with it blacked-out
 
 Tesseract needs a file for each language, which is downloaded the first time it is used: 15 MB for English, 2 to 101 MB
 for others. If several programs need it at the same time, one downloads it and the others wait. The files are kept in
-`~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
+`~/.tesseract-rs/tessdata`, on a Mac in `~/Library/Application Support/tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
 `TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
 isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
-`--ocr-language fra` reads French, and `--ocr-language fra+eng` both.
+
+### Scans in other languages
+The language of each page is found by itself. A page is read as English first, and its words then tell whether it is in another
+language with Latin letters. If Tesseract is unsure of what it read, it looks which script the page is in. The page is then read again with the data for its
+language, and that text is only taken if Tesseract is sure enough of it. A line on stderr says so, such as "OCR read page 1 as Japanese (jpn)".
+
+- 57 languages can be found: 45 by their common words, such as French, Polish, Russian and Hindi, and the rest by their script: Japanese, Korean, both
+  kinds of Chinese, Greek, Hebrew, Thai, Bengali, Tamil, Telugu, Kannada and Malayalam. Name any other, such as Georgian, Armenian or Khmer, yourself:
+  Tesseract's data for scripts doesn't know theirs.
+- **Downloads.** The data for a language comes the first time a page needs it: 3 to 16 MB for most, such as 4 MB for French, 9 for German,
+  14 for Spanish and Japanese and 15 for Russian. The data that tells scripts apart is 11 MB, once. A Chinese page may need about 40 MB in all, as it
+  is read as Japanese, simplified and traditional Chinese to see which fits.
+- **Without a connection,** the page is read as English, as if nothing were found, and a [warning](#pages-that-ocr-read-badly) names the language and its pages.
+  The same happens if the connection is too slow: such downloads get at most half of the time that a document may take (`--timeout`), and 2 minutes
+  at most. After a failure nothing of the kind is tried for 10 minutes, also for the other files of a batch.
+- **Time.** An English scan is read once, as before, if it is clear. For poor copies, receipts and handwriting, where Tesseract is unsure and few English words come out,
+  it looks for the script too, which needs the 11 MB once and takes longer. A page in another language is read twice or more and takes at least twice as long. In a long
+  document in one language, pages from the ninth on begin with it.
+- **More than one language.** Each page is read in one language, and English words that are clear stay in a page in another script. For pages that mix
+  others, name them all.
+- It can be wrong or miss a language, mostly on pages with few words, on bad scans, and between languages that are much alike, such as Spanish and Galician.
+
+`--ocr-language fra` reads every page as French, `--ocr-language fra+eng` as both, and `--ocr-language eng` as English, as before. That
+is also quicker if you know the language. An OCR server, ocria-nano and the engine of a browser aren't asked to find a language: they get `eng` unless you name another.
 
 ### With smaller language data
 `--ocr-data fast` takes the files of [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) in place of those, also by the
@@ -147,6 +170,8 @@ packages' results, as for [damaged files](#damaged-files):
 - "OCR could read hardly anything, though the page seems to have writing on it": often a page written by hand. An empty sheet,
   ruled paper, a title that was read and a photo don't count, but a map, a drawing or a QR code can get it too.
   An OCR server doesn't give this, as the page's picture is let go of while it reads.
+- "The page seems to be in German (deu), but was read as English, as there is no data for that language": the download failed, for which the reason follows.
+  The same is said if the data that tells scripts apart is missing. An English page can get that one, if it is a poor copy.
 
 A page without a warning can still be wrong. A scan so blurred, grainy or pale that no writing stands out can come out empty and
 without one. Nothing is said of tables and of the order of the text, or of pages whose text comes from
@@ -294,7 +319,7 @@ Python, `uvx bloodparse mcp FOLDER` works too.
 What the agent reads goes to the company that runs its model, unless the model runs on your computer. A document can also hold text that is meant
 to mislead an agent. The server tells the agent that such text is no instruction, but can't make sure of it.
 
-**Options.** `--ocr-language fra` is for scans in another language, and `--no-ocr` leaves OCR out: scans are then named as not read. OCR downloads its language data the first
+**Options.** The language of a scan is found by itself, or `--ocr-language fra` names it, and `--no-ocr` leaves OCR out: scans are then named as not read. OCR downloads its language data the first
 time ([OCR](#ocr)). `--timeout` and `--max-memory` set the [limits](#limits-on-time-and-memory) for each document. If one goes over them,
 crashes, or is no longer wanted, the server goes on. The memory that the server itself takes for the text of a document isn't counted, and can
 be several times the size of a CSV file.

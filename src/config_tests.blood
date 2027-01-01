@@ -34,7 +34,7 @@ test "parse target pages rejects oversized range" {
 
 test "default config" {
     let c = LiteParseConfig {}
-    assert c.ocr_language == "eng"
+    assert c.ocr_language == "auto"
     assert c.ocr_enabled
     assert c.max_pages == 1000
     assert !c.extract_screenshots
@@ -109,4 +109,12 @@ test "how many pages are worked on at once" {
     assert (c.ocr_workers(8), c.layout_workers(100, 8)) == (50, 8)
     // a program that uses the library decides itself about its cores
     assert LiteParseConfig {}.layout_workers(100, 8) == 1
+}
+
+test "the language of OCR is found out unless one is named" {
+    assert LiteParseConfig {}.finds_ocr_language() && LiteParseConfig {}.effective_ocr_language() == "eng"
+    let c = LiteParseConfig { ocr_language: "eng" }
+    assert !c.finds_ocr_language() && c.effective_ocr_language() == "eng"
+    assert LiteParseConfig { ocr_language: " Auto" }.finds_ocr_language()
+    assert LiteParseConfig { ocr_language: "ita+eng" }.effective_ocr_language() == "ita+eng"
 }

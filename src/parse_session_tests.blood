@@ -105,7 +105,7 @@ fn kept_batches(mut session: ParseSession) -> (Vec<str>, str) needs { Pdfium, Te
     let kept = KeptDocument {}
     defer { kept.close() }
     let c = session.config.clone()
-    while session.next_batch_kept(.None, mut kept)? is .Some(b) {
+    while session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)? is .Some(b) {
         let files: Vec<u8> = []
         pages.push(std.json.encode(library_result(b.result, c, mut files)))
         open.push(if kept.open.doc.is_some() { "o" } else { "-" })
@@ -173,22 +173,22 @@ test "a file that is replaced or deleted between batches is not read on from the
         let session = open_session(path, quiet(), 1)?
         let kept = KeptDocument {}
         defer { kept.close() }
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.pages[0].text.contains("Old 1")
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.pages[0].text.contains("Old 2")
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.pages[0].text.contains("Old 1")
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.pages[0].text.contains("Old 2")
         assert kept.open.doc.is_some()
 
         let other = std.path.join(dir, "b.pdf")
         std.sys.Fs.write(other, numbered_pages(Numbered { word: "New" }))?
         std.sys.Fs.rename(other, path)?
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.pages[0].text.contains("New 3")
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.pages[0].text.contains("New 3")
         assert kept.open.doc.is_none()
 
         std.sys.Fs.remove(path)?
-        assert (try session.next_batch_kept(.None, mut kept)).is_err()
+        assert (try session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)).is_err()
         assert kept.open.doc.is_none()
         // tried again by the next call, as without a kept document
         std.sys.Fs.write(path, numbered_pages(Numbered { word: "Back" }))?
-        assert session.next_batch_kept(.None, mut kept)?.get()?.result.pages[0].text.contains("Back 4")
+        assert session.next_batch_kept(.None, LanguageDownloads.new(), mut kept)?.get()?.result.pages[0].text.contains("Back 4")
         std.sys.Fs.remove_tree(dir)?
     }
 }

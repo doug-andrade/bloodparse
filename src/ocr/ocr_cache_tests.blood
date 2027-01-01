@@ -172,3 +172,31 @@ test "only the owner may read what is kept, also in a folder that is open to oth
         assert std.sys.Fs.read_text("$dir/a")? == "more" && std.sys.Fs.stat("$dir/a")?.mode & 0o777 == 0o600
     }
 }
+
+/// Sees Greek in every picture, and counts how often it is asked.
+priv layer OcrEngine.SeesGreek(asked: std.sync.Channel<str>): OcrEngine {
+    fn finds_languages() -> bool { true }
+    fn recognize(_image: OcrPixels, _options: OcrOptions) -> Vec<OcrResult> fails { OcrFailure } { [] }
+    fn script_of(_image: OcrPixels, options: OcrOptions, mut _kept: OcrKept) -> Option<FoundScript> fails { OcrFailure } {
+        let _ = asked.send(options.language.clone())
+        .Some(FoundScript { name: "Greek", sure_of_turn: 7.5 })
+    }
+}
+
+test "the script of a picture is kept too" {
+    let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+    defer { asked.release() }
+    provide { std.sys.MemFs, std.sys.Stdio.Null, OcrEngine.SeesGreek(asked) } {
+        make_cache_dir("/a")?
+        for _ in 0..2u64 {
+            provide { OcrEngine.Cached("/a", .Server("http://x/1", []), true) } {
+                let kept = OcrKept {}
+                assert OcrEngine.finds_languages()
+                assert OcrEngine.script_of(grey(9), OcrOptions { language: "eng", dpi: 150.0 }, mut kept)? == .Some(FoundScript { name: "Greek", sure_of_turn: 7.5 })
+                // which isn't taken for what is read in English
+                assert OcrEngine.recognize(grey(9), OcrOptions { language: "eng", dpi: 150.0 })?.is_empty()
+            }
+        }
+    }
+    assert asked.try_recv().is_ok() && asked.try_recv().is_err()
+}

@@ -151,6 +151,15 @@ test("the engine reads at most numWorkers pages at once, from bytes that the cal
   }
 });
 
+test("without a language, the engine is asked for English", async () => {
+  for (const ocrLanguage of [undefined, "auto"]) {
+    const asked = new Set();
+    const ocrEngine = { recognize: async (_png, _width, _height, language) => { asked.add(language); return read; } };
+    await new LiteParse({ ocrEnabled: true, ocrEngine, ocrLanguage }).parse(scans);
+    assert.deepEqual([...asked], ["eng"]);
+  }
+});
+
 test("an engine that fails", async () => {
   let calls = 0;
   const once = { recognize: async () => (++calls === 1 ? Promise.reject(new Error("no luck")) : read) };

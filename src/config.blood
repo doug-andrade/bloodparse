@@ -93,7 +93,8 @@ pub struct CropBox { top: f32, right: f32, bottom: f32, left: f32 }
 
 @derive(std.Json)
 pub struct LiteParseConfig {
-    ocr_language: str = "eng"
+    /// Tesseract's names of languages with `+` between them, or `auto` to have the language of each page found out.
+    ocr_language: str = "auto"
     ocr_enabled: bool = true
     /// Page number to the path of an image to read instead of a rendering.
     @std.Json(omit_empty) ocr_page_images: Map<str, str> = []
@@ -213,6 +214,14 @@ pub fn LiteParseConfig.output_word_boxes(c: LiteParseConfig) -> bool {
 /// `with_installed_engine` fills in the engine before, where its models are installed.
 pub fn LiteParseConfig.effective_ocr_backend(c: LiteParseConfig) -> OcrBackend {
     c.ocr_backend ?? .Tesseract
+}
+
+/// Whether OCR should find out the language of each page. Only the engine that is built in can.
+pub fn LiteParseConfig.finds_ocr_language(c: LiteParseConfig) -> bool { std.text.lower(c.ocr_language.trim()) == "auto" }
+
+/// The language that OCR begins with, and that an engine that can't find out is told.
+pub fn LiteParseConfig.effective_ocr_language(c: LiteParseConfig) -> str {
+    if c.finds_ocr_language() { "eng" } else { c.ocr_language.clone() }
 }
 
 pub fn LiteParseConfig.effective_dpi(c: LiteParseConfig) -> f32 {

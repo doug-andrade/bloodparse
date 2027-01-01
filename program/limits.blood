@@ -36,6 +36,12 @@ fn set_limits(timeout: Option<u64>, max_memory: Option<u64>) needs { Limits, std
     Limits.set(seconds ?? MOST_SECONDS, megabytes ?? MOST_MEGABYTES, if seconds.is_none() { 1 } else { 0 }, if megabytes.is_none() { 1 } else { 0 })
 }
 
+/// Downloads of language data that nobody named get half of the time that a document has, so that the rest is enough to read it as English.
+fn language_downloads(timeout: Option<u64>) -> LanguageDownloads needs { std.sys.Env } fails { CommandError } {
+    let seconds = (if timeout.is_some() { timeout } else { limit_in("BLOODPARSE_TIMEOUT")? }) ?? MOST_SECONDS
+    if seconds == 0 { LanguageDownloads.new() } else { LanguageDownloads.within(std.num.min(seconds, MOST_SECONDS) * 500) }
+}
+
 /// The number in an environment variable. An empty one is as none.
 fn limit_in(name: str) -> Option<u64> needs { std.sys.Env } fails { CommandError } {
     let .Some(text) = std.sys.Env.var(name) else { return .None }

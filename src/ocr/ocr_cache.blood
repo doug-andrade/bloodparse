@@ -28,6 +28,18 @@ pub layer OcrEngine.Cached(move dir: str, move reader: OcrReader, quiet: bool): 
     fn prefers_grayscale() -> bool { OcrEngine.prefers_grayscale() }
     fn replaces_good_text() -> bool { OcrEngine.replaces_good_text() }
     fn has_tested_confidence() -> bool { OcrEngine.has_tested_confidence() }
+    fn finds_languages() -> bool { OcrEngine.finds_languages() }
+    /// Kept as a reading of one word, in the language `osd`, which is what Tesseract calls the data for that.
+    fn script_of(image: OcrPixels, options: OcrOptions, mut kept: OcrKept) -> Option<FoundScript> fails { OcrFailure } {
+        let asked = OcrOptions { language: SCRIPT_DATA, ..options.clone() }
+        let name = cache_name(reader, image, asked)
+        if name is .Some(n) && readings_in(std.path.join(dir, n)) is .Some(found) { return if found.is_empty() { .None } else { .Some(FoundScript { name: found[0].text.clone(), sure_of_turn: found[0].confidence }) } }
+        let script = OcrEngine.script_of(image, options, mut kept)?
+        let read: Vec<OcrResult> = []
+        if script is .Some(s) { read.push(OcrResult { text: s.name.clone(), bbox: [0.0, 0.0, 0.0, 0.0], confidence: s.sure_of_turn }) }
+        keep_readings(dir, if name.is_some() { name } else { cache_name(reader, image, asked) }, read, warned, quiet)
+        script
+    }
     fn waits_elsewhere() -> bool { OcrEngine.waits_elsewhere() }
     fn grows() -> bool { OcrEngine.grows() }
     fn at_once() -> u64 { OcrEngine.at_once() }

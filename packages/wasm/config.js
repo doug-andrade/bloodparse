@@ -38,6 +38,12 @@ function numbersIn(name, fields) {
   };
 }
 
+/** Only the program finds the language of a page by itself, which it calls "auto". An engine in JavaScript gets English. */
+function language(v) {
+  const name = string(v);
+  return name.trim().toLowerCase() === "auto" ? "eng" : name;
+}
+
 const FORMATS = { json: "json", text: "text", markdown: "markdown", md: "markdown" };
 
 function outputFormat(v) {
@@ -66,7 +72,7 @@ function headers(v) {
 
 /** Each option: how it is read, and its default. */
 const OPTIONS = {
-  ocrLanguage: [string, "eng"],
+  ocrLanguage: [language, "eng"],
   ocrEnabled: [bool, false],
   ocrServerUrl: [string],
   ocrServerHeaders: [headers, []],

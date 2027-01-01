@@ -51,12 +51,12 @@ test "the folder with the language data" {
 }
 
 /// Why there is no data for the language, or nothing if there is.
-priv fn why_missing(dir: str, language: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs } {
-    if (try ensure_language(dir, .Best, language)) is .Err(e) { e.message } else { "" }
+priv fn why_missing(dir: str, language: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+    if (try ensure_language(dir, .Best, language, PATIENT, LanguageDownloads.new())) is .Err(e) { e.message } else { "" }
 }
 
 test "data that is there is not downloaded" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         std.sys.Fs.make_dir_all("/data")?
         std.sys.Fs.write("/data/xyz.traineddata", std.bytes.of_str("stub"))?
         assert why_missing("/data", "xyz") == ""
@@ -66,14 +66,14 @@ test "data that is there is not downloaded" {
 }
 
 test "only data that exists is asked for" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         assert why_missing("/data", "../xyz").contains("there is no Tesseract data for language \"../xyz\"")
         assert http.ClientStubCtrl.requests().is_empty()
     }
 }
 
 test "a download that isn't the file expected is not kept" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/eng.traineddata", 200, "not it")
         let why = why_missing("/data", "eng")
         assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/eng.traineddata")
@@ -83,27 +83,75 @@ test "a download that isn't the file expected is not kept" {
 }
 
 test "the fast data is asked for where it is" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_fast/$TESSDATA_FAST_COMMIT/eng.traineddata", 200, "not it")
-        let why = if (try ensure_language("/data/fast", .Fast, "eng")) is .Err(e) { e.message } else { "" }
+        let why = if (try ensure_language("/data/fast", .Fast, "eng", PATIENT, LanguageDownloads.new())) is .Err(e) { e.message } else { "" }
         assert why.contains("the file isn't the one expected") && why.contains("save that file as /data/fast/eng.traineddata")
     }
 }
 
 test "a download that fails says how" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.on_get("/tesseract-ocr/tessdata_best/$TESSDATA_COMMIT/eng.traineddata", 503, "")
         assert why_missing("/data", "eng").contains("HTTP 503")
     }
 }
 
+/// Why there is no data for a language that nobody named.
+priv fn why_not_helped(downloads: LanguageDownloads, language: str) -> str needs { http.Client, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } {
+    if (try ensure_language("/data", .Best, language, DownloadTime { all_ms: ms_left(downloads.most_ms, 0), ..IMPATIENT }, downloads)) is .Err(e) { e.message } else { "" }
+}
+
+test "after a failure, data that may help isn't asked for again soon" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        let downloads = LanguageDownloads.new()
+        // also if the clock begins at 0
+        assert !downloads.failed_lately(0)
+        assert why_not_helped(downloads, "osd").contains("failed to download")
+        let asked = http.ClientStubCtrl.requests().len()
+        let why = why_not_helped(downloads, "deu")
+        assert why.contains("failed before") && why.contains("/data/deu.traineddata")
+        assert http.ClientStubCtrl.requests().len() == asked
+        // what was named is needed
+        assert (try ensure_language("/data", .Best, "deu", PATIENT, downloads)).is_err()
+        assert http.ClientStubCtrl.requests().len() == asked + 1
+        std.sys.Clock.Test.advance(std.time.millis(600001))
+        assert !why_not_helped(downloads, "deu").contains("failed before")
+        // no time left says nothing of the connection
+        let late = LanguageDownloads.within(0)
+        assert why_not_helped(late, "deu").contains("no time left") && !late.failed_lately(std.sys.Clock.now())
+    }
+}
+
+test "a download that can't be done in time is given up" {
+    let second: u64 = 1000000000
+    // 1 MB a second
+    assert !is_too_slow(3000000, .Some(10000000), 3 * second, 11 * second, 3 * second)
+    assert is_too_slow(3000000, .Some(10000000), 3 * second, 9 * second, 3 * second)
+    // too early to tell, and without a size
+    assert !is_too_slow(1000, .Some(10000000), second, 9 * second, second)
+    assert !is_too_slow(1000, .None, 5 * second, 9 * second, 5 * second)
+    assert is_too_slow(1000, .None, 9 * second, 9 * second, 9 * second)
+    assert is_too_slow(0, .Some(10), 3 * second, 9 * second, 3 * second)
+    assert !is_too_slow(10, .Some(10), 8 * second, 9 * second, 8 * second)
+}
+
+test "nothing is downloaded for a folder that can't be written" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, http.Client.Stub(no_server()) } {
+        // a file where the folder should be
+        std.sys.Fs.write("/data", std.bytes.of_str("x"))?
+        assert why_missing("/data", "eng").contains("failed to save tessdata for language \"eng\"")
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
+
 test "a download that is too large is given up" {
-    provide { http.Client.Stub(no_server()) } {
+    provide { std.sys.Clock.Fixed, http.Client.Stub(no_server()) } {
         http.ClientStubCtrl.set_chunk_size(3)
         http.ClientStubCtrl.on_get("/data", 200, "0123456789")
         let url = "https://files.test/data"
-        assert (try download(url, 10)) is .Ok(all) && all == std.bytes.of_str("0123456789")
-        assert (try download(url, 9)) is .Err(e) && e.message == "the file is too large"
+        assert (try download(url, 10, PATIENT)) is .Ok(all) && all == std.bytes.of_str("0123456789")
+        assert (try download(url, 9, PATIENT)) is .Err(e) && e.message == "the file is too large"
         assert http.ClientStubCtrl.open_body_count() == 0
     }
 }
@@ -127,7 +175,7 @@ priv fn finish_soon(move lock: std.os.Fd, path: str, data: str) needs { std.task
 
 /// Asks for the data of a language that another program downloads, which leaves `left`. Gives what came of it, and the
 /// number of requests.
-priv fn beside_another(left: str) -> (str, u64) needs { std.sys.Env, std.sys.Fs, std.tasks.Tasks, http.Client, http.ClientStubCtrl } fails { std.sys.IoError } {
+priv fn beside_another(left: str) -> (str, u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, http.Client, http.ClientStubCtrl } fails { std.sys.IoError } {
     let dir = std.r#test.TempDir.with_prefix("tessdata")?
     defer std.r#test.TempDir.close(move dir)?
     let folder = dir.path().clone()
@@ -198,7 +246,7 @@ priv fn read_words_once(data_dir: str, languages: str, image: OcrPixels, dpi: f3
 }
 
 test "Tesseract reads a scan" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Pdfium, Resvg, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1, LanguageDownloads.new()) } {
         assert OcrEngine.prefers_grayscale()
         let image = picture_of("receipt_scan.pdf")?
         let words = OcrEngine.recognize(image, OcrOptions { language: "en", dpi: 150.0 })?
@@ -227,7 +275,7 @@ test "threads that share the lines of a page change nothing" {
 }
 
 test "Tesseract's failures are errors" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Tesseract, http.Client.Stub(no_server()), OcrEngine.Tesseract("vendor/tessdata", .Best, 1, LanguageDownloads.new()) } {
         let options = OcrOptions { language: "eng", dpi: 150.0 }
         let empty = try OcrEngine.recognize(OcrPixels { data: [], width: 0, height: 0, grayscale: true, dpi: 150.0 }, options)
         assert empty is .Err(e) && e.message == "Invalid dimensions"

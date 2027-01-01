@@ -1,0 +1,768 @@
+/// Finds the language of a scan, so that OCR reads it with the right data. LiteParse reads every scan as English unless it is
+/// told otherwise.
+///
+/// A page is read as English first. Text in another language that uses Latin letters comes out well enough for its common words
+/// to tell the language. Where the engine is unsure of what it read, it is asked for the script. Then the page is read again,
+/// and the new reading only counts if the engine is about as sure of it, or surer where the script is another one.
+namespace bloodparse;
+
+/// A mean confidence below this, over all letters, may mean another script. On 620 scans, all in other scripts had less.
+priv const SURE_OF_SCRIPT: f32 = 0.82
+/// Fewer letters tell nothing, unless the page shows writing.
+priv const LEAST_LETTERS: u64 = 5
+/// Between this and `SURE_OF_SCRIPT`, a page with so many words needs no look at the script if the score of a language is at least
+/// `CLEAR_WORDS` for each.
+priv const NEARLY_SURE: f32 = 0.7
+priv const MANY_WORDS: u64 = 10
+priv const CLEAR_WORDS: f32 = 1.1
+/// The same for a page of which the engine is less sure, such as handwriting or a poor copy, with so many different common words
+/// of the language. Of 36 scans that were read in another script, none had more than 7 with half of this score.
+priv const CLEAR_WORDS_IF_UNSURE: f32 = 0.9
+priv const MANY_DIFFERENT_WORDS: u64 = 8
+/// With `LEAST_DIFFERENT_WORDS` and so much for each word in English, a page may still be in Latin letters. Then its script only counts if the
+/// engine is as sure of it as `SURE_OF_TURN`, as data for that script may have to be downloaded.
+priv const SOME_WORDS: f32 = 0.35
+/// How far the score of a language has to be above that of English, in all and for each word.
+priv const LEAST_LEAD: f32 = 12.0
+priv const LEAST_LEAD_A_WORD: f32 = 0.3
+/// So many different common words have to be there. Garbled text can have one again and again, such as the sign "ﬁ", a word in Romanian.
+priv const LEAST_DIFFERENT_WORDS: u64 = 3
+/// The same between languages of one script, which share many words. There the first reading has the right letters.
+priv const LEAST_LEAD_A_WORD_WITHIN: f32 = 0.05
+/// Data for the right language can leave the engine a little less sure of a page that it reads well either way.
+priv const LESS_SURE: f32 = 0.04
+/// A reading in another language with Latin letters that is less sure than this needs `MANY_DIFFERENT_WORDS`. Else it is noise, as of
+/// a page on its side.
+priv const SURE_IN_LATIN: f32 = 0.65
+/// The same between languages of one script.
+priv const LESS_SURE_WITHIN: f32 = 0.02
+/// How much surer the engine has to be with another script, how sure it has to be then, and how unsure it was as English for a
+/// page of so many letters to count although it is less sure than that. Below `LEAST_SURE` it is noise, as of a script that the
+/// data for scripts doesn't know.
+priv const SURER: f32 = 0.05
+priv const SURE_IN_SCRIPT: f32 = 0.7
+priv const LOST_AS_ENGLISH: f32 = 0.6
+priv const LETTERS_IF_UNSURE: u64 = 100
+priv const LEAST_SURE: f32 = 0.55
+/// The share of its letters that have to be in the script.
+priv const LEAST_IN_SCRIPT: f32 = 0.3
+/// Of a page that gives no letters as English, the script only counts if the engine is so sure which way up the page is. Of 43 such
+/// scans without text to read, all stayed at 3 or less.
+priv const SURE_OF_TURN: f32 = 5.0
+/// Of any page, the script is a guess if it is less sure than this. Of 95 scans that were read in another script, none had less than 0.86.
+priv const LEAST_SURE_OF_TURN: f32 = 0.5
+/// Latin letters are hardly ever taken for these, so here a guess is worth a look: of 719 poor scans in English, 2 were. A Chinese page
+/// with English names had a sureness of 0.16.
+priv const SELDOM_LATIN: [str; 8] = ["Han", "Hangul", "Korean", "Thai", "Tamil", "Telugu", "Kannada", "Malayalam"]
+/// How sure the engine has to be of the fullest part of a page in another script. Of 51 poor scans in English 43 were below it, and of
+/// 2,415 files none in another script was lost. Where it is surer than `SURE_WITHOUT_PART` which way up the page is, no part is
+/// tried: no page in English reached that.
+priv const LEAST_SURE_OF_PART: f32 = 0.56
+priv const SURE_WITHOUT_PART: f32 = 10.0
+/// With fewer letters on the page, a part may have none, and reading all of it takes little time.
+priv const LETTERS_FOR_PART: u64 = 30
+/// Japanese has more kana than this among its letters. A Chinese page read as Japanese has less.
+priv const LEAST_KANA: f32 = 0.08
+/// With less than this, and the engine less sure than `SURE_FOR_OTHERS`, it may still be Chinese, so the surest reading counts.
+priv const ENOUGH_KANA: f32 = 0.12
+/// Where the engine is unsure of Japanese, so many of its letters have to be Chinese characters. English handwriting read as Japanese
+/// gives 1 or 2% of them and else kana. The Japanese scan with the fewest had 21%.
+priv const LEAST_KANJI_IF_UNSURE: f32 = 0.1
+/// How sure the engine has to be of a page for the pages after it to begin with its language.
+priv const SURE_FOR_OTHERS: f32 = 0.85
+/// So many pages of a document are read without knowing the language of others.
+const FIRST_PAGES: u64 = 8
+
+/// A script by the name that Tesseract has for it, the language to read it with first, and what `script_of` gives for its letters.
+priv struct Script { name: str, language: str, letters: u32 }
+
+/// Tesseract's data for scripts doesn't know Gurmukhi, Gujarati, Oriya and those after Malayalam, which only a page's own text tells.
+priv const READ_SCRIPTS: [Script; 28] = [
+    Script { name: "Cyrillic", language: "rus", letters: SCRIPT_CYRILLIC }
+    Script { name: "Arabic", language: "ara", letters: 0x600 }
+    Script { name: "Japanese", language: "jpn", letters: SCRIPT_CJK }
+    Script { name: "Han", language: "jpn", letters: SCRIPT_CJK }
+    Script { name: "Hiragana", language: "jpn", letters: SCRIPT_CJK }
+    Script { name: "Katakana", language: "jpn", letters: SCRIPT_CJK }
+    Script { name: "Hangul", language: "kor", letters: SCRIPT_CJK }
+    Script { name: "Korean", language: "kor", letters: SCRIPT_CJK }
+    Script { name: "Greek", language: "ell", letters: SCRIPT_GREEK }
+    Script { name: "Hebrew", language: "heb", letters: 0x590 }
+    Script { name: "Thai", language: "tha", letters: 0xE00 }
+    Script { name: "Devanagari", language: "hin", letters: 0x900 }
+    Script { name: "Bengali", language: "ben", letters: 0x980 }
+    Script { name: "Gurmukhi", language: "pan", letters: 0xA00 }
+    Script { name: "Gujarati", language: "guj", letters: 0xA80 }
+    Script { name: "Oriya", language: "ori", letters: 0xB00 }
+    Script { name: "Tamil", language: "tam", letters: 0xB80 }
+    Script { name: "Telugu", language: "tel", letters: 0xC00 }
+    Script { name: "Kannada", language: "kan", letters: 0xC80 }
+    Script { name: "Malayalam", language: "mal", letters: 0xD00 }
+    Script { name: "Sinhala", language: "sin", letters: 0xD80 }
+    Script { name: "Lao", language: "lao", letters: 0xE80 }
+    Script { name: "Tibetan", language: "bod", letters: 0xF00 }
+    Script { name: "Myanmar", language: "mya", letters: 0x1000 }
+    Script { name: "Georgian", language: "kat", letters: 0x10A0 }
+    Script { name: "Armenian", language: "hye", letters: 0x530 }
+    Script { name: "Ethiopic", language: "amh", letters: 0x1200 }
+    Script { name: "Khmer", language: "khm", letters: 0x1780 }
+]
+
+/// The script that a language is read as first with, if it isn't Latin.
+priv fn script_for(language: str) -> Option<Script> {
+    let first = language.clone()
+    if has_words_of(CYRILLIC_WORDS, language) { first = "rus" }
+    if has_words_of(ARABIC_WORDS, language) { first = "ara" }
+    if has_words_of(DEVANAGARI_WORDS, language) { first = "hin" }
+    if language == "chi_sim" || language == "chi_tra" { first = "jpn" }
+    for s in READ_SCRIPTS { if s.language == first { return .Some(s.clone()) } }
+    .None
+}
+
+/// Whether the language is written in another script than Latin.
+fn is_in_own_script(language: str) -> bool { script_for(language).is_some() }
+
+priv fn has_words_of(languages: [(str, str)], language: str) -> bool { languages.any { l => l.0 == language } }
+
+/// The words of a text, small and without accents, with how often each is there.
+priv struct WordCounts { counts: std.BTreeMap<str, u64>, all: u64 = 0 }
+
+priv fn WordCounts.of(text: str) -> WordCounts {
+    let out = WordCounts { counts: std.BTreeMap.new() }
+    let word = ""
+    let letters: u64 = 0
+    for ch in text.chars() {
+        let c: u32 = ch
+        if is_alphabetic(c) || is_mark(c) {
+            fold_letter(c, mut word)
+            letters += 1
+        } else { out.add(mut word, mut letters) }
+    }
+    out.add(mut word, mut letters)
+    out
+}
+
+priv fn WordCounts.add(mut w: WordCounts, mut word: str, mut letters: u64) {
+    let is_word = !word.is_empty()
+    letters = 0
+    if !is_word { return }
+    let found = std.mem.replace(mut word, "")
+    // the lists for Latin letters have none of a single letter
+    if found.len() < 2 { return }
+    w.all += 1
+    let before = w.counts.get_cloned(found) ?? 0
+    w.counts.insert(found, before + 1)
+}
+
+/// Adds a letter as language_words.blood has it.
+priv fn fold_letter(c: u32, mut to: str) {
+    let small = lower_char(c)
+    if small < 0x80 {
+        to.push_char(as_char(small))
+        return
+    }
+    let (from, end) = (0u64, FOLDED_LETTERS.len())
+    while from < end {
+        let middle = (from + end) / 2
+        if FOLDED_LETTERS[middle].0 < small { from = middle + 1 } else { end = middle }
+    }
+    if from < FOLDED_LETTERS.len() && FOLDED_LETTERS[from].0 == small { to.push(FOLDED_LETTERS[from].1) } else { to.push_char(as_char(small)) }
+}
+
+/// The score of each language, in the order of `lists`. A word counts the more, the more common it is in the language.
+priv fn WordCounts.scores(w: WordCounts, lists: [(str, str)]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for l in lists {
+        let score: f32 = 0.0
+        let rank: f32 = 0.0
+        for word in l.1.split(" ") {
+            if w.counts.get_view(word) is .Some(n) { score += n.to_f32() * ((4 * COMMON_WORDS).to_f32() / (rank + 8.0)).ln() }
+            rank += 1.0
+        }
+        out.push(score)
+    }
+    out
+}
+
+/// How many different words of a list are there.
+priv fn WordCounts.different_words(w: WordCounts, words: str) -> u64 {
+    let out: u64 = 0
+    for word in words.split(" ") { if w.counts.get_view(word) is .Some(_) { out += 1 } }
+    out
+}
+
+/// The place of the highest score.
+priv fn highest(scores: [f32]) -> u64 {
+    let best: u64 = 0
+    for i in 1..scores.len() { if scores[i] > scores[best] { best = i } }
+    best
+}
+
+/// What the words of a text say of its language, if it uses Latin letters. `all` counts the words, and `different` the common ones
+/// of the language that are there.
+struct LatinGuess { language: str, score: f32, english: f32, all: u64, different: u64 }
+
+priv fn latin_guess(text: str) -> LatinGuess {
+    let words = WordCounts.of(text)
+    let scores = words.scores(LATIN_WORDS)
+    let best = highest(scores)
+    // English is the first of the list
+    LatinGuess { language: LATIN_WORDS[best].0.clone(), score: scores[best], english: scores[0], all: words.all, different: words.different_words(LATIN_WORDS[best].1) }
+}
+
+/// Whether the text is clearly in `language`, and not in English unless that is it.
+fn LatinGuess.is_clear(g: LatinGuess) -> bool {
+    let lead = if g.language == "eng" { g.score } else { g.score - g.english }
+    lead > LEAST_LEAD && lead > g.all.to_f32() * LEAST_LEAD_A_WORD && g.different >= LEAST_DIFFERENT_WORDS
+}
+
+/// Whether the words leave no doubt that the letters are Latin ones. `sure` is how sure the engine was of them.
+fn LatinGuess.has_clear_words(g: LatinGuess, sure: f32) -> bool {
+    let all = g.all.to_f32()
+    (sure >= NEARLY_SURE && g.all >= MANY_WORDS && g.score >= all * CLEAR_WORDS) || (g.different >= MANY_DIFFERENT_WORDS && g.score >= all * CLEAR_WORDS_IF_UNSURE)
+}
+
+/// Whether the words make Latin letters likely. Only English counts, as garbled text has words of one of so many languages.
+fn LatinGuess.has_some_words(g: LatinGuess) -> bool { g.different >= LEAST_DIFFERENT_WORDS && g.english >= g.all.to_f32() * SOME_WORDS }
+
+/// Which language of the script of `first` the text is in. `first` itself unless another is clearly ahead.
+priv fn language_within(first: str, text: str) -> str {
+    match first {
+        "rus" => leading_language(CYRILLIC_WORDS, text)
+        "ara" => leading_language(ARABIC_WORDS, text)
+        "hin" => leading_language(DEVANAGARI_WORDS, text)
+        _ => first.clone()
+    }
+}
+
+/// The first of the list, unless another is clearly ahead.
+priv fn leading_language(lists: [(str, str)], text: str) -> str {
+    let words = WordCounts.of(text)
+    let scores = words.scores(lists)
+    let best = highest(scores)
+    let lead = scores[best] - scores[0]
+    if lead > LEAST_LEAD && lead > words.all.to_f32() * LEAST_LEAD_A_WORD_WITHIN { lists[best].0.clone() } else { lists[0].0.clone() }
+}
+
+/// Text of the page's own in Latin letters says nothing with fewer letters, as a scan can have a footer in another language.
+priv const ENOUGH_OWN_LETTERS: u64 = 200
+
+/// The language that text of the page's own is in, or `.None` if it isn't clear. Chinese isn't told apart here.
+fn language_of_items(items: [TextItem]) -> Option<str> {
+    let text = ""
+    for it in items {
+        text.push(it.text)
+        text.push(" ")
+    }
+    let letters = to_chars(text).filter { c => is_alphabetic(c) }
+    let (all, kana) = (letters.len(), letters.count { c => is_kana(c) })
+    if all == 0 { return .None }
+    for s in READ_SCRIPTS {
+        let own = letters.count { c => script_of(c) == s.letters }
+        if own < UNREAD_MIN_LETTERS || own * 2 <= all { continue }
+        if s.letters != SCRIPT_CJK { return .Some(language_within(s.language, text)) }
+        if kana.to_f32() >= all.to_f32() * LEAST_KANA { return .Some("jpn") }
+        let hangul = letters.count { c => c >= 0xAC00 && c <= 0xD7AF }
+        return if hangul * 2 > all { .Some("kor") } else { .None }
+    }
+    if all < ENOUGH_OWN_LETTERS { return .None }
+    let guess = latin_guess(text)
+    if guess.is_clear() { .Some(guess.language) } else { .None }
+}
+
+/// The language that a page's own text says it is to be read in, or `.None` if that isn't clear.
+fn language_of_text(page: Page) -> Option<str> {
+    let language = language_of_items(page.text_items)?
+    if garbled_scope(page) is .None { return .Some(language) }
+    // Garbled text in Latin letters says nothing. In another script it isn't read anew in its language: unread_scripts.blood
+    // keeps it if English fails to read it.
+    if is_in_own_script(language) { .Some("eng") } else { .None }
+}
+
+priv fn is_kana(c: u32) -> bool { c >= 0x3040 && c <= 0x30FF }
+
+priv fn is_kanji(c: u32) -> bool { c >= 0x4E00 && c <= 0x9FFF }
+
+/// A script by Tesseract's name for it, and how sure the engine is of which way up the page is. A picture without text leaves it unsure.
+@derive(Eq)
+struct FoundScript { name: str, sure_of_turn: f32 }
+
+/// Data that would have been needed and isn't there. `language` is `osd` for the data that tells scripts apart.
+@derive(Eq)
+struct MissingLanguage { language: str, why: str }
+
+/// What came of a page. `language` is the one it is in, if that is clear, and `read_as` the one whose data read it.
+struct FoundReading { read: Result<Vec<OcrResult>, OcrFailure>, read_as: str = "eng", language: Option<str> = .None, missing: Option<MissingLanguage> = .None }
+
+/// A page as it was read with one language. `letters` counts digits too.
+priv struct LanguageReading { language: str, results: Vec<OcrResult>, letters: u64, sure: f32 }
+
+priv fn LanguageReading.of(language: str, move results: Vec<OcrResult>) -> LanguageReading {
+    let (letters, sure) = (0u64, 0f32)
+    for r in results {
+        let n = letters_in(r.text)
+        letters += n
+        sure += r.confidence * n.to_f32()
+    }
+    LanguageReading { language: language.clone(), results, letters, sure: if letters == 0 { 0.0 } else { sure / letters.to_f32() } }
+}
+
+priv fn LanguageReading.text(r: LanguageReading) -> str {
+    let out = ""
+    for w in r.results {
+        out.push(w.text)
+        out.push(" ")
+    }
+    out
+}
+
+/// The share of the letters in a reading that `matches`.
+priv fn LanguageReading.share_of(r: LanguageReading, matches: u32 -> bool) -> f32 {
+    let (all, own) = (0u64, 0u64)
+    for w in r.results {
+        for c in to_chars(w.text) {
+            if !is_alphabetic(c) { continue }
+            all += 1
+            if matches(c) { own += 1 }
+        }
+    }
+    if all == 0 { 0.0 } else { own.to_f32() / all.to_f32() }
+}
+
+/// The picture of a page, with what it was read as.
+priv struct PageReader { image: OcrPixels, options: OcrOptions, missing: Option<MissingLanguage> = .None }
+
+/// `.None` if the engine can't, mostly as it has no data for the language.
+priv fn PageReader.read(mut p: PageReader, language: str, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+    p.options.language = language.clone()
+    match (try OcrEngine.recognize_next(p.image, p.options, mut kept)) {
+        .Ok(results) => .Some(LanguageReading.of(language, results))
+        .Err(e) => {
+            if p.missing.is_none() { p.missing = .Some(MissingLanguage { language: language.clone(), why: e.message }) }
+            .None
+        }
+    }
+}
+
+/// Reads a page whose language isn't known. `order` counts the pages of the document that are read, from 0.
+/// With `options.language` other than English, the page's own text is in that language.
+fn read_in_its_language(move image: OcrPixels, options: OcrOptions, order: u64, pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>, mut kept: OcrKept) -> (FoundReading, OcrPixels) needs { OcrEngine } {
+    let own = options.language.clone()
+    let p = PageReader { image, options: options.clone() }
+    let out = p.find(move own, order, pages, known, mut kept)
+    (out, p.image)
+}
+
+priv fn PageReader.find(mut p: PageReader, move own: str, order: u64, pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>, mut kept: OcrKept) -> FoundReading needs { OcrEngine } {
+    let is_latin = !is_in_own_script(own)
+    if own != "eng" && is_latin {
+        if p.read(own, mut kept) is .Some(r) { return FoundReading { read: .Ok(r.results), read_as: own.clone(), language: .Some(own) } }
+        let read = try OcrEngine.recognize_next(p.image, OcrOptions { language: "eng", ..p.options.clone() }, mut kept)
+        return FoundReading { read, missing: p.missing.clone() }
+    }
+    let english: Option<Vec<OcrResult>> = .None
+    let hint = if own != "eng" { own } else if order < FIRST_PAGES { "eng" } else {
+        // reading it as English is rarely in vain, so that isn't put off
+        if !known.is_closed() {
+            p.options.language = "eng"
+            match (try OcrEngine.recognize_next(p.image, p.options, mut kept)) {
+                .Ok(r) => english = .Some(r)
+                .Err(e) => return FoundReading { read: .Err(e) }
+            }
+        }
+        language_of_first_pages(pages, known)
+    }
+    let as_hint: Option<LanguageReading> = .None
+    if hint != "eng" && script_for(hint).is_none() {
+        as_hint = p.read(hint, mut kept)
+        if as_hint is .Some(r) && r.sure >= SURE_FOR_OTHERS {
+            let guess = latin_guess(r.text())
+            if guess.language == hint && guess.is_clear() { return FoundReading { read: .Ok(r.results.clone()), read_as: hint.clone(), language: .Some(hint) } }
+        }
+    }
+    if english.is_none() {
+        p.options.language = "eng"
+        match (try OcrEngine.recognize_next(p.image, p.options, mut kept)) {
+            .Ok(r) => english = .Some(r)
+            .Err(e) => return FoundReading { read: .Err(e) }
+        }
+    }
+    let first = LanguageReading.of("eng", english ?? [])
+    let guess = latin_guess(first.text())
+    let has_clear_words = guess.has_clear_words(first.sure)
+    // Some scripts give no letter at all as English. The look for writing spoils its picture.
+    let is_unread = first.letters < LEAST_LETTERS && copy_looks_written(p.image.clone(), first.results)
+    if is_unread || (first.letters >= LEAST_LETTERS && first.sure < SURE_OF_SCRIPT && !has_clear_words) {
+        if p.read_script(first, guess.has_some_words(), hint, mut kept) is .Some(r) {
+            let is_sure = r.sure >= SURE_FOR_OTHERS
+            return FoundReading { read: .Ok(with_english_words(r.results, first.results)), read_as: r.language.clone(), language: if is_sure { .Some(r.language) } else { .None }, missing: p.missing.clone() }
+        }
+    }
+    // noise can have a few English words, so it is still said if the data for scripts was missed
+    if guess.is_clear() && guess.language == "eng" { return FoundReading { read: .Ok(first.results), language: .Some("eng"), missing: p.missing.clone() } }
+    if guess.is_clear() {
+        let was_read = as_hint is .Some(r) && r.language == guess.language
+        let again = if was_read { as_hint.clone() } else { p.read(guess.language, mut kept) }
+        if again is .Some(r) && r.sure >= first.sure - (if first.sure >= SURE_OF_SCRIPT { LESS_SURE } else { 0.0 }) {
+            let (best, words) = p.read_closer(r, mut kept)
+            if best.sure >= SURE_IN_LATIN || words.different >= MANY_DIFFERENT_WORDS {
+                // it is surely in Latin letters, so the data for scripts isn't missed
+                let missing = p.missing.clone()
+                if missing is .Some(m) && m.language == SCRIPT_DATA { missing = .None }
+                return FoundReading { missing, read: .Ok(best.results.clone()), read_as: best.language.clone(), language: if best.sure >= SURE_FOR_OTHERS { .Some(best.language) } else { .None } }
+            }
+        }
+    } else if as_hint is .Some(r) && r.sure >= first.sure {
+        // too few words to tell, as on a page with a title
+        return FoundReading { read: .Ok(r.results.clone()), read_as: r.language.clone() }
+    }
+    FoundReading { read: .Ok(first.results), missing: p.missing.clone() }
+}
+
+/// The surer one of both kinds of Chinese.
+priv fn PageReader.read_chinese(mut p: PageReader, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+    let simplified = p.read("chi_sim", mut kept)?
+    let traditional = p.read("chi_tra", mut kept)?
+    .Some(if traditional.sure > simplified.sure { traditional } else { simplified })
+}
+
+/// The words of a better reading can tell of a closer language, such as Spanish of a page that was read as Catalan. Gives the
+/// reading to keep, with what its words say.
+priv fn PageReader.read_closer(mut p: PageReader, read: LanguageReading, mut kept: OcrKept) -> (LanguageReading, LatinGuess) needs { OcrEngine } {
+    let guess = latin_guess(read.text())
+    if guess.language != read.language && guess.language != "eng" && guess.is_clear() && p.read(guess.language, mut kept) is .Some(r) && r.sure >= read.sure {
+        let closer = latin_guess(r.text())
+        return (r, closer)
+    }
+    (read.clone(), guess)
+}
+
+priv fn copy_looks_written(move image: OcrPixels, read: [OcrResult]) -> bool { looks_written(mut image, read) }
+
+/// Reads a page in the script that the engine sees in it, or in that of `hint`. `.None` if that is Latin, or if the reading as
+/// English is as good.
+priv fn PageReader.read_script(mut p: PageReader, english: LanguageReading, may_be_latin: bool, hint: str, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+    if script_for(hint) is .Some(s) && p.read_as(s, english, mut kept) is .Some(r) { return .Some(r) }
+    let found = match (try p.script(english, mut kept)) {
+        .Ok(n) => n?
+        .Err(e) => {
+            if p.missing.is_none() { p.missing = .Some(MissingLanguage { language: SCRIPT_DATA, why: e.message }) }
+            return .None
+        }
+    }
+    let least = if english.letters < LEAST_LETTERS { SURE_OF_TURN }
+        else if (SELDOM_LATIN.any { n => n == found.name }) { 0.0 }
+        else if may_be_latin { SURE_OF_TURN }
+        else { LEAST_SURE_OF_TURN }
+    if found.sure_of_turn < least { return .None }
+    for s in READ_SCRIPTS {
+        if s.name != found.name { continue }
+        return if p.is_worth_reading(s, found.sure_of_turn, english, mut kept) { p.read_as(s, english, mut kept) } else { .None }
+    }
+    .None
+}
+
+/// The script that the engine sees in a small copy of the page.
+priv fn PageReader.script(mut p: PageReader, english: LanguageReading, mut kept: OcrKept) -> Option<FoundScript> needs { OcrEngine } fails { OcrFailure } {
+    let step = script_step(p.image, english.results)
+    if step == 1 { return OcrEngine.script_of(p.image, p.options, mut kept)? }
+    let small = smaller_copy(p.image, step)
+    OcrEngine.script_of(small, OcrOptions { dpi: small.dpi, ..p.options.clone() }, mut kept)?
+}
+
+/// Whether a part of the page reads well enough in the script for all of it to be read, which can take longer than all before.
+priv fn PageReader.is_worth_reading(mut p: PageReader, script: Script, sure_of_turn: f32, english: LanguageReading, mut kept: OcrKept) -> bool needs { OcrEngine } {
+    if sure_of_turn >= SURE_WITHOUT_PART || english.letters < LETTERS_FOR_PART { return true }
+    let .Some(part) = fullest_part(p.image, english.results) else { return true }
+    let picture = copy_of_part(p.image, part, english.results)
+    let options = OcrOptions { language: script.language.clone(), dpi: picture.dpi, ..p.options.clone() }
+    // without data, reading all of it says why
+    let .Ok(results) = (try OcrEngine.recognize_next(picture, options, mut kept)) else { return true }
+    LanguageReading.of(script.language, results).sure >= LEAST_SURE_OF_PART
+}
+
+priv fn PageReader.read_as(mut p: PageReader, script: Script, english: LanguageReading, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+    let read = p.read(script.language, mut kept)?
+    if script.language == "jpn" {
+        if read.letters < LEAST_LETTERS { return .None }
+        let kana = read.share_of { c => is_kana(c) }
+        if kana < LEAST_KANA {
+            read = p.read_chinese(mut kept)?
+        } else if kana < ENOUGH_KANA && read.sure < SURE_FOR_OTHERS {
+            let missing = p.missing.clone()
+            if p.read_chinese(mut kept) is .Some(r) && r.sure > read.sure { read = r }
+            // it was only a try
+            p.missing = missing
+        }
+    } else {
+        let language = language_within(script.language, read.text())
+        if language != script.language && p.read(language, mut kept) is .Some(r) && r.sure >= read.sure - LESS_SURE_WITHIN { read = r }
+    }
+    let letters = script.letters
+    let in_script = read.share_of { c => script_of(c) == letters }
+    let is_likely = read.language != "jpn" || (read.share_of { c => is_kanji(c) }) >= LEAST_KANJI_IF_UNSURE
+    let is_sure = read.sure >= SURE_IN_SCRIPT || (is_likely && english.sure < LOST_AS_ENGLISH && read.sure >= LEAST_SURE && read.letters >= LETTERS_IF_UNSURE)
+    if is_sure && read.sure >= english.sure + SURER && in_script >= LEAST_IN_SCRIPT { .Some(read) } else { .None }
+}
+
+/// How sure the engine has to be of an English word on a page in another script, and by how much surer than of what it read there
+/// with the script's own data.
+priv const SURE_WORD: f32 = 0.9
+priv const SURER_WORD: f32 = 0.05
+/// The share of the smaller of two boxes that both have, if they are of one word.
+priv const SAME_PLACE: f32 = 0.3
+/// Data for some scripts has no Latin letters, or few. Letters that look like Cyrillic ones tell nothing.
+priv const LIKE_CYRILLIC: str = "AaBbCcEeHKkMOoPpTXxYy"
+
+/// The words of a page in another script, with the English ones among them that only the reading as English has right.
+priv fn with_english_words(own: Vec<OcrResult>, english: Vec<OcrResult>) -> Vec<OcrResult> {
+    let out = own.clone()
+    let new_line: u64 = 0
+    for r in own { if r.line is .Some(l) { new_line = std.num.max(new_line, l + 1) } }
+    for e in english {
+        if e.confidence < SURE_WORD || !is_latin_word(e.text) { continue }
+        let there: Vec<u64> = []
+        let surest: f32 = 0.0
+        for i in 0..out.len() {
+            if shared_part(out[i].bbox, e.bbox) > SAME_PLACE {
+                there.push(i)
+                surest = surest.max(out[i].confidence)
+            }
+        }
+        if there.is_empty() {
+            let word = e.clone()
+            let at = out.len()
+            if place_in_line(out, e.bbox) is .Some(found) {
+                at = found.0
+                word.line = .Some(found.1)
+            } else if e.line is .Some(l) { word.line = .Some(new_line + l) }
+            out = with_word(out, at, at, word)
+            continue
+        }
+        let (first, last) = (there[0], there[there.len() - 1])
+        // a longer word that has more than this one stays
+        let room = (e.bbox[2] - e.bbox[0]) * 0.25
+        if (there.any { i => out[i].bbox[0] < e.bbox[0] - room || out[i].bbox[2] > e.bbox[2] + room }) { continue }
+        if surest > e.confidence - SURER_WORD || last - first + 1 != there.len() { continue }
+        out = with_word(out, first, last + 1, OcrResult { line: out[first].line, ..e.clone() })
+    }
+    out
+}
+
+/// `words` with `word` in place of those from `from` up to `to`.
+priv fn with_word(words: Vec<OcrResult>, from: u64, to: u64, move word: OcrResult) -> Vec<OcrResult> {
+    let out = words.slice(0, from)
+    out.push(word)
+    out.append_cloned(words.slice(to, words.len()))
+    out
+}
+
+/// Whether a word of two letters or more has one that no Cyrillic letter looks like.
+priv fn is_latin_word(text: str) -> bool {
+    let letters: u64 = 0
+    let telling = false
+    let alike = to_chars(LIKE_CYRILLIC)
+    for ch in text.chars() {
+        let c: u32 = ch
+        if !is_ascii_letter(c) { continue }
+        letters += 1
+        if !alike.contains(c) { telling = true }
+    }
+    letters >= 2 && telling
+}
+
+/// The share of the smaller of two boxes that the other covers.
+priv fn shared_part(a: [f32; 4], b: [f32; 4]) -> f32 {
+    let (across, down) = (a[2].min(b[2]) - a[0].max(b[0]), a[3].min(b[3]) - a[1].max(b[1]))
+    if across <= 0.0 || down <= 0.0 { return 0.0 }
+    across * down / ((a[2] - a[0]) * (a[3] - a[1])).min((b[2] - b[0]) * (b[3] - b[1])).max(1.0)
+}
+
+/// Where a word with this box belongs in the nearest line at its height, and that line. Lines can run from right to left.
+priv fn place_in_line(words: Vec<OcrResult>, box: [f32; 4]) -> Option<(u64, u64)> {
+    let found: Option<(u64, u64)> = .None
+    let nearest = std.f32.INFINITY
+    let start: u64 = 0
+    while start < words.len() {
+        let end = start + 1
+        while end < words.len() && words[end].line == words[start].line { end += 1 }
+        let (left, top, right, bottom) = (std.f32.INFINITY, std.f32.INFINITY, 0f32, 0f32)
+        for i in start..end {
+            let b = words[i].bbox
+            left = left.min(b[0])
+            top = top.min(b[1])
+            right = right.max(b[2])
+            bottom = bottom.max(b[3])
+        }
+        let shared = bottom.min(box[3]) - top.max(box[1])
+        let away = (left - box[2]).max(box[0] - right).max(0.0)
+        if words[start].line is .Some(line) && shared * 2.0 > (bottom - top).min(box[3] - box[1]) && away < nearest {
+            nearest = away
+            let runs_left = words[end - 1].bbox[0] < words[start].bbox[0]
+            let at = start
+            while at < end && (if runs_left { words[at].bbox[0] > box[0] } else { words[at].bbox[0] < box[0] }) { at += 1 }
+            found = .Some((at, line))
+        }
+        start = end
+    }
+    found
+}
+
+/// What the first pages of a document tell of its language. The pages after them begin with that, which saves reading most of
+/// them as English first. It is the same whatever the order in which pages are done. It goes with a channel that nothing is sent
+/// through, and that is closed once the language is known.
+struct FirstPages { priv done: u64 = 0, priv found: Option<str> = .None, priv are_mixed: bool = false }
+
+/// To be called once for each of the first pages, whatever came of it.
+fn first_page_done(pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>, order: u64, language: Option<str>) {
+    if order >= FIRST_PAGES { return }
+    let is_known = std.sync.Shared.with_mutex<FirstPages, bool>(pages, |mut f: FirstPages| {
+        f.done += 1
+        if language is .Some(l) {
+            if f.found is .Some(other) && other != l { f.are_mixed = true }
+            f.found = .Some(l.clone())
+        }
+        f.done == FIRST_PAGES || f.are_mixed || f.found == .Some("eng")
+    })
+    if is_known { known.close() }
+}
+
+/// Waits until it is known. English unless all pages that tell are in one other language.
+priv fn language_of_first_pages(pages: std.sync.Shared<std.sync.Mutex<FirstPages>>, known: std.sync.Channel<()>) -> str {
+    // nothing is ever sent, so this ends when the channel is closed
+    let _ = try known.recv()
+    std.sync.Shared.with_mutex<FirstPages, str>(pages, |mut f: FirstPages| {
+        if f.are_mixed { "eng" } else { f.found.clone() ?? "eng" }
+    })
+}
+
+/// The names of the languages that can be found, for messages.
+priv const LANGUAGE_NAMES: [(str, str); 68] = [
+    ("eng", "English")
+    ("fra", "French")
+    ("deu", "German")
+    ("spa", "Spanish")
+    ("ita", "Italian")
+    ("por", "Portuguese")
+    ("nld", "Dutch")
+    ("pol", "Polish")
+    ("ces", "Czech")
+    ("slk", "Slovak")
+    ("ron", "Romanian")
+    ("hun", "Hungarian")
+    ("swe", "Swedish")
+    ("nor", "Norwegian")
+    ("dan", "Danish")
+    ("fin", "Finnish")
+    ("est", "Estonian")
+    ("lav", "Latvian")
+    ("lit", "Lithuanian")
+    ("hrv", "Croatian")
+    ("slv", "Slovenian")
+    ("tur", "Turkish")
+    ("vie", "Vietnamese")
+    ("ind", "Indonesian")
+    ("cat", "Catalan")
+    ("glg", "Galician")
+    ("eus", "Basque")
+    ("sqi", "Albanian")
+    ("isl", "Icelandic")
+    ("afr", "Afrikaans")
+    ("rus", "Russian")
+    ("ukr", "Ukrainian")
+    ("bul", "Bulgarian")
+    ("srp", "Serbian")
+    ("mkd", "Macedonian")
+    ("bel", "Belarusian")
+    ("kaz", "Kazakh")
+    ("mon", "Mongolian")
+    ("kir", "Kyrgyz")
+    ("ara", "Arabic")
+    ("fas", "Persian")
+    ("urd", "Urdu")
+    ("hin", "Hindi")
+    ("mar", "Marathi")
+    ("nep", "Nepali")
+    ("jpn", "Japanese")
+    ("chi_sim", "Simplified Chinese")
+    ("chi_tra", "Traditional Chinese")
+    ("kor", "Korean")
+    ("ell", "Greek")
+    ("heb", "Hebrew")
+    ("tha", "Thai")
+    ("ben", "Bengali")
+    ("pan", "Punjabi")
+    ("guj", "Gujarati")
+    ("ori", "Odia")
+    ("tam", "Tamil")
+    ("tel", "Telugu")
+    ("kan", "Kannada")
+    ("mal", "Malayalam")
+    ("sin", "Sinhala")
+    ("lao", "Lao")
+    ("bod", "Tibetan")
+    ("mya", "Burmese")
+    ("kat", "Georgian")
+    ("hye", "Armenian")
+    ("amh", "Amharic")
+    ("khm", "Khmer")
+]
+
+/// The English name of a language, or Tesseract's name for it.
+fn language_name(language: str) -> str {
+    for l in LANGUAGE_NAMES { if l.0 == language { return l.1.clone() } }
+    language.clone()
+}
+
+/// Which pages were read in another language than English, if nobody named it. One line for each language.
+fn found_languages(outcomes: [PageOcrOutcome]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for o in outcomes {
+        let .Some(language) = o.found_language.clone() else { continue }
+        if seen.contains(language) { continue }
+        seen.push(language.clone())
+        let pages: Vec<u64> = []
+        for other in outcomes { if other.found_language is .Some(l) && l == language { pages.push(other.page_number) } }
+        let who = if pages.len() == 1 { "page ${pages[0]}" } else { pages_in_words(pages).replace("Pages", "pages") }
+        out.push("OCR read $who as ${language_name(language)} ($language)")
+    }
+    out
+}
+
+/// A warning for each kind of data that wasn't there, with the pages that would have needed it, apart by the
+/// language that they were read as instead.
+fn missing_language_warnings(outcomes: [PageOcrOutcome]) -> Vec<ParseWarning> {
+    let out: Vec<ParseWarning> = []
+    let seen: Vec<str> = []
+    for o in outcomes {
+        let .Some(m) = o.missing_language else { continue }
+        let read_as = o.found_language.clone() ?? "eng"
+        let kind = "${m.language} $read_as"
+        if seen.contains(kind) { continue }
+        seen.push(kind)
+        let pages: Vec<u64> = []
+        for other in outcomes {
+            if other.missing_language is .Some(n) && n.language == m.language && (other.found_language.clone() ?? "eng") == read_as { pages.push(other.page_number) }
+        }
+        let (is_one, who) = (pages.len() == 1, pages_in_words(pages))
+        let was_read = "${if is_one { "was" } else { "were" }} read as ${language_name(read_as)}"
+        let what = if m.language == SCRIPT_DATA {
+            "$who may be in a script other than Latin, but $was_read, as the data to tell isn't there. The option --ocr-language says which language it is"
+        } else {
+            "$who ${if is_one { "seems" } else { "seem" }} to be in ${language_name(m.language)} (${m.language}), but $was_read, as there is no data for that language"
+        }
+        out.push(ParseWarning { page_number: if is_one { .Some(pages[0].to_u32()) } else { .None }, message: "$what: ${m.why}" })
+    }
+    out
+}
+
+/// Such as "Pages 1, 2, 5 and 12 more". A warning about one page has its number elsewhere.
+priv fn pages_in_words(pages: Vec<u64>) -> str {
+    if pages.len() == 1 { return "The page" }
+    let named = pages.slice(0, std.num.min(pages.len(), MOST_PAGES_NAMED)).map { p => "$p" }
+    let last = if pages.len() > MOST_PAGES_NAMED { "${pages.len() - MOST_PAGES_NAMED} more" } else { named.pop() ?? "" }
+    "Pages ${std.text.join(named, ", ")} and $last"
+}
+
+priv const MOST_PAGES_NAMED: u64 = 10

@@ -497,6 +497,9 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       for other Blood projects, and WebAssembly
 - [x] A server for AI agents by the Model Context Protocol (`bp mcp`, `program/mcp_server.blood`), for files on the same computer, over stdin and
       stdout. Left out: files that need LibreOffice, and showing hidden sheets, rows and slides: the agent is only told how many there are
+- [x] The language of a scan is found by itself (`find_language.blood`). Of 259 scans from the web that it wasn't tuned on, 109 are now read in another language
+      than English, two of them in a close but wrong one, and the other 150 come out as before. About ten of those are in another language that it missed
+  - [ ] Pages turned on their side or upside down, and scripts that Tesseract's data for scripts doesn't know, such as Georgian
 - [ ] Less OCR for pages where only a few characters have no meaning, such as the apostrophes of one font. The whole page is read again for
       those
   - [x] Tesseract leaves out lines whose words are dropped for the page's own text, with the same output: page 8 of arXiv 1512.03385
