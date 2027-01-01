@@ -47,6 +47,8 @@ struct Service {
     kept: KeptDocument = KeptDocument {}
     /// What `batch_file` learns about the OCR server, for the files after it.
     ocr_health: OcrServerHealth = OcrServerHealth.new()
+    /// What all documents learn about downloading language data.
+    downloads: LanguageDownloads
 }
 
 /// Carries out one request. Gives the JSON of what it asked for, and puts the bytes of pictures in `files`.
@@ -60,7 +62,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
     // nothing else may find a document open, and `open` lets go of the session with its bytes
     if op != "next" { s.kept.close() }
     if op == "configure" {
-        s = Service { config: (request.config.clone() ?? LiteParseConfig {}).with_installed_engine() }
+        s = Service { config: (request.config.clone() ?? LiteParseConfig {}).with_installed_engine(), downloads: std.mem.replace(mut s.downloads, LanguageDownloads.new()) }
         return "true"
     }
     let c = s.config.clone()
@@ -69,7 +71,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
         s.table_model_read = true
     }
     if op == "parse" {
-        let r = if request.path is .Some(p) { parse_file_with(p, c, s.table_model, OcrServerHealth.new())? } else { parse_data_with(data, c, s.table_model)? }
+        let r = if request.path is .Some(p) { parse_file_with(p, c, s.table_model, OcrServerHealth.new(), s.downloads)? } else { parse_data_with(data, c, s.table_model, OcrServerHealth.new(), s.downloads)? }
         return std.json.encode(result_for(request, r, c, mut files))
     }
     if op == "open" {
@@ -81,7 +83,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
     }
     if op == "next" {
         let .Some(session) = s.session.take() else { fail .Other("session is closed") }
-        let batch = try session.next_batch_kept(s.table_model, mut s.kept)
+        let batch = try session.next_batch_kept(s.table_model, s.downloads, mut s.kept)
         s.session = .Some(move session)
         let .Some(b) = (match move batch { .Ok(b) => move b, .Err(e) => fail e }) else { return "null" }
         return std.json.encode(LibraryBatch { start_page: b.start_page, end_page: b.end_page, result: result_for(request, b.result, c, mut files) })
@@ -106,7 +108,7 @@ fn Service.answer(mut s: Service, move request: Request, data: [u8], mut files: 
         // What PDFium drew before changes later pictures a little, and which files a copy gets is up to chance. So where
         // pages are drawn, PDFium starts anew, and each file gives what `parse` gives.
         if c.ocr_enabled || s.table_model.is_some() { Pdfium.destroy() }
-        let r = parse_file_with(file, c, s.table_model, s.ocr_health)?
+        let r = parse_file_with(file, c, s.table_model, s.ocr_health, s.downloads)?
         warn_page_errors(r, file)
         files.append_copy(std.bytes.of_str(format_result(r, c)))
         return "true"
@@ -163,9 +165,9 @@ priv fn after_limit(journal: Journal) -> Vec<u8> {
 }
 
 /// Answers requests until stdin ends.
-fn serve() -> u8 needs { CallerWatch, DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+fn serve(move downloads: LanguageDownloads) -> u8 needs { CallerWatch, DrawGuard, Limits, Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     start_caller_watch()
-    let service = Service {}
+    let service = Service { downloads }
     let journal = Journal {}
     if resumed_bytes() is .Some(bytes) {
         let frames = frames_of(bytes)

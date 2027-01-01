@@ -23,7 +23,7 @@ test "requests that can't be read are named" {
 
 test "a configuration holds until the next one" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        let service = Service {}
+        let service = Service { downloads: LanguageDownloads.new() }
         let files: Vec<u8> = []
         let parse = "{\"op\":\"parse\",\"path\":\"fixtures/pdf/outline.pdf\"}"
         assert answered(mut service, "{\"op\":\"configure\",\"config\":{\"quiet\":true,\"ocr_enabled\":false,\"target_pages\":\"2\"}}", [], mut files) == "true"
@@ -38,7 +38,7 @@ test "a configuration holds until the next one" {
 
 test "a document comes by its path or its bytes" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        let service = Service {}
+        let service = Service { downloads: LanguageDownloads.new() }
         let files: Vec<u8> = []
         let _ = answered(mut service, "{\"op\":\"configure\",\"config\":{\"quiet\":true,\"ocr_enabled\":false}}", [], mut files)
         let data = std.sys.Fs.read("fixtures/pdf/outline.pdf")?
@@ -53,7 +53,7 @@ test "a document comes by its path or its bytes" {
 
 test "batches end with null" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        let service = Service {}
+        let service = Service { downloads: LanguageDownloads.new() }
         let files: Vec<u8> = []
         let _ = answered(mut service, "{\"op\":\"configure\",\"config\":{\"quiet\":true,\"ocr_enabled\":false}}", [], mut files)
         assert answered(mut service, "{\"op\":\"next\"}", [], mut files) == "session is closed"
@@ -67,7 +67,7 @@ test "batches end with null" {
 
 test "what goes wrong is told, and the service goes on" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        let service = Service {}
+        let service = Service { downloads: LanguageDownloads.new() }
         let files: Vec<u8> = []
         assert answered(mut service, "{\"op\":\"parse\",\"path\":\"missing.pdf\"}", [], mut files) == "PDF error: file not found"
         assert answered(mut service, "{\"op\":\"parse\"}", std.bytes.of_str("%PDF-1.4 broken"), mut files) == "PDF error: invalid PDF format"
@@ -79,7 +79,7 @@ test "what goes wrong is told, and the service goes on" {
 
 test "text items come beside the JSON, after the pictures, where a request wants them there" {
     provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()), Pdfium, Resvg, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
-        let service = Service {}
+        let service = Service { downloads: LanguageDownloads.new() }
         let files: Vec<u8> = []
         let _ = answered(mut service, "{\"op\":\"configure\",\"config\":{\"quiet\":true,\"ocr_enabled\":false,\"extract_images\":true}}", [], mut files)
         let request = "\"path\":\"fixtures/extras/mixed_1.pdf\""

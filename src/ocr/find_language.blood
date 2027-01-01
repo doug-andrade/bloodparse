@@ -15,6 +15,13 @@ priv const LEAST_LETTERS: u64 = 5
 priv const NEARLY_SURE: f32 = 0.7
 priv const MANY_WORDS: u64 = 10
 priv const CLEAR_WORDS: f32 = 1.1
+/// The same for a page of which the engine is less sure, such as handwriting or a poor copy, with so many different common words
+/// of the language. Of 36 scans that were read in another script, none had more than 7 with half of this score.
+priv const CLEAR_WORDS_IF_UNSURE: f32 = 0.9
+priv const MANY_DIFFERENT_WORDS: u64 = 8
+/// With `LEAST_DIFFERENT_WORDS` and so much for each word in English, a page may still be in Latin letters. Then its script only counts if the
+/// engine is as sure of it as `SURE_OF_TURN`, as data for that script may have to be downloaded.
+priv const SOME_WORDS: f32 = 0.35
 /// How far the score of a language has to be above that of English, in all and for each word.
 priv const LEAST_LEAD: f32 = 12.0
 priv const LEAST_LEAD_A_WORD: f32 = 0.3
@@ -24,6 +31,9 @@ priv const LEAST_DIFFERENT_WORDS: u64 = 3
 priv const LEAST_LEAD_A_WORD_WITHIN: f32 = 0.05
 /// Data for the right language can leave the engine a little less sure of a page that it reads well either way.
 priv const LESS_SURE: f32 = 0.04
+/// A reading in another language with Latin letters that is less sure than this needs `MANY_DIFFERENT_WORDS`. Else it is noise, as of
+/// a page on its side.
+priv const SURE_IN_LATIN: f32 = 0.65
 /// The same between languages of one script.
 priv const LESS_SURE_WITHIN: f32 = 0.02
 /// How much surer the engine has to be with another script, how sure it has to be then, and how unsure it was as English for a
@@ -39,8 +49,15 @@ priv const LEAST_IN_SCRIPT: f32 = 0.3
 /// Of a page that gives no letters as English, the script only counts if the engine is so sure which way up the page is. Of 43 such
 /// scans without text to read, all stayed at 3 or less.
 priv const SURE_OF_TURN: f32 = 5.0
+/// Of any page, the script is a guess if it is less sure than this. Of 95 scans that were read in another script, none had less than 0.86.
+priv const LEAST_SURE_OF_TURN: f32 = 0.5
+/// Latin letters are hardly ever taken for these, so here a guess is worth a look: of 719 poor scans in English, 2 were. A Chinese page
+/// with English names had a sureness of 0.16.
+priv const SELDOM_LATIN: [str; 8] = ["Han", "Hangul", "Korean", "Thai", "Tamil", "Telugu", "Kannada", "Malayalam"]
 /// Japanese has more kana than this among its letters. A Chinese page read as Japanese has less.
 priv const LEAST_KANA: f32 = 0.08
+/// With less than this, and the engine less sure than `SURE_FOR_OTHERS`, it may still be Chinese, so the surest reading counts.
+priv const ENOUGH_KANA: f32 = 0.12
 /// Where the engine is unsure of Japanese, so many of its letters have to be Chinese characters. English handwriting read as Japanese
 /// gives 1 or 2% of them and else kana. The Japanese scan with the fewest had 21%.
 priv const LEAST_KANJI_IF_UNSURE: f32 = 0.1
@@ -191,6 +208,15 @@ fn LatinGuess.is_clear(g: LatinGuess) -> bool {
     let lead = if g.language == "eng" { g.score } else { g.score - g.english }
     lead > LEAST_LEAD && lead > g.all.to_f32() * LEAST_LEAD_A_WORD && g.different >= LEAST_DIFFERENT_WORDS
 }
+
+/// Whether the words leave no doubt that the letters are Latin ones. `sure` is how sure the engine was of them.
+fn LatinGuess.has_clear_words(g: LatinGuess, sure: f32) -> bool {
+    let all = g.all.to_f32()
+    (sure >= NEARLY_SURE && g.all >= MANY_WORDS && g.score >= all * CLEAR_WORDS) || (g.different >= MANY_DIFFERENT_WORDS && g.score >= all * CLEAR_WORDS_IF_UNSURE)
+}
+
+/// Whether the words make Latin letters likely. Only English counts, as garbled text has words of one of so many languages.
+fn LatinGuess.has_some_words(g: LatinGuess) -> bool { g.different >= LEAST_DIFFERENT_WORDS && g.english >= g.all.to_f32() * SOME_WORDS }
 
 /// Which language of the script of `first` the text is in. `first` itself unless another is clearly ahead.
 priv fn language_within(first: str, text: str) -> str {
@@ -356,21 +382,28 @@ priv fn PageReader.find(mut p: PageReader, move own: str, order: u64, pages: std
     }
     let first = LanguageReading.of("eng", english ?? [])
     let guess = latin_guess(first.text())
-    let has_clear_words = first.sure >= NEARLY_SURE && guess.all >= MANY_WORDS && guess.score >= guess.all.to_f32() * CLEAR_WORDS
+    let has_clear_words = guess.has_clear_words(first.sure)
     // Some scripts give no letter at all as English. The look for writing spoils its picture.
     let is_unread = first.letters < LEAST_LETTERS && copy_looks_written(p.image.clone(), first.results)
     if is_unread || (first.letters >= LEAST_LETTERS && first.sure < SURE_OF_SCRIPT && !has_clear_words) {
-        if p.read_script(first, hint, mut kept) is .Some(r) {
+        if p.read_script(first, guess.has_some_words(), hint, mut kept) is .Some(r) {
             let is_sure = r.sure >= SURE_FOR_OTHERS
             return FoundReading { read: .Ok(with_english_words(r.results, first.results)), read_as: r.language.clone(), language: if is_sure { .Some(r.language) } else { .None }, missing: p.missing.clone() }
         }
     }
-    if guess.is_clear() && guess.language == "eng" { return FoundReading { read: .Ok(first.results), language: .Some("eng") } }
+    // noise can have a few English words, so it is still said if the data for scripts was missed
+    if guess.is_clear() && guess.language == "eng" { return FoundReading { read: .Ok(first.results), language: .Some("eng"), missing: p.missing.clone() } }
     if guess.is_clear() {
         let was_read = as_hint is .Some(r) && r.language == guess.language
         let again = if was_read { as_hint.clone() } else { p.read(guess.language, mut kept) }
         if again is .Some(r) && r.sure >= first.sure - (if first.sure >= SURE_OF_SCRIPT { LESS_SURE } else { 0.0 }) {
-            return FoundReading { read: .Ok(r.results.clone()), read_as: r.language.clone(), language: if r.sure >= SURE_FOR_OTHERS { .Some(guess.language) } else { .None } }
+            let (best, words) = p.read_closer(r, mut kept)
+            if best.sure >= SURE_IN_LATIN || words.different >= MANY_DIFFERENT_WORDS {
+                // it is surely in Latin letters, so the data for scripts isn't missed
+                let missing = p.missing.clone()
+                if missing is .Some(m) && m.language == SCRIPT_DATA { missing = .None }
+                return FoundReading { missing, read: .Ok(best.results.clone()), read_as: best.language.clone(), language: if best.sure >= SURE_FOR_OTHERS { .Some(best.language) } else { .None } }
+            }
         }
     } else if as_hint is .Some(r) && r.sure >= first.sure {
         // too few words to tell, as on a page with a title
@@ -379,11 +412,29 @@ priv fn PageReader.find(mut p: PageReader, move own: str, order: u64, pages: std
     FoundReading { read: .Ok(first.results), missing: p.missing.clone() }
 }
 
+/// The surer one of both kinds of Chinese.
+priv fn PageReader.read_chinese(mut p: PageReader, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+    let simplified = p.read("chi_sim", mut kept)?
+    let traditional = p.read("chi_tra", mut kept)?
+    .Some(if traditional.sure > simplified.sure { traditional } else { simplified })
+}
+
+/// The words of a better reading can tell of a closer language, such as Spanish of a page that was read as Catalan. Gives the
+/// reading to keep, with what its words say.
+priv fn PageReader.read_closer(mut p: PageReader, read: LanguageReading, mut kept: OcrKept) -> (LanguageReading, LatinGuess) needs { OcrEngine } {
+    let guess = latin_guess(read.text())
+    if guess.language != read.language && guess.language != "eng" && guess.is_clear() && p.read(guess.language, mut kept) is .Some(r) && r.sure >= read.sure {
+        let closer = latin_guess(r.text())
+        return (r, closer)
+    }
+    (read.clone(), guess)
+}
+
 priv fn copy_looks_written(move image: OcrPixels, read: [OcrResult]) -> bool { looks_written(mut image, read) }
 
 /// Reads a page in the script that the engine sees in it, or in that of `hint`. `.None` if that is Latin, or if the reading as
 /// English is as good.
-priv fn PageReader.read_script(mut p: PageReader, english: LanguageReading, hint: str, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
+priv fn PageReader.read_script(mut p: PageReader, english: LanguageReading, may_be_latin: bool, hint: str, mut kept: OcrKept) -> Option<LanguageReading> needs { OcrEngine } {
     if script_for(hint) is .Some(s) && p.read_as(s, english, mut kept) is .Some(r) { return .Some(r) }
     let found = match (try OcrEngine.script_of(p.image, p.options, mut kept)) {
         .Ok(n) => n?
@@ -392,7 +443,11 @@ priv fn PageReader.read_script(mut p: PageReader, english: LanguageReading, hint
             return .None
         }
     }
-    if english.letters < LEAST_LETTERS && found.sure_of_turn < SURE_OF_TURN { return .None }
+    let least = if english.letters < LEAST_LETTERS { SURE_OF_TURN }
+        else if (SELDOM_LATIN.any { n => n == found.name }) { 0.0 }
+        else if may_be_latin { SURE_OF_TURN }
+        else { LEAST_SURE_OF_TURN }
+    if found.sure_of_turn < least { return .None }
     for s in READ_SCRIPTS { if s.name == found.name { return p.read_as(s, english, mut kept) } }
     .None
 }
@@ -401,10 +456,14 @@ priv fn PageReader.read_as(mut p: PageReader, script: Script, english: LanguageR
     let read = p.read(script.language, mut kept)?
     if script.language == "jpn" {
         if read.letters < LEAST_LETTERS { return .None }
-        if (read.share_of { c => is_kana(c) }) < LEAST_KANA {
-            let simplified = p.read("chi_sim", mut kept)?
-            let traditional = p.read("chi_tra", mut kept)?
-            read = if traditional.sure > simplified.sure { traditional } else { simplified }
+        let kana = read.share_of { c => is_kana(c) }
+        if kana < LEAST_KANA {
+            read = p.read_chinese(mut kept)?
+        } else if kana < ENOUGH_KANA && read.sure < SURE_FOR_OTHERS {
+            let missing = p.missing.clone()
+            if p.read_chinese(mut kept) is .Some(r) && r.sure > read.sure { read = r }
+            // it was only a try
+            p.missing = missing
         }
     } else {
         let language = language_within(script.language, read.text())
@@ -642,18 +701,23 @@ fn found_languages(outcomes: [PageOcrOutcome]) -> Vec<str> {
     out
 }
 
-/// A warning for each kind of data that wasn't there, with the pages that would have needed it.
+/// A warning for each kind of data that wasn't there, with the pages that would have needed it, apart by the
+/// language that they were read as instead.
 fn missing_language_warnings(outcomes: [PageOcrOutcome]) -> Vec<ParseWarning> {
     let out: Vec<ParseWarning> = []
     let seen: Vec<str> = []
     for o in outcomes {
         let .Some(m) = o.missing_language else { continue }
-        if seen.contains(m.language) { continue }
-        seen.push(m.language.clone())
+        let read_as = o.found_language.clone() ?? "eng"
+        let kind = "${m.language} $read_as"
+        if seen.contains(kind) { continue }
+        seen.push(kind)
         let pages: Vec<u64> = []
-        for other in outcomes { if other.missing_language is .Some(n) && n.language == m.language { pages.push(other.page_number) } }
+        for other in outcomes {
+            if other.missing_language is .Some(n) && n.language == m.language && (other.found_language.clone() ?? "eng") == read_as { pages.push(other.page_number) }
+        }
         let (is_one, who) = (pages.len() == 1, pages_in_words(pages))
-        let was_read = if is_one { "was read as English" } else { "were read as English" }
+        let was_read = "${if is_one { "was" } else { "were" }} read as ${language_name(read_as)}"
         let what = if m.language == SCRIPT_DATA {
             "$who may be in a script other than Latin, but $was_read, as the data to tell isn't there. The option --ocr-language says which language it is"
         } else {

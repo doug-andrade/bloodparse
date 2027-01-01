@@ -674,7 +674,7 @@ test "our own reader says what it can't do when no other may" {
 /// What `parse_file_alone` gives of a file, as JSON, and what `parse_file_with` does.
 priv fn alone_and_with(path: str, c: LiteParseConfig) -> (Option<str>, Option<str>) needs { Pdfium, Resvg, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     let alone = parse_file_alone(path, c, system_angle_way())
-    let with: Option<ParseResult> = try parse_file_with(path, c, .None, OcrServerHealth.new())
+    let with: Option<ParseResult> = try parse_file_with(path, c, .None, OcrServerHealth.new(), LanguageDownloads.new())
     (if alone is .Some(r) { .Some("${format_json(r, false)}${r.markdown}") } else { .None }, if with is .Some(r) { .Some("${format_json(r, false)}${r.markdown}") } else { .None })
 }
 

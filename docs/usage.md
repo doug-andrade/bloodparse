@@ -142,7 +142,10 @@ language, and that text is only taken if Tesseract is sure enough of it. A line 
   14 for Spanish and Japanese and 15 for Russian. The data that tells scripts apart is 11 MB, once. A Chinese page may need about 40 MB in all, as it
   is read as Japanese, simplified and traditional Chinese to see which fits.
 - **Without a connection,** the page is read as English, as if nothing were found, and a [warning](#pages-that-ocr-read-badly) names the language and its pages.
-- **Time.** An English scan is read once, as before. A page in another language is read twice or more and takes at least twice as long. In a long
+  The same happens if the connection is too slow: such downloads get at most half of the time that a document may take (`--timeout`), and 2 minutes
+  at most. After a failure nothing of the kind is tried for 10 minutes, also for the other files of a batch.
+- **Time.** An English scan is read once, as before, if it is clear. For poor copies, receipts and handwriting, where Tesseract is unsure and few English words come out,
+  it looks for the script too, which needs the 11 MB once and takes longer. A page in another language is read twice or more and takes at least twice as long. In a long
   document in one language, pages from the ninth on begin with it.
 - **More than one language.** Each page is read in one language, and English words that are clear stay in a page in another script. For pages that mix
   others, name them all.
@@ -168,7 +171,7 @@ packages' results, as for [damaged files](#damaged-files):
   ruled paper, a title that was read and a photo don't count, but a map, a drawing or a QR code can get it too.
   An OCR server doesn't give this, as the page's picture is let go of while it reads.
 - "The page seems to be in German (deu), but was read as English, as there is no data for that language": the download failed, for which the reason follows.
-  The same is said if the data that tells scripts apart is missing.
+  The same is said if the data that tells scripts apart is missing. An English page can get that one, if it is a poor copy.
 
 A page without a warning can still be wrong. A scan so blurred, grainy or pale that no writing stands out can come out empty and
 without one. Nothing is said of tables and of the order of the text, or of pages whose text comes from

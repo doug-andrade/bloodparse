@@ -24,6 +24,8 @@ pub struct ParseSession {
     is_sound: Option<bool>
     /// An Office file that `office_reader` says to read directly. It is read as a whole when it is opened, and has no `data`.
     priv office: Option<ParseResult> = .None
+    /// When downloading language data failed last, as in `LanguageDownloads`.
+    priv no_language_at: u64 = NEVER
     /// What our own reader opened, or why it can't, for the batches to come.
     priv own: Option<Result<OwnFile, Refusal>> = .None
 }
@@ -176,14 +178,17 @@ fn KeptDocument.close(mut k: KeptDocument) needs { Pdfium } {
 pub fn ParseSession.next_batch(mut s: ParseSession, net: Option<TableNet>) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     if s.office is .Some(whole) { return s.next_of_office(whole) }
     let open = OpenDocument {}
-    s.read_batch(net, mut open)?
+    let downloads = LanguageDownloads.after(s.no_language_at)
+    let batch = try s.read_batch(net, downloads, mut open)
+    s.no_language_at = downloads.failed_at()
+    batch?
 }
 
-/// The same with the document that `kept` has open.
-fn ParseSession.next_batch_kept(mut s: ParseSession, net: Option<TableNet>, mut kept: KeptDocument) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+/// The same with the document that `kept` has open. `downloads` is as for `parse_file_with`.
+fn ParseSession.next_batch_kept(mut s: ParseSession, net: Option<TableNet>, downloads: LanguageDownloads, mut kept: KeptDocument) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     if s.office is .Some(whole) { return s.next_of_office(whole) }
     s.prepare(net, mut kept)
-    let batch = try s.read_batch(net, mut kept.open)
+    let batch = try s.read_batch(net, downloads, mut kept.open)
     if batch.is_err() { kept.close() }
     batch?
 }
@@ -220,7 +225,7 @@ priv fn file_state(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
     if real is .Some(p) { try std.sys.Fs.stat(p) } else { .None }
 }
 
-priv fn ParseSession.read_batch(mut s: ParseSession, net: Option<TableNet>, mut open: OpenDocument) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
+priv fn ParseSession.read_batch(mut s: ParseSession, net: Option<TableNet>, downloads: LanguageDownloads, mut open: OpenDocument) -> Option<ParseBatch> needs { Pdfium, Tesseract, OnnxRuntime, GlyphShapes, PageDrawing, http.Client, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { ParseError } {
     if s.next_page > s.page_limit { return .None }
     let first = s.next_page
     let left = (s.page_limit - first).to_u64()
@@ -236,7 +241,7 @@ priv fn ParseSession.read_batch(mut s: ParseSession, net: Option<TableNet>, mut 
     open.keep_own = is_same && last < s.page_limit
     open.own = if is_same { s.own.take() } else { .None }
     s.own = .None
-    let result = try parse_part(s.input(), s.config, net, .Some(PageRange { first, last, bookmarks: s.bookmarks.clone(), damage: s.damage.within(first, last) }), OcrServerHealth.new(), mut open)
+    let result = try parse_part(s.input(), s.config, net, .Some(PageRange { first, last, bookmarks: s.bookmarks.clone(), damage: s.damage.within(first, last) }), OcrServerHealth.new(), downloads, mut open)
     s.own = open.own.take()
     let result = result?
     // a batch that failed is tried again by the next call, as in LiteParse

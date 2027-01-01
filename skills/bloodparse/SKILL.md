@@ -63,7 +63,7 @@ Open that picture if you can view images. It is also the way to read charts, dra
 ## Scans and pictures
 
 OCR is on by default and reads only the pages that need it, so scans need no option. The first time, it downloads 15 MB for English, and 3 to 40 MB
-more for a page in another language.
+more for a page in another language or 11 MB for a poor copy, to see which script it is in.
 
 - The language is found by itself, page by page, and a line on stderr names it if it isn't English. If a page comes out as nonsense or in the
   wrong language, name it: `--ocr-language fra`, or `--ocr-language fra+eng` for both. The codes are Tesseract's.

@@ -3,9 +3,10 @@
 
 Draws a page of text in each of several languages, has ./bp read it without saying which it is, and counts the words that come out right.
 Then does the same without a connection, where a warning has to name the language, and with --ocr-language, which always wins.
+Also reads pages after a Japanese one, which mustn't change them (tesseract_languages.patch).
 FOLDER keeps the language data, about 150 MB, which ./bp downloads there; ~/.tesseract-rs/tessdata if not given.
 Needs Pillow, and fonts for these languages, which fc-match finds. A language without a font is left out, and said so."""
-import concurrent.futures, os, pathlib, re, subprocess, sys, tempfile
+import concurrent.futures, json, os, pathlib, random, re, subprocess, sys, tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -45,6 +46,23 @@ def draw(text, font, file):
     page.save(file, dpi=(150, 150))
 
 
+def scatter(text, font, seed):
+    """A page such as a map, with words here and there, some from top to bottom. What Japanese data sets changes how it is cut into lines."""
+    page, chance, words = Image.new("L", (1240, 1754), 255), random.Random(seed), text.split()
+    pen = ImageDraw.Draw(page)
+    for k in range(70):
+        x, y, size = chance.randrange(60, 1000), chance.randrange(60, 1650), chance.choice((20, 26, 34, 50))
+        some, letters = " ".join(chance.choice(words) for _ in range(chance.randrange(1, 4))), ImageFont.truetype(font, size)
+        if k % 5 == 0:
+            for i, c in enumerate(some[:12]):
+                pen.text((x, y + i * size), c, fill=0, font=letters)
+        elif k % 5 == 1:
+            pen.ellipse((x, y, x + 300, y + 200), outline=0, width=2)
+        else:
+            pen.text((x, y), some, fill=0, font=letters)
+    return page
+
+
 def read(file, *options):
     p = subprocess.run([ROOT / "bp", "parse", file, *options], capture_output=True, text=True, env=env, timeout=600)
     return p.stdout, p.stderr
@@ -78,6 +96,18 @@ def main():
             print(line)
             if is_good is False:
                 bad.append(line)
+
+        font = font_for(*PAGES[0][1:])
+        if font and (folder / "jpn.png").exists():
+            maps = [scatter(PAGES[0][2], font, seed) for seed in range(2, 8)]
+            maps[0].save(folder / "maps.pdf", resolution=150, save_all=True, append_images=maps[1:])
+            Image.open(folder / "jpn.png").save(folder / "after.pdf", resolution=150, save_all=True, append_images=maps)
+            alone, after = (json.loads(read(folder / f"{name}.pdf", "--tessdata-path", data, "--format", "json", "--num-workers", "1")[0])["pages"]
+                            for name in ("maps", "after"))
+            changed = sum(a["text"] != b["text"] for a, b in zip(alone, after[1:]))
+            print(f"after a Japanese page: {changed} of {len(alone)} pages changed")
+            if changed or len(after) != len(alone) + 1:
+                bad.append("a Japanese page changes those after it")
 
         # without a connection: what is there already is English and the data that tells scripts apart
         (folder / "few").mkdir()

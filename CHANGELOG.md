@@ -20,7 +20,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Scans in other languages are read in their language without being told, page by page. Before, every scan was read as English unless
   `--ocr-language` named another, so a Russian or Japanese one came out as nonsense. The data for a language is downloaded the first time a page needs it,
-  3 to 16 MB for most, and without a connection a warning names the language. Such a page takes at least twice as long as before; English scans don't.
+  3 to 16 MB for most, and without a connection a warning names the language. Such a page takes at least twice as long as before. Clear English scans
+  take as long as they did, but poor copies and handwriting can take longer and need 11 MB once, to see that they aren't in another script.
   `--ocr-language eng` brings back the old way. The option's default is now `auto`, in the packages too
   ([more](docs/usage.md#scans-in-other-languages))
 - Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
