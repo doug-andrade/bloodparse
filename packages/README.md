@@ -56,8 +56,8 @@ LiteParse counts in 32-bit numbers and hands them on as they are, so both packag
 `node/src/types.ts`, `config.ts`, `convert.ts` and `search.ts` need nothing of Node but its type `Buffer`.
 
 ## Checked against LiteParse's packages
-`scripts/compare_packages.py --with LITEPARSE` makes about 7,500 calls of LiteParse's packages and of these, and compares
-every field. All give the same but for five made-up PDFs, `made_up_1`, `made_up_2`, `made_up_pages`, `made_up_tables` and
+`scripts/compare_packages.py --with LITEPARSE` makes about 7,500 calls of LiteParse's packages and of these, with `old_paragraphs` here, and
+compares every field. All give the same but for five made-up PDFs, `made_up_1`, `made_up_2`, `made_up_pages`, `made_up_tables` and
 `borderless_tables`, and the Markdown of one made-up page of the caller's, for which bugs of LiteParse are fixed or text and
 tables read better here
 ([DIFFERENCES.md](../DIFFERENCES.md)).
@@ -101,6 +101,7 @@ link-arg=dynamic_lookup`. If Node can't load the other one ("mis-aligned LINKEDI
   does the rest. `blood` raises an error for a page or an option that needs PDFium. Pictures for OCR come from PDFium with
   each. The default is `auto`. [docs/usage.md](../docs/usage.md#more-options) says what else needs PDFium.
 - `oldTables` / `old_tables` is new, and will go again in a later version. It finds tables as before 0.3.0, with LiteParse's steps.
+- `oldParagraphs` / `old_paragraphs` is new, and will go again in a later version. It cuts text into paragraphs, titles and lists as before 0.3.0, with LiteParse's rules.
 - The command that comes with them is the program itself, so it has no `--config` in Node.
 - An option of the wrong type is refused in other words, and so is a number that isn't finite, such as `dpi` infinity,
   which LiteParse takes. JSON has no such numbers. `parsePages` in Node refuses them too.

@@ -152,6 +152,7 @@ const OPTIONS: { [K in keyof Required<LiteParseConfig>]: [unknown, Check] } = {
   includeHiddenCells: [false, bool],
   pdfReader: ["auto", pdfReader],
   oldTables: [false, bool],
+  oldParagraphs: [false, bool],
 };
 
 /** `cropBox` as `crop_box`. */

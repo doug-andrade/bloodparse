@@ -222,6 +222,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | OCR engines | `ocr_tesseract.blood` with `tesseract.blood`, `ocr_server.blood` with `ocr_response.blood` and `request_pace.blood`, ours: how many pages a server gets at once (`native/heap.c` has large blocks of memory given back meanwhile), `ocr_nano.blood` with `nano_*.blood` |
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood`, `ocr_cache.blood`, ours: the folder of `--ocr-cache` |
 | Markdown text | `inline.blood`, `paragraphs.blood`, `headings.blood`, `lists.blood`, `running_lines.blood`, `horizontal_rules.blood`, `code_*.blood`, `typewritten.blood` |
+| Paragraphs, titles and lists | `text_blocks.blood`, ours: cuts the lines of a region into parts first and then tells what each part is. `paragraph_ends.blood` says whether a line starts something new and `title_signs.blood` whether a part is a title, each by some forty facts that small decision trees weigh (`paragraph_trees.blood`, `title_trees.blood`). `paragraph_signals.blood` prints those facts for `scripts/train_paragraph_ends.py`, which learns the trees |
 | Blocks of a page | `block_types.blood`, `block_passes.blood` |
 | Tables without drawn lines | `text_tables.blood`, `table_cells.blood`, `table_tracks.blood`, `table_merge.blood`, `table_runs.blood`, `description_lists.blood`, `cross_region.blood` |
 | Tables of numbers, on the whole page | `number_tables.blood`, which isn't from LiteParse. `page_blocks.blood` runs it before the rules for the other two |
@@ -245,7 +246,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | The server for AI agents | `program/mcp_server.blood` has the tools and answers the client, with Blood's packages `mcp` and `mcp.stdio` for the protocol. `program/mcp_folders.blood` says which files may be read, with `program/mcp_files.c` for what only macOS tells. `program/mcp_reader.blood` has a copy of the program with `serve` read them, so that a crash, a limit or a cancelled call ends only the copy. `program/mcp_text.blood` cuts long texts into parts and finds words, and `program/mcp_search.blood` looks for them in all documents of a folder |
 | The WebAssembly package | `packages/wasm`, `wasm/wasm.blood`, `outside_ocr.blood` |
 | Use from another Blood project | `library.blood`, with a guide and a sample in `packages/blood` |
-| Written by a script, never by hand | `tables.blood`, `bidi_tables.blood`, `file_signatures.blood`, `tessdata_files.blood`, `cmyk_colors.blood`, `standard_fonts.blood`, `encoding_tables.blood` |
+| Written by a script, never by hand | `tables.blood`, `bidi_tables.blood`, `file_signatures.blood`, `tessdata_files.blood`, `cmyk_colors.blood`, `standard_fonts.blood`, `encoding_tables.blood`, `paragraph_trees.blood`, `title_trees.blood` |
 
 `x_tests.blood` mostly has the tests of `x.blood`. `*_dump.blood` files, mostly in
 `program`, and `signals.blood`, print the state between

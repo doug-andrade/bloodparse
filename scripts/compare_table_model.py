@@ -78,7 +78,7 @@ def lines_of(answer): return [tidy(json.loads(l)) for l in answer[1].split("\n")
 
 
 def parses(program, pdf, model):
-    return {f: run(program, "parse", pdf, "--no-ocr", "-q", "--format", f, "--table-model", model) for f in FORMATS}
+    return {f: run(program, "parse", pdf, "--no-ocr", "-q", "--format", f, "--table-model", model, *(["--old-paragraphs"] if program == ROOT / "bp" else [])) for f in FORMATS}
 
 
 def digest(answer): return [answer[0], hashlib.sha256(answer[1].encode()).hexdigest()]

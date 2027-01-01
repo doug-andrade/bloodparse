@@ -1,0 +1,225 @@
+/// Whether a part of the text is a title. Not ported. LiteParse takes every line in larger print for one, and then
+/// short bold lines. Here some forty facts about the part, its neighbours and the print of the rest of the page are
+/// weighed by small decision trees (`title_trees.blood`), learned from PDFs whose own tags say what is a title.
+namespace bloodparse;
+
+/// The facts about a part, as the trees number them.
+pub const TITLE_FACTS: u64 = 40
+
+/// How much of a page is set in each kind of print.
+pub struct PageStyles {
+    /// Characters by font, size and weight, and by colour.
+    prints: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    colors: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    /// All of them, and those in bold and in capitals.
+    chars: u64 = 0
+    bold: u64 = 0
+    /// The size of most of the text.
+    body: f32 = 0.0
+    page_height: f32 = 0.0
+    /// Most of the text counts as that of figures.
+    is_drawing: bool = false
+}
+
+priv fn print_of(line: ProjectedLine) -> str {
+    let font = if line.dominant_font_name is .Some(n) { without_subset(n) } else { "" }
+    "${font}|${(heading_size_of(line) * 2.0).round().to_i64()}|${line_all_bold(line)}"
+}
+
+priv fn color_of(line: ProjectedLine) -> str {
+    if line.spans.is_empty() { return "" }
+    line.spans[0].fill_color.clone() ?? ""
+}
+
+/// Counts the prints of a page. `body` is the size of the document's text, or 0 if it isn't known.
+pub fn page_styles(lines: Vec<ProjectedLine>, body: f32, page_height: f32) -> PageStyles {
+    let s = PageStyles { body, page_height }
+    let drawn: u64 = 0
+    let sizes: std.BTreeMap<i64, u64> = std.BTreeMap.new()
+    for line in lines {
+        let n = line.text.char_count()
+        s.chars += n
+        if line_all_bold(line) { s.bold += n }
+        if line.in_figure { drawn += n }
+        let (print, color) = (print_of(line), color_of(line))
+        s.prints.insert(print.clone(), (s.prints.get_cloned(print) ?? 0) + n)
+        s.colors.insert(color.clone(), (s.colors.get_cloned(color) ?? 0) + n)
+        let size = (heading_size_of(line) * 10.0).round().to_i64()
+        sizes.insert(size, (sizes.get_cloned(size) ?? 0) + n)
+    }
+    s.is_drawing = drawn * 2 > s.chars
+    if s.body <= 0.0 {
+        let most: u64 = 0
+        for (size, n) in sizes.entries_cloned() { 
+            if n <= most { continue }
+            most = n
+            s.body = size.to_f32() / 10.0
+        }
+    }
+    s
+}
+
+/// What a part shows, measured once.
+@derive(Copy)
+priv struct PartShape {
+    left: f32
+    right: f32
+    top: f32
+    bottom: f32
+    size: f32
+    print: f32
+    chars: u64
+    words: u64
+    digits: u64
+    letters: u64
+    /// Words that start with a capital, and those that are all capitals.
+    capitals: u64
+    uppers: u64
+    /// Where sentences end before the end of the text.
+    stops: u64
+    is_bold: bool
+    starts_bold: bool
+    is_slanted: bool
+    start: u64
+    end: u64
+    mark: u64
+    has_colon: bool
+    is_address: bool
+    has_leaders: bool
+    cells: u64
+    /// How much of the page is in its print and in its colour.
+    print_share: f32
+    color_share: f32
+}
+
+priv fn part_shape(lines: Vec<ProjectedLine>, p: TextPart, styles: PageStyles) -> PartShape {
+    let first: view ProjectedLine = lines[p.lines[0]]
+    let (head, tail) = (p.shapes[0], p.shapes[p.shapes.len() - 1])
+    let all = std.num.max(styles.chars, 1).to_f32()
+    let s = PartShape {
+        left: std.f32.INFINITY, right: -std.f32.INFINITY, top: head.top, bottom: tail.bottom, size: head.size, print: head.print
+        chars: 0, words: 0, digits: 0, letters: 0, capitals: 0, uppers: 0, stops: 0
+        is_bold: p.lines.all { i => line_all_bold(lines[i]) }
+        starts_bold: head.starts_bold
+        is_slanted: p.lines.all { i => lines[i].all_italic }
+        start: head.start, end: tail.end, mark: head.mark, has_colon: head.has_colon
+        is_address: p.lines.any { i => lines[i].text.contains("@") || lines[i].text.contains("www.") || lines[i].text.contains("http") }
+        has_leaders: head.has_leaders || tail.has_leaders
+        cells: count_cells(first)
+        print_share: (styles.prints.get_cloned(print_of(first)) ?? 0).to_f32() / all
+        color_share: (styles.colors.get_cloned(color_of(first)) ?? 0).to_f32() / all
+    }
+    for line in p.shapes {
+        s.left = s.left.min(line.left)
+        s.right = s.right.max(line.right)
+    }
+    for i in p.lines {
+        let cs = trimmed_chars(lines[i].text)
+        let is_new = true
+        for k in 0..cs.len() {
+            let c = cs[k]
+            if is_whitespace(c) {
+                is_new = true
+                continue
+            }
+            if is_new {
+                s.words += 1
+                if is_uppercase(c) {
+                    s.capitals += 1
+                    if k + 1 < cs.len() && is_uppercase(cs[k + 1]) { s.uppers += 1 }
+                }
+            }
+            is_new = false
+            s.chars += 1
+            if is_ascii_digit(c) { s.digits += 1 } else if is_alphabetic(c) { s.letters += 1 }
+            if (c == '.' || c == '!' || c == '?') && k > 3 && k + 1 < cs.len() && is_whitespace(cs[k + 1]) && is_lowercase(cs[k - 1]) { s.stops += 1 }
+        }
+    }
+    s
+}
+
+/// Where the top of `line` is on its page. Turned text in the margin is stacked above the rest for reading, which moves all
+/// level lines down, often by more than the page's height.
+fn shown_top(line: ProjectedLine, page: ParsedPage) -> f32 {
+    let frames: view Vec<ItemFrame> = page.projected_item_frames
+    if line.span_item_indices.is_empty() || line.span_item_indices[0] >= frames.len() || is_rotated_line(line) { return line.bbox.y }
+    let f: view ItemFrame = frames[line.span_item_indices[0]]
+    line.bbox.y + f.original.y - f.projected.y
+}
+
+/// The facts about each part of a region. Their order is that of the trees.
+pub fn title_facts(lines: Vec<ProjectedLine>, parts: Vec<TextPart>, styles: PageStyles, page: ParsedPage) -> Vec<Vec<f32>> {
+    let shapes = parts.map { p => part_shape(lines, p, styles) }
+    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for s in shapes {
+        left = left.min(s.left)
+        right = right.max(s.right)
+    }
+    let width = (right - left).max(1.0)
+    let out: Vec<Vec<f32>> = []
+    for k in 0..parts.len() {
+        let c = shapes[k]
+        let above: Option<PartShape> = if k > 0 { .Some(shapes[k - 1]) } else { .None }
+        let below: Option<PartShape> = if k + 1 < parts.len() { .Some(shapes[k + 1]) } else { .None }
+        let size = c.size.max(1.0)
+        let (chars, words) = (std.num.max(c.chars, 1).to_f32(), std.num.max(c.words, 1).to_f32())
+        let level: f32 = if parts[k].level is .Some(l) { l.level.to_f32() } else { 0.0 }
+        out.push([
+            c.print / styles.body.max(1.0)
+            level
+            as_fact(c.is_bold)
+            as_fact(c.starts_bold)
+            as_fact(c.is_slanted)
+            std.num.min(c.chars, 300).to_f32()
+            std.num.min(c.words, 50).to_f32()
+            std.num.min(parts[k].lines.len(), 8).to_f32()
+            c.end.to_f32()
+            c.start.to_f32()
+            c.mark.to_f32()
+            as_fact(c.has_colon)
+            c.digits.to_f32() / chars
+            c.letters.to_f32() / chars
+            c.capitals.to_f32() / words
+            c.uppers.to_f32() / words
+            std.num.min(c.stops, 5).to_f32()
+            as_fact(c.is_address)
+            as_fact(c.has_leaders)
+            std.num.min(c.cells, 6).to_f32()
+            c.print_share
+            c.color_share
+            styles.bold.to_f32() / std.num.max(styles.chars, 1).to_f32()
+            (c.right - c.left) / width
+            (c.left - left) / size
+            ((c.left + c.right) - (left + right)).abs() / 2.0 / width
+            shown_top(lines[parts[k].lines[0]], page) / styles.page_height.max(1.0)
+            if above is .Some(a) { std.num.clamp((c.top - a.bottom) / size, -5.0, 10.0) } else { 10.0 }
+            if below is .Some(b) { std.num.clamp((b.top - c.bottom) / size, -5.0, 10.0) } else { 10.0 }
+            if above is .Some(a) { std.num.min(a.chars, 300).to_f32() } else { -1.0 }
+            if above is .Some(a) { a.print / c.print } else { 0.0 }
+            if above is .Some(a) { as_fact(a.is_bold) } else { -1.0 }
+            if below is .Some(b) { std.num.min(b.chars, 300).to_f32() } else { -1.0 }
+            if below is .Some(b) { b.print / c.print } else { 0.0 }
+            if below is .Some(b) { as_fact(b.is_bold) } else { -1.0 }
+            if below is .Some(b) { b.mark.to_f32() } else { -1.0 }
+            if below is .Some(b) { (b.left - c.left) / size } else { 0.0 }
+            if below is .Some(b) { b.print_share } else { 0.0 }
+            if below is .Some(b) { b.start.to_f32() } else { -1.0 }
+            if above is .Some(a) { a.end.to_f32() } else { -1.0 }
+        ])
+    }
+    out
+}
+
+/// How sure the trees are that a part is a title: above 0 if they think so.
+pub fn title_score(facts: Vec<f32>) -> f32 {
+    let sum: f32 = 0.0
+    for root in TITLE_ROOTS {
+        let at: i16 = root
+        while at >= 0 {
+            let node = TITLE_NODES[at.to_u64()]
+            at = if facts[node.0.to_u64()] <= node.1 { node.2 } else { node.3 }
+        }
+        sum += TITLE_LEAVES[(-1 - at).to_u64()]
+    }
+    sum
+}

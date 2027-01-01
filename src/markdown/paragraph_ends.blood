@@ -1,0 +1,408 @@
+/// Where a paragraph, title or list item ends: whether a line starts something new, or goes on with the line above it.
+/// Not ported. LiteParse goes by gaps and indents alone, so it runs paragraphs together that have neither. Here some
+/// forty facts about the two lines and those around them are weighed by small decision trees (`paragraph_trees.blood`),
+/// learned from PDFs whose own tags say where each paragraph ends: above all whether the first word of the line would
+/// have fit on the line above.
+namespace bloodparse;
+
+/// How many lines on either side count as those around a line.
+const NEAR_LINES: u64 = 8
+
+/// The width of a space, as a part of the font size.
+const SPACE_WIDTH: f32 = 0.28
+
+/// The facts about two lines, as the trees number them.
+pub const END_FACTS: u64 = 47
+
+/// How many lines above and below are searched for the marker before and after one.
+const MARKER_LINES: u64 = 60
+
+/// What a line shows, measured once.
+@derive(Copy)
+struct LineShape {
+    left: f32
+    right: f32
+    top: f32
+    bottom: f32
+    size: f32
+    /// The size as the file gives it.
+    print: f32
+    /// The width of its first word, which had to fit on the line above, with a space.
+    first: f32
+    /// Its characters without spaces, and its words.
+    chars: u64
+    words: u64
+    /// Its first character: 0 for a small letter, 1 for a letter without case, 2 for a sign, 3 for a digit, 4 for a capital.
+    start: u64
+    /// Its last one: 0 for a hyphen after a letter, 1 for a comma, 2 for a letter, 3 for a digit, 4 for another sign,
+    /// 5 for a semicolon, 6 for a colon, 7 where a sentence ends.
+    end: u64
+    mark: u64
+    /// The number or letter in its marker, and the form of that: `(1)`, `1.` and `1)` are of three.
+    mark_value: u32
+    mark_form: u32
+    is_upper: bool
+    is_bold: bool
+    starts_bold: bool
+    has_leaders: bool
+    has_colon: bool
+    /// It starts with an address of the web or of e-mail.
+    is_address: bool
+}
+
+/// Lines of about one size that follow each other closely, over one another.
+@derive(Copy)
+priv struct ShapeRun { from: u64, to: u64, right: f32, usual: f32 }
+
+/// The lines of a region as `starts_block` needs them.
+pub struct LineShapes {
+    shapes: Vec<LineShape>
+    /// The stretch of each line.
+    stretches: Vec<ShapeRun>
+    right: f32
+    page_width: f32
+}
+
+/// Whether `c` belongs to a script that breaks its lines between any two letters.
+priv fn is_unspaced(c: u32) -> bool {
+    (c >= 0x3000 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0xE00 && c <= 0xEFF)
+}
+
+/// Whether `c` starts items of a list, more kinds than `parse_list_marker` knows from LiteParse.
+pub fn is_any_bullet(c: u32) -> bool {
+    // signs of fonts of signs have no characters of their own
+    if is_bullet(c) || (c >= 0xF000 && c <= 0xF0FF) || (c >= 0x80 && c <= 0x9F) { return true }
+    match c {
+        '*' | '\u{27A2}' | '\u{2713}' | '\u{2714}' | '\u{2756}' | '\u{2666}' | '\u{25C6}' | '\u{25BA}' | '\u{2023}' | '\u{2043}' | '\u{2219}' | '\u{203A}' | '\u{BB}'  | '>' | '\u{25AB}' | '\u{2751}' | '\u{27A4}' | '\u{2794}' | '\u{2192}' | '\u{25AA}' | '\u{2726}' | '\u{2605}' | '\u{2612}' | '\u{2610}' | '\u{2611}' => true
+        _ => false
+    }
+}
+
+/// How the text starts: 0 without a marker, 1 with a bullet, 2 with a number and a dot or bracket, 3 with a letter and one,
+/// 4 with a bare number, 5 with a number of several levels.
+fn mark_kind(cs: [u32]) -> u64 {
+    let end: u64 = 0
+    while end < cs.len() && !is_whitespace(cs[end]) { end += 1 }
+    if end == 0 || end > 20 { return 0 }
+    if end == 1 && is_any_bullet(cs[0]) { return 1 }
+    let is_open = cs[0] == '('
+    let is_closed = cs[end - 1] == ')' || cs[end - 1] == '.'
+    let from: u64 = if is_open { 1 } else { 0 }
+    let to = if is_closed { end - 1 } else { end }
+    if from >= to || (is_open && cs[end - 1] != ')') { return 0 }
+    let (digits, letters, dots) = (0u64, 0u64, 0u64)
+    for c in cs[from..to] {
+        if is_ascii_digit(c) { digits += 1 } else if is_ascii_letter(c) { letters += 1 } else if c == '.' { dots += 1 } else { return 0 }
+    }
+    if letters == 0 && is_ascii_digit(cs[from]) {
+        if dots > 0 { return if is_open || dots > 4 || digits > 3 * (dots + 1) { 0 } else { 5 } }
+        return if digits > 3 { 0 } else if is_closed { 2 } else { 4 }
+    }
+    if digits > 0 || dots > 0 || !is_closed { return 0 }
+    if letters == 1 || (letters <= 5 && (cs[from..to].all { c => c == 'i' || c == 'v' || c == 'x' || c == 'I' || c == 'V' || c == 'X' })) { 3 } else { 0 }
+}
+
+/// The number or letter in a marker of `kind`, and the form of the marker.
+priv fn mark_order(cs: [u32], kind: u64) -> (u32, u32) {
+    if kind == 0 { return (0, 0) }
+    if kind == 1 { return (0, cs[0]) }
+    let (value, form, dots) = (0u32, 0u32, 0u32)
+    let letters: Vec<u32> = []
+    for i in 0..cs.len() {
+        let c = cs[i]
+        if is_whitespace(c) { break }
+        // no list counts this far, and more would not fit
+        if is_ascii_digit(c) { if value < 100_000_000 { value = value * 10 + (c - '0') } } else if is_ascii_letter(c) { letters.push(c) } else if c == '.' && i + 1 < cs.len() && !is_whitespace(cs[i + 1]) {
+            dots += 1
+            value = 0
+        } else { form = form * 3 + (if c == '(' { 1 } else if c == ')' { 2 } else { 0 }) + 1 }
+    }
+    if letters.len() == 1 { value = letters[0] } else if letters.len() > 1 {
+        let text = ""
+        for c in letters { text.push_char(std.text.Char(if c < 'a' { c + 32 } else { c })) }
+        value = (roman_value(text) ?? 0) + 1000
+    }
+    (value, form * 64 + dots * 8 + kind.to_u32())
+}
+
+/// Whether marker `b` is the next one after `a`: the same bullet, or the next number or letter.
+priv fn is_next_marker(a: LineShape, b: LineShape) -> bool {
+    if a.mark != b.mark || a.mark_form != b.mark_form { return false }
+    if a.mark <= 1 || a.mark_value + 1 == b.mark_value { return true }
+    // i, ii, iii
+    a.mark == 3 && ((a.mark_value == 'i' && b.mark_value == 1002) || (a.mark_value == 1004 && b.mark_value == 'v') || (a.mark_value == 'v' && b.mark_value == 1006) || (a.mark_value == 1009 && b.mark_value == 'x') || (a.mark_value == 'x' && b.mark_value == 1011))
+}
+
+/// Whether text line `k` starts something new beyond doubt: with the marker after the last one, right below it, or in plain
+/// print after a bold line that had room for more.
+fn is_sure_start(all: LineShapes, k: u64) -> bool {
+    let shapes: view Vec<LineShape> = all.shapes
+    let (p, c) = (shapes[k - 1], shapes[k])
+    if p.is_bold && !c.starts_bold && p.end != 0 && p.end != 1 && all.stretches[k - 1].right - p.right > c.first + 0.5 * c.size && c.start != 0 { return true }
+    if c.mark < 2 || c.mark == 4 { return false }
+    for i in 1..std.num.min(k, MARKER_LINES) + 1 {
+        if is_next_marker(shapes[k - i], c) { return (shapes[k - i].left - c.left).abs() < 0.5 * c.size }
+    }
+    false
+}
+
+priv fn end_kind(text: str, cs: [u32]) -> u64 {
+    if cs.is_empty() { return 4 }
+    let last = cs[cs.len() - 1]
+    match last {
+        '-' | '\u{AD}' | '\u{2010}' | '\u{2}' => return if cs.len() > 1 && is_alphabetic(cs[cs.len() - 2]) { 0 } else { 4 }
+        ',' | '，' | '、' => return 1
+        ':' | '：' => return 6
+        ';' => return 5
+        '。' | '！' | '？' => return 7
+        _ => {}
+    }
+    if ends_sentence_final(text) { return 7 }
+    if is_numeric(last) { 3 } else if is_alphabetic(last) { 2 } else { 4 }
+}
+
+/// Whether four or more of one sign follow each other, as in a line to write on.
+priv fn has_leaders_in(cs: [u32]) -> bool {
+    let run: u64 = 0
+    for i in 0..cs.len() {
+        let c = cs[i]
+        if c == '…' { return true }
+        run = if c != '_' && c != '.' { 0 } else if i > 0 && cs[i - 1] == c { run + 1 } else { 1 }
+        if run >= 4 { return true }
+    }
+    false
+}
+
+/// The width of the first word of a line, from the box of the word or by its share of the letters.
+priv fn first_word_width(line: ProjectedLine) -> f32 {
+    let best: Option<u64> = .None
+    for k in 0..line.spans.len() {
+        if is_blank(line.spans[k].text) { continue }
+        if best is .Some(_) && !line.rtl { break }
+        best = .Some(k)
+    }
+    let .Some(k) = best else { return 0.0 }
+    let it: view TextItem = line.spans[k]
+    let boxes: view Vec<WordBox> = it.words
+    if !boxes.is_empty() {
+        let at: u64 = 0
+        for w in 0..boxes.len() { if (line.rtl && boxes[w].x > boxes[at].x) || is_blank(boxes[at].text) { at = w } }
+        return boxes[at].width
+    }
+    let text = trim_both(it.text)
+    let all = text.char_count()
+    let first: u64 = 0
+    for c in text.chars() {
+        if is_whitespace(c) { break }
+        first += 1
+    }
+    it.width * first.to_f32() / std.num.max(all, 1).to_f32()
+}
+
+fn line_shape(line: ProjectedLine) -> LineShape {
+    let text = trim_both(line.text)
+    let cs = to_chars(text)
+    let (chars, words, has_colon) = (0u64, 0u64, false)
+    let (uppers, lowers) = (0u64, 0u64)
+    let before_space = true
+    for i in 0..cs.len() {
+        let c = cs[i]
+        if is_whitespace(c) {
+            before_space = true
+            continue
+        }
+        if before_space { words += 1 }
+        before_space = false
+        chars += 1
+        if (c == ':' || c == '：') && i < 40 { has_colon = true }
+        if is_uppercase(c) { uppers += 1 } else if is_lowercase(c) { lowers += 1 }
+    }
+    let head = first_char(text)
+    let print = heading_size_of(line).max(1.0)
+    // some files scale their fonts in ways that leave the size wrong
+    let is_off = line.bbox.height > 1.0 && (print > 2.5 * line.bbox.height || print < 0.3 * line.bbox.height)
+    let size = if is_off { line.bbox.height } else { print }
+    let is_mirrored = line.rtl
+    let mark = mark_kind(cs)
+    let (mark_value, mark_form) = mark_order(cs, mark)
+    LineShape {
+        left: if is_mirrored { -(line.bbox.x + line.bbox.width) } else { line.bbox.x }
+        right: if is_mirrored { -line.bbox.x } else { line.bbox.x + line.bbox.width }
+        top: line.bbox.y
+        bottom: line.bbox.y + line.bbox.height
+        size
+        print
+        first: if is_unspaced(head) { size } else { first_word_width(line) + SPACE_WIDTH * size }
+        chars
+        words
+        start: if is_lowercase(head) { 0 } else if is_uppercase(head) { 4 } else if is_numeric(head) { 3 } else if is_alphabetic(head) { 1 } else { 2 }
+        end: end_kind(text, cs)
+        mark
+        mark_value
+        mark_form
+        is_upper: uppers > 0 && lowers == 0
+        is_bold: line_all_bold(line)
+        starts_bold: line_starts_bold(line)
+        has_leaders: has_leaders_in(cs)
+        has_colon
+        is_address: text.starts_with("http") || text.starts_with("www.") || (words_of(text).get_view(0) is .Some(w) && w.contains("@"))
+    }
+}
+
+/// Whether line `b` stands closely below `a`, over some of its width and in about its size.
+priv fn is_right_below(a: LineShape, b: LineShape) -> bool {
+    let step = b.bottom - a.bottom
+    (a.size - b.size).abs() <= 0.6 && step > 0.0 && step <= 3.2 * b.size && a.right.min(b.right) > a.left.max(b.left)
+}
+
+/// Measures the lines `texts`, the places of those of a region that are text.
+pub fn shapes_of(lines: Vec<ProjectedLine>, texts: Vec<u64>, page_width: f32) -> LineShapes {
+    let shapes = texts.map { i => line_shape(lines[i]) }
+    let stretches: Vec<ShapeRun> = []
+    let right = -std.f32.INFINITY
+    let from: u64 = 0
+    for k in 0..shapes.len() {
+        right = right.max(shapes[k].right)
+        if k + 1 < shapes.len() && texts[k + 1] == texts[k] + 1 && is_right_below(shapes[k], shapes[k + 1]) { continue }
+        let steps: Vec<f32> = []
+        let edge = shapes[from].right
+        for i in from + 1..k + 1 {
+            steps.push(shapes[i].bottom - shapes[i - 1].bottom)
+            edge = edge.max(shapes[i].right)
+        }
+        steps.sort_by { a, b => total_cmp(a, b) }
+        // the tighter steps are those within paragraphs
+        let s = ShapeRun { from, to: k + 1, right: edge, usual: if steps.is_empty() { 0.0 } else { steps[steps.len() / 4] } }
+        for _ in from..k + 1 { stretches.push(s) }
+        from = k + 1
+    }
+    LineShapes { shapes, stretches, right, page_width }
+}
+
+fn as_fact(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }
+
+/// The facts about text line `k` of the region and the one above it. Their order is that of the trees.
+pub fn end_facts(all: LineShapes, lines: Vec<ProjectedLine>, texts: Vec<u64>, k: u64) -> Vec<f32> {
+    let shapes: view Vec<LineShape> = all.shapes
+    let (p, c) = (shapes[k - 1], shapes[k])
+    let size = p.size.max(c.size)
+    let s = all.stretches[k - 1]
+    let step = c.bottom - p.bottom
+    let usual = if all.stretches[k].usual > 0.0 { all.stretches[k].usual } else { s.usual }
+    // the lines around: of the stretch of the upper line, and the lower line
+    let from = std.num.max(s.from, if k - 1 > NEAR_LINES { k - 1 - NEAR_LINES } else { 0 })
+    let to = std.num.max(std.num.min(s.to, k + NEAR_LINES), k + 1)
+    let (left, right) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for i in from..to {
+        left = left.min(shapes[i].left)
+        right = right.max(shapes[i].right)
+    }
+    let (full, like_c, like_p, big, final, widths) = (0u64, 0u64, 0u64, 0u64, 0u64, 0.0f32)
+    let above = 0.0f32
+    for i in from..to {
+        let l = shapes[i]
+        if right - l.right < 1.5 * size { full += 1 }
+        if i != k - 1 && (l.left - c.left).abs() < 0.4 * size { like_c += 1 }
+        if (l.left - p.left).abs() < 0.4 * size { like_p += 1 }
+        if l.start >= 3 { big += 1 }
+        if l.end == 7 { final += 1 }
+        widths += (l.right - l.left) / size
+        if i < k - 1 && i + 4 >= k { above = above.max((l.right - p.right) / size) }
+    }
+    let n = (to - from).to_f32()
+    let width = (right - left).max(1.0)
+    let room = right - p.right - c.first
+    let step_above = if k > 1 { p.bottom - shapes[k - 2].bottom } else { 0.0 }
+    let step_below = if k + 1 < shapes.len() { shapes[k + 1].bottom - c.bottom } else { 0.0 }
+    let (follows, is_followed) = (0.0f32, 0.0f32)
+    if c.mark > 0 {
+        for i in 1..std.num.min(k, MARKER_LINES) + 1 {
+            if is_next_marker(shapes[k - i], c) {
+                // how far to the side it stands
+                follows = if (shapes[k - i].left - c.left).abs() < size { 2.0 } else { 1.0 }
+                break
+            }
+        }
+        for i in k + 1..std.num.min(k + MARKER_LINES, shapes.len()) {
+            if is_next_marker(c, shapes[i]) {
+                is_followed = if (shapes[i].left - c.left).abs() < size { 2.0 } else { 1.0 }
+                break
+            }
+        }
+    }
+    let (upper, lower): (view ProjectedLine, view ProjectedLine) = (lines[texts[k - 1]], lines[texts[k]])
+    [
+        room / size
+        (right.max(s.right) - p.right - c.first) / size
+        (all.right - p.right - c.first) / size
+        (right - p.right) / width
+        width / size
+        width / all.page_width.max(1.0)
+        full.to_f32() / n
+        std.num.min(s.to - s.from, 12).to_f32()
+        step / size
+        if usual > 0.0 { step / usual } else { 0.0 }
+        if step_above > 0.0 { step / step_above } else { 0.0 }
+        if step_below > 0.0 { step / step_below } else { 0.0 }
+        (c.top - p.bottom) / (p.bottom - p.top).max(c.bottom - c.top).max(1.0)
+        (c.left - p.left) / size
+        (c.left - left) / size
+        if k + 1 < shapes.len() { (shapes[k + 1].left - c.left) / size } else { 0.0 }
+        if k > 1 { (p.left - shapes[k - 2].left) / size } else { 0.0 }
+        (c.left + c.right - p.left - p.right).abs() / 2.0 / size
+        (c.right - p.right) / size
+        (c.size - p.size) / size
+        as_fact(c.starts_bold)
+        as_fact(!has_same_font(upper, lower))
+        std.num.min(p.chars, 150).to_f32()
+        std.num.min(p.words, 30).to_f32()
+        std.num.min(c.chars, 150).to_f32()
+        c.mark.to_f32()
+        big.to_f32() / n
+        final.to_f32() / n
+        widths / n
+        like_c.to_f32() / n
+        like_p.to_f32() / n
+        as_fact(c.is_address)
+        as_fact(c.has_colon)
+        as_fact(p.has_leaders)
+        above
+        if k + 1 < shapes.len() { (right - shapes[k + 1].right) / width } else { -1.0 }
+        (p.left - left) / size
+        as_fact(p.is_upper) - as_fact(c.is_upper)
+        as_fact(p.is_bold) - as_fact(c.is_bold)
+        c.start.to_f32()
+        p.end.to_f32()
+        p.mark.to_f32()
+        as_fact(p.has_colon)
+        as_fact(!has_same_color(upper, lower))
+        follows
+        is_followed
+        // the room there was for a word of usual length, for lines that start with a very long or short one
+        (right - p.right) / size
+    ]
+}
+
+/// Whether two lines have the same font. A subset of one has a name of its own before a plus sign.
+fn has_same_font(a: ProjectedLine, b: ProjectedLine) -> bool {
+    if a.dominant_font_name is .Some(p) && b.dominant_font_name is .Some(q) { return p == q || without_subset(p) == without_subset(q) }
+    a.dominant_font_name.is_none() && b.dominant_font_name.is_none()
+}
+
+fn without_subset(name: str) -> str { if name.len() > 7 && name.byte(6) == '+' { name[7..].clone() } else { name.clone() } }
+
+fn has_same_color(a: ProjectedLine, b: ProjectedLine) -> bool { a.spans.is_empty() || b.spans.is_empty() || a.spans[0].fill_color == b.spans[0].fill_color }
+
+/// How sure the trees are that a line starts something new: above 0 if they think so.
+pub fn end_score(facts: Vec<f32>) -> f32 {
+    let sum: f32 = 0.0
+    for root in END_ROOTS {
+        let at: i16 = root
+        while at >= 0 {
+            let node = END_NODES[at.to_u64()]
+            at = if facts[node.0.to_u64()] <= node.1 { node.2 } else { node.3 }
+        }
+        sum += END_LEAVES[(-1 - at).to_u64()]
+    }
+    sum
+}

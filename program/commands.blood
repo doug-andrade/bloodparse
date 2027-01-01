@@ -89,6 +89,8 @@ struct ParseCommand {
     extract_blocks: bool
     /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
+    /// Cut text into paragraphs, titles and lists as before 0.3.0, with the rules of LiteParse. A later version will drop this
+    old_paragraphs: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -177,6 +179,8 @@ struct BatchParseCommand {
     extract_blocks: bool
     /// Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this
     old_tables: bool
+    /// Cut text into paragraphs, titles and lists as before 0.3.0, with the rules of LiteParse. A later version will drop this
+    old_paragraphs: bool
     /// Include raw XFA packets in JSON output
     extract_xfa_packets: bool
     /// Include the box around each page's content in JSON output
@@ -269,6 +273,8 @@ struct DumpCommand {
     signals: bool
     /// The tables without drawn lines on each page
     text_tables: bool
+    /// Print what is known about each line that may start a paragraph, for scripts/train_paragraph_ends.py
+    paragraph_ends: bool
     /// The tables with drawn lines on each page
     ruled_tables: bool
     /// What merging makes of the pages and OCR results in the file, a case in JSON on each line
@@ -432,6 +438,7 @@ fn ParseCommand.config(c: ParseCommand) -> LiteParseConfig fails { CommandError 
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
         old_tables: c.old_tables
+        old_paragraphs: c.old_paragraphs
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity
@@ -475,6 +482,7 @@ fn BatchParseCommand.config(c: BatchParseCommand) -> LiteParseConfig fails { Com
         extract_structure_tree: c.extract_structure_tree
         extract_blocks: c.extract_blocks
         old_tables: c.old_tables
+        old_paragraphs: c.old_paragraphs
         extract_xfa_packets: c.extract_xfa_packets
         extract_content_bounds: c.extract_content_bounds
         include_complexity: c.complexity
@@ -971,8 +979,8 @@ fn run_dump(c: DumpCommand) -> u8 needs { Pdfium, Resvg, Tesseract, OnnxRuntime,
         return 0
     }
     let config = LiteParseConfig {}
-    if c.markdown || c.signals || c.text_tables || c.ruled_tables || c.table_model.is_some() {
-        config = LiteParseConfig { output_format: .Markdown, emit_word_boxes: true, extract_text_metadata: true, extract_content_bounds: true }
+    if c.markdown || c.signals || c.text_tables || c.ruled_tables || c.paragraph_ends || c.table_model.is_some() {
+        config = LiteParseConfig { output_format: .Markdown, emit_word_boxes: true, extract_text_metadata: true, extract_content_bounds: true, old_paragraphs: true }
     }
     let options = PageOptions.from_config(config)
     // compared with LiteParse's, which reads them for every format
@@ -997,6 +1005,8 @@ fn run_dump(c: DumpCommand) -> u8 needs { Pdfium, Resvg, Tesseract, OnnxRuntime,
         }
         let line = if c.text_tables {
             text_tables_line(project_page(page, true))
+        } else if c.paragraph_ends {
+            paragraph_ends_line(project_page(page, true))
         } else if c.ruled_tables {
             ruled_page_line(project_page(page, true))
         } else if c.layout {

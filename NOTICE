@@ -247,4 +247,8 @@ characters from it:
   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+The numbers in src/markdown/paragraph_trees.blood and src/markdown/title_trees.blood were learned, in part, from the pages and
+labels of DocLayNet by IBM Research (https://github.com/DS4SD/DocLayNet), licensed under CDLA-Permissive-1.0. None of its pages,
+texts or labels are here.
+
 Not affiliated with or endorsed by LlamaIndex.
