@@ -1,5 +1,5 @@
 # Facts read off pictures of these pages, for scripts/check_pages.py, which says what each kind means. `!`: known to be read wrongly.
-# The first ten pages and the last two had a fault in a version of 2026. The others were drawn at random from public documents, one of each.
+# The first ten pages and the last five had a fault in a version of 2026. The others were drawn at random from public documents, one of each.
 
 == cfr29-p43.pdf
 # Code of Federal Regulations 2023, title 29, volume 5, PDF page 43. Two columns of justified text, no table
@@ -309,3 +309,32 @@ order | (38) 47°03.34′ N. lat. | (40) 46°55.00′ N. lat.
 has | 42°34.78′ N. lat., 124°46.56′ W. long.;
 has | 40°17.17′ N. lat., 124°32.21′ W. long.;
 notheading | 47°03.34′ N. lat.
+
+== cfr40v28-p89.pdf
+# Code of Federal Regulations 2021, title 40, volume 28, PDF page 89. A table with lines between the columns only, and text on its side in the margin
+header | Industry and EPA hazardous waste No. | Hazardous waste | Hazard code
+row | K008 | Oven residue from the production of chrome oxide green pigments | (T)
+row | K011 | Bottom stream from the wastewater stripper in the production of acrylonitrile | (R, T)
+row | K030 | Column bottoms or heavy ends from the combined production of trichloroethylene and perchloroethylene. | (T)
+row | K111 | Product washwaters from the production of dinitrotoluene via nitration of toluene | (C,T)
+row | K118 | Spent adsorbent solids from purification of ethylene dibromide in the production of ethylene dibromide via bromination of ethene. | (T)
+order | K008 | Organic chemicals: | K009 | K085 | K150
+notheading | Organic chemicals:
+
+== cfr40v10-p340.pdf
+# Code of Federal Regulations 2021, title 40, volume 10, PDF page 340. A table side by side with its next part, of the same kind
+header | Radionuclide | Gaseous form* | Liquid/powder forms | Solid form*
+row | Co-58m | 1.7E + 02 | 1.7E + 05
+row | H-3 | 1.5E + 01 | 1.5E + 04 | 1.5E + 07
+row | I-134 | 3.2E + 02 | 3.2E + 05
+row | I-135 | 1.2E + 02 | 1.2E + 05
+row | Kr-79 | 7.0E + 00
+row | Pa-230 | 6.3E + 02
+order | Co-58 | I-134 | I-135 | Kr-79 | Pa-231
+
+== made-up-years.pdf
+# Made up for this project: years over two columns each, with lines between the rows and between the two columns of a year, as the axis of a chart has them
+header | Country | men | women
+row | France | 506 | 249 | 136 | 836 | 264 | 556 | 821 | 618
+row | Norway | 405 | 228 | 317 | 996 | 148 | 413 | 172 | 979
+order | 2018 | 2019 | 2020 | 2021 | France | Spain | Italy | Poland | Norway

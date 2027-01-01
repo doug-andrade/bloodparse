@@ -153,8 +153,60 @@ priv fn is_text_of_page(p: PagePiece, wide: f32) -> bool {
     words.len() > 9 && (p.right - p.x > 0.6 * wide || p.right - p.x > MOST_NAME_WIDTH * (p.bottom - p.top))
 }
 
+/// Whether two texts stand in one column: they share an edge or their middle.
+priv fn is_in_column(a: PagePiece, b: PagePiece, near: f32) -> bool {
+    (a.x - b.x).abs() < near || (a.right - b.right).abs() < near || (a.x + a.right - b.x - b.right).abs() < 2.0 * near
+}
+
+/// Whether most of the numbers, one below the other, are the first column of a table: a name and a value stand behind the line of each.
+priv fn has_names_behind(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    let high = a.ticks[0].high
+    let count = a.ticks.count { t => rows.any { row =>
+        let own = row.filter { p => p.x > t.far }
+        !own.is_empty() && ((row[0].top + row[0].bottom) / 2.0 - t.at).abs() <= MOST_TICK_SHIFT * high && own[0].x > a.right && own[0].x < a.right + MOST_TICK_GAP * high
+            && !own[0].is_value && axis_number(own[0].text).is_none() && own.any { p => p.is_value }
+    } }
+    count >= LEAST_TICKS && 10 * count >= 6 * a.ticks.len()
+}
+
+/// Whether the rows below numbers such as years have values in the same columns: two or more behind a name, or three or more without one.
+/// In a chart values stand where they fall.
+priv fn has_rows_of_values(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    let high = a.ticks[0].high
+    let found: Vec<(Vec<PagePiece>, u64)> = []
+    for row in rows {
+        let mid = (row[0].top + row[0].bottom) / 2.0
+        if mid < a.top || mid > a.bottom { continue }
+        let own = row.filter { p => p.is_value && p.x > a.x - high && p.right < a.right + high }
+        if own.len() < 2 { continue }
+        let is_named = row.any { p => p.right < own[0].x && axis_number(p.text).is_none() && !p.is_value }
+        if is_named || own.len() > 2 { found.push((own, if is_named { 2 } else { 3 })) }
+    }
+    for (row, least) in found {
+        let alike: u64 = 0
+        for (other, more) in found { if row.count({ p => other.any { q => is_in_column(p, q, 0.3 * high) } }) >= std.num.max(least, more) { alike += 1 } }
+        if alike >= LEAST_TICKS && 3 * alike >= 2 * found.len() { return true }
+    }
+    false
+}
+
+/// Whether a line runs below three rows or more that have a name on the left and a text below one of the numbers, as in a table. The
+/// lines of a chart begin behind its names.
+priv fn has_lines_under_names(a: ChartAxis, rows: Vec<Vec<PagePiece>>, segs: RuleSegments) -> bool {
+    let left = a.ticks[0].at - 0.5 * a.pitch
+    let across = segs.raw_hs.filter { r => r.at > a.top && r.at < a.bottom && r.to > a.ticks[a.ticks.len() - 1].at && r.from < left }
+    if across.len() < LEAST_TICKS { return false }
+    (rows.count { row =>
+        let (name, high) = (row[0].clone(), row[0].bottom - row[0].top)
+        name.right < left && axis_number(name.text).is_none() && name.top > a.top && name.bottom < a.bottom
+            && (row[1..].to_vec().any { p => a.ticks.any { t => ((p.x + p.right) / 2.0 - t.at).abs() < 0.5 * high } })
+            && across.any { r => r.from < name.x && r.at > name.top && r.at < name.bottom + 1.5 * high }
+    }) >= LEAST_TICKS
+}
+
 /// Whether names stand below each other in the chart or right below it, each with values beside it.
 priv fn has_table_rows(a: ChartAxis, rows: Vec<Vec<PagePiece>>) -> bool {
+    if if a.is_down { has_names_behind(a, rows) } else { has_rows_of_values(a, rows) } { return true }
     let high = a.ticks[0].high
     let names: Vec<(f32, f32, u64)> = []
     for row in rows {
@@ -190,7 +242,7 @@ priv fn words_of_chart(mut a: ChartAxis, rows: Vec<Vec<PagePiece>>, segs: RuleSe
         if p.top > below { a.bottom = a.bottom.min(p.top - 0.5 * high) } else if p.bottom < above { a.top = a.top.max(p.bottom) }
     } }
     // a table that stands in the chart or below it has names with values beside them, below each other
-    if has_table_rows(a, rows) { return .None }
+    if (!a.is_down && has_lines_under_names(a, rows, segs)) || has_table_rows(a, rows) { return .None }
     for row in rows { for p in row {
         let (x, y) = ((p.x + p.right) / 2.0, (p.top + p.bottom) / 2.0)
         if y < a.top - 1.5 * high || y > a.bottom + 0.5 * high { continue }

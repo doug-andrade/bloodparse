@@ -287,6 +287,11 @@ test "a word parted at the end of a line is whole again in its cell" {
     for w in ["fish", "market", "work", "place", "workplace"] { known.insert(w.clone()) }
     assert keeps_hyphen("fish-", "market", known) && keeps_hyphen("self-", "employed", known)
     assert !keeps_hyphen("work-", "place", known) && !keeps_hyphen("mar-", "ket", known)
+    // as do those that the page has with it, and what is no word
+    known.insert("drug-free")
+    assert keeps_hyphen("drug-", "free", known) && keeps_hyphen("ready-to-", "eat", known) && keeps_hyphen("pre-", "and", known) && keeps_hyphen("www.site-", "name.org", known)
+    // a syllable in a title is none of these little words
+    assert !keeps_hyphen("Low-In-", "come", known)
 }
 
 test "names of columns in the middle of their cells stay in one row" {
@@ -294,4 +299,61 @@ test "names of columns in the middle of their cells stay in one row" {
     page.table(100.0, [0.0, 200.0], [["Share of the people in the\nState as of the third\nday", "Payment as a share of\nthe whole of what the\nState is to get"], ["below 95%", "15%"], ["below 96%", "13%"], ["below 97%", "11%"]])
     page.items[2].x = 60.0
     assert page.repaired()[0].len() == 4
+}
+
+/// How many rows are hidden in the rows of the page's tables.
+priv fn RepairPage.hidden(p: RepairPage) -> u64 {
+    let blocks = p.blocks.clone()
+    for b in mut blocks { b.bbox = .Some(Rect { x: 0.0, y: 90.0, width: 500.0, height: 200.0 }) }
+    packed_tables(blocks, p.items).fold(0u64) { n, t => n + t.hidden }
+}
+
+test "a row that holds rows of values or of names of a kind is found" {
+    let sizes = RepairPage {}
+    sizes.table(100.0, [0.0, 200.0, 300.0], [["Isotope", "Gas", "Solid"], ["Co-58\nCo-60\nCs-134", "9.0E-04\n1.6E-05\n5.2E-05", "9.0E + 02\n1.6E + 01\n5.2E + 01"]])
+    assert sizes.hidden() == 2
+    let kinds = RepairPage {}
+    kinds.table(100.0, [0.0, 200.0], [["Class 7", "Class 8"], ["Low-roof tractors\nMid-roof tractors\nHigh-roof tractors", "Low-roof cab tractors\nMid-roof cab tractors\nHigh-roof cab tractors"]])
+    assert kinds.hidden() == 2
+    // texts of several lines side by side, also with numbers in them, are one row, and so are names of columns
+    let texts = RepairPage {}
+    texts.table(100.0, [0.0, 200.0, 400.0], [["Sugar Bowl\nRegatta Yacht\nClub", "First\n2024\nvalue", "Second\n2025\nvalue"], ["Sugar Bowl Intercollegiate\nRegatta Southern Yacht\nClub.", "40 CFR 122.26(b)(15), 122.28 and\n122.34(d)(3) and\n122.42(c).", "South shore of Lake\nPonchartrain, within 1 NM\nNorth of the entrance to"]])
+    assert texts.hidden() == 0
+}
+
+test "rows that share a cell are looked at together" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 200.0, 300.0], [["Costs to add\nOther costs\nTotal", "s\nr\nt", "284,400\n3,000,000"], ["", "", "3,284,400"]])
+    // the sum below the line stands beside the last name
+    page.items[8].y = 124.0
+    let rows: Vec<Vec<SpanCell>> = (plain_rows(page.blocks[0].block) ?? []).map { r => r.map { c => SpanCell { text: c.text.clone(), text_item_indices: c.text_item_indices.clone() } } }
+    for c in 0..2 { rows[0][c].rowspan = 2 }
+    rows[1] = [rows[1][2].clone()]
+    page.blocks[0].block = .MergedTable { rows, header_rows: 0 }
+    assert page.hidden() == 1
+    // one name of three lines beside three rows hides none
+    let group = RepairPage {}
+    group.table(100.0, [0.0, 200.0], [["Heavy\nDuty\nTruck", ""]])
+    let values = Vec.from_fn(3) { k => group.add("${k + 1}.5", 200.0, 100.0 + 12.0 * k.to_f32()) }
+    let beside: Vec<Vec<SpanCell>> = values.map { i => [SpanCell { text: group.items[i].text.clone(), text_item_indices: [i] }] }
+    beside[0] = [SpanCell { text: "Heavy Duty Truck", rowspan: 3, text_item_indices: [0, 1, 2] }, beside[0][0].clone()]
+    group.blocks[0].block = .MergedTable { rows: beside, header_rows: 0 }
+    assert group.hidden() == 0
+}
+
+test "codes with a value beside each have a row each, also below a title" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 100.0, 400.0], [["No.", "Waste", "Hazard"], ["Chemicals:\n>K009\n>K010\n\n>K011\n>K013\n>K014", "\nBottoms from ethylene\nSide cuts from the making of\nethylene\nStream from the stripper\nStream from the column\nBottoms from the column", "\n(T)\n(T)\n\n(R, T)\n(R, T)\n(T)"]])
+    for i in mut page.items { if i.text.starts_with(">") {
+        i.text = i.text.replace(">", "")
+        i.x += 6.0
+    } }
+    page.blocks[0].block = table_of(rows_without(page.blocks[0].block, ">", ""), true)
+    assert page.repaired() == [["No. | Waste | Hazard", "Chemicals: |  | ", "K009 | Bottoms from ethylene | (T)", "K010 | Side cuts from the making of ethylene | (T)", "K011 | Stream from the stripper | (R, T)", "K013 | Stream from the column | (R, T)", "K014 | Bottoms from the column | (T)"]]
+}
+
+test "sizes with a value each beside one label have a row each" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 100.0, 250.0], [["Hazard", "Size", "Flood"], ["Low", "Small\nIntermediate\nLarge", "50 to 100-yr.\n100-yr to 200-yr.\n200-yr to PMF."], ["High", "Small", "300-yr"]])
+    assert page.repaired() == [["Hazard | Size | Flood", "Low | Small | 50 to 100-yr.", " | Intermediate | 100-yr to 200-yr.", " | Large | 200-yr to PMF.", "High | Small | 300-yr"]]
 }

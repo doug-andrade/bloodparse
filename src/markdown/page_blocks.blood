@@ -20,6 +20,8 @@ pub struct BlockOptions {
     old_paragraphs: bool = false
     /// The size of the document's text, or 0 if it isn't known.
     body: f32 = 0.0
+    /// Where the lines drawn on the page don't tell a table's rows, as it is read.
+    misleading: Vec<Rect> = []
 }
 
 /// How many cut tables are put together again on one page.
@@ -455,6 +457,7 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let is_turned = rotated_text_is_content(page)
     let down = if options.old_tables || is_turned { 0.0 } else { move_of_level_text(page) }
     if down != 0.0 { move_drawings(mut page, down) }
+    if !options.misleading.is_empty() { page.graphics.retain { g => !(options.misleading.any { b => is_mostly_in(g.bbox(), b) }) } }
     let drawn = detect_horizontal_rules(page)
     let lines: Vec<ProjectedLine> = []
     let footers: Vec<PositionedBlock> = []

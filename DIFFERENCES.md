@@ -144,7 +144,7 @@ A second round, for Markdown and `--extract-blocks`:
 - **Tables are repaired** before their headings are read (`table_repairs.blood`): a row whose cells hold several lines of numbers
   at the same heights becomes a row for each. Latitudes and longitudes, ranges such as 3.5-3.6, marks of notes between them and names of several
   lines beside them count too, if two columns or more hold numbers. A row also becomes several where its names each start at the left
-  edge and go on in lines further in, or where entries beside one label start at the same heights. Running texts side by side stay in one row. Numbers in one merged cell get the cells of the columns they stand in, and numbers
+  edge and go on in lines further in, or where entries beside one label start at the same heights, or where most names have a short value beside each. Running texts side by side stay in one row. Numbers in one merged cell get the cells of the columns they stand in, and numbers
   cut at the spaces between their thousands are whole again, unless they may be two columns of three digits. Names or numbers
   right beside a table of numbers, a line for each row, become a column of it, or several. Labels and values
   at the top of a form, such as "State: Texas Filing Company:", are lines of text, but not where two parties sign beside each
@@ -165,9 +165,10 @@ A second round, for Markdown and `--extract-blocks`:
 - **Drawn charts** are found before tables (`charts.blood`), by numbers that go down by even steps and have a grid line or a mark at their
   middle, or such numbers below the chart. Each axis is written on a line of its own, and the other numbers and names of the
   chart as lines of text, the values of a bar behind its name ("Spring: 37 3"). Before, they became tables, titles and rules. A chart whose text reads as a table, with values beside
-  six names or more, or that has a table in it, is left to the finders of tables. `--old-tables` turns this off.
+  six names or more, or that has a table in it, is left to the finders of tables. So are rows with values in the same columns below such
+  numbers, as in a table with years as its names. `--old-tables` turns this off.
 - **Words parted at the end of a line** are whole again in cells and names of columns, "re-sponse" as "response", as they are in paragraphs. The hyphen
-  stays after "non" and "self", after tens such as "twenty", and where the page has both parts as words of their own, unless the page also
+  stays after "non" and "self", after tens such as "twenty", before "and" and "or", in addresses and in "ready-to-eat", and where the page has both parts as words of their own, unless the page also
   has the word without it. All hyphens stay on a page where no line surely ends with a part of a word, such as "regula-tions", and only a few
   end with a hyphen: browsers break lines only after hyphens that belong there. LiteParse keeps all hyphens in cells. `--old-tables` does too.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
@@ -229,6 +230,8 @@ without, and each reads the page region by region. Those two no longer run first
    Text in columns is refused also where many rows end with a part of a word that goes on at the left of the next one, where a column has the
    same word with a comma in nearly all rows, and where the first or last column is a text that runs on beside lists of names. Such text right above a table is cut off it.
    Dots that lead from the cells of one column to those of the next tell a table. Where lines drawn between groups of rows make no table, the lines of text are read once more without them.
+   So are tables whose drawn cells still hold several rows, seen by values at the same heights in two columns. The second reading counts if it hides fewer rows and gives at least as many. On
+   a page with text turned in its margin it counts also without a table, since lines of text are read more easily than such full cells.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
    On a page with text turned in its margin, drawn lines are looked for where its level text is: layout moves that text down below the turned one,

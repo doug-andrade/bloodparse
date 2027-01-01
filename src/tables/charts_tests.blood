@@ -90,3 +90,36 @@ test "a chart makes no table, title or rule on its page" {
     // the old tables stay as they were
     assert !(old_blocks(page_with_rules(lines, grid_lines(0.0))).any { b => b.block is .GridFallback { lines } && lines.len() == 4 })
 }
+
+/// Years over two columns each, with a line between these two, and a row for each of `names`.
+priv fn years_over_columns(names: [str]) -> (Vec<ProjectedLine>, Vec<GraphicPrimitive>) {
+    let lines: Vec<ProjectedLine> = [pieces_line(100.0, [("Country", 60.0), ("2018", 190.0), ("2019", 270.0), ("2020", 350.0)])]
+    lines.push(pieces_line(114.0, [("men", 165.0), ("women", 205.0), ("men", 245.0), ("women", 285.0), ("men", 325.0), ("women", 365.0)]))
+    for n in 0..names.len() {
+        let pieces: Vec<(str, f32)> = [(names[n].clone(), 60.0)]
+        for c in 0..6 { pieces.push(("${211 + 97 * c + 31 * n}", 165.0 + 40.0 * c.to_f32())) }
+        lines.push(pieces_line(128.0 + 14.0 * n.to_f32(), pieces))
+    }
+    let end = 128.0 + 14.0 * names.len().to_f32()
+    (lines, [down(200.0, 112.0, end), down(280.0, 112.0, end), down(360.0, 112.0, end)])
+}
+
+test "years over two columns each are the head of a table and no axis" {
+    let (lines, between) = years_over_columns(["France", "Spain", "Italy"])
+    assert chart_lines(lines, between) == []
+    // without the rows the same lines are those of a chart
+    assert chart_lines(lines[0..1].to_vec(), between).len() == 1
+    // a first column that falls evenly, with a line from each number to the next column
+    let falls = ["Gold", "Silver", "Bronze", "Iron"]
+    let levels: Vec<ProjectedLine> = Vec.from_fn(4) { i => pieces_line(100.0 + 20.0 * i.to_f32(), [("${80 - 10 * i}", 60.0), (falls[i].clone(), 160.0), ("${300 + 41 * i}", 300.0)]) }
+    assert chart_lines(levels, Vec.from_fn(4) { i => across(105.0 + 20.0 * i.to_f32(), 75.0, 150.0) }) == []
+}
+
+test "answers by number with a line below each row are a table" {
+    let lines: Vec<ProjectedLine> = [pieces_line(100.0, [("1", 200.0), ("2", 260.0), ("3", 320.0), ("4", 380.0)])]
+    for r in 0..4 { lines.push(pieces_line(120.0 + 20.0 * r.to_f32(), [("Question ${r + 1}", 60.0), ("x", 200.0 + 60.0 * r.to_f32())])) }
+    let drawn: Vec<GraphicPrimitive> = Vec.from_fn(4) { c => down(202.5 + 60.0 * c.to_f32(), 112.0, 200.0) }
+    assert chart_lines(lines, drawn).len() == 1
+    for r in 0..4 { drawn.push(across(133.0 + 20.0 * r.to_f32(), 50.0, 400.0)) }
+    assert chart_lines(lines, drawn) == []
+}
