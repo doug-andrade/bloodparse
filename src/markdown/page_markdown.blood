@@ -104,7 +104,8 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     let keeps_drawings = may_mislead || !options.drawings_unused
     let (graphics, pictures) = (if keeps_drawings { page.graphics.clone() } else { [] }, page.image_refs.clone())
     let lines = if may_mislead { page.projected_lines.clone() } else { [] }
-    let merged = repaired_blocks(mut page, options, words)
+    let exact: Vec<PositionedBlock> = []
+    let merged = repaired_blocks(mut page, options, words, mut exact)
     let packed = if lines.is_empty() { [] } else { packed_tables(merged, page.text_items) }
     let misleading = packed.map { p => p.box }
     // on a page whose text was moved, the lines may fit no better: there even text without a table is read more easily than full cells
@@ -121,7 +122,8 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         other.image_refs = pictures.clone()
         let again = options.clone()
         again.misleading = misleading.clone()
-        let blocks = repaired_blocks(mut other, again, words)
+        let found: Vec<PositionedBlock> = []
+        let blocks = repaired_blocks(mut other, again, words, mut found)
         let left = packed_tables(blocks, page.text_items)
         let better = misleading.filter { b =>
             let (now, before, hidden, still) = (rows_in(blocks, b), rows_in(merged, b), hidden_in(packed, b), hidden_in(left, b))
@@ -130,6 +132,7 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         if better.len() == misleading.len() {
             merged = blocks
             page = other
+            exact = found
             break
         }
         misleading = better
@@ -138,6 +141,8 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         let settled = settled_words(words, foot)
         merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
     }
+    merged = with_exact_tables(merged, exact)
+    if !options.old_tables { merged = without_table_edges(merged) }
     if !options.old_tables { merged = with_whole_words(merged, page.text_items) }
     if keeps_drawings { page.graphics = graphics }
     page.image_refs = pictures
@@ -194,14 +199,31 @@ priv fn has_middle_in(b: Rect, box: Rect) -> bool {
 }
 
 /// The blocks of the page with its tables joined and repaired, which take the lines out of the page.
-priv fn repaired_blocks(mut page: ParsedPage, options: BlockOptions, words: Vec<PageWord>) -> Vec<PositionedBlock> {
-    let blocks = classify_page(mut page, options, words)
+priv fn repaired_blocks(mut page: ParsedPage, options: BlockOptions, words: Vec<PageWord>, mut exact: Vec<PositionedBlock>) -> Vec<PositionedBlock> {
+    let blocks = classify_page(mut page, options, words, mut exact)
     if (blocks.all { b => b.block is .HorizontalRule || b.block is .Figure { .. } }) {
         // rules alone would stay when all text was running headers
         blocks.retain { b => !(b.block is .HorizontalRule) }
     }
     let split = split_repeated_header_tables(dedupe_rules(blocks))
     repair_tables(part_side_tables(mend_tables(merge_spanned_tables(split, page.text_items), page.text_items), page), page.text_items)
+}
+
+/// Whether a block is a table that the line `r` closes at its top or bottom: as wide and close by.
+priv fn closes_table(r: Rect, pb: PositionedBlock) -> bool {
+    if !(pb.block is .Table { .. } || pb.block is .MergedTable { .. }) { return false }
+    let .Some(t) = pb.bbox else { return false }
+    r.y > t.y - 12.0 && r.y < t.y + t.height + 12.0 && r.x < t.x + 0.1 * t.width && r.x + r.width > t.x + 0.9 * t.width && r.width < 1.25 * t.width
+}
+
+/// Drops the rules that are the first or last line of the table beside them.
+priv fn without_table_edges(blocks: Vec<PositionedBlock>) -> Vec<PositionedBlock> {
+    let out: Vec<PositionedBlock> = []
+    for i in 0..blocks.len() {
+        if blocks[i].block is .HorizontalRule && blocks[i].text_item_indices.is_empty() && blocks[i].bbox is .Some(r) && ((i > 0 && closes_table(r, blocks[i - 1])) || (i + 1 < blocks.len() && closes_table(r, blocks[i + 1]))) { continue }
+        out.push(blocks[i].clone())
+    }
+    out
 }
 
 /// Drops the rules at the top and foot of the page, and all but one of several in a row.

@@ -135,7 +135,7 @@ priv fn write_html_table(mut out: str, rows: Vec<Vec<SpanCell>>, header_rows: u6
 }
 
 /// Escapes a cell's text for HTML, where Markdown's marks are plain text. The marks of
-/// `decorate_table` stay marks: `<u>…</u>`, and `~~…~~` as `<s>…</s>`.
+/// `decorate_table` stay marks: `<u>…</u>`, and `~~…~~` as `<s>…</s>`. So do those of raised and lowered text.
 priv fn escape_html_cell(s: str) -> str {
     let out = ""
     let struck = false
@@ -147,6 +147,9 @@ priv fn escape_html_cell(s: str) -> str {
         } else if s[i..].starts_with("</u>") {
             out.push("</u>")
             i += 4
+        } else if script_tag_at(s, i) is .Some(tag) {
+            out.push(tag)
+            i += tag.len()
         } else if s[i..].starts_with("~~") && (struck || s[i + 2..].contains("~~")) {
             out.push(if struck { "</s>" } else { "<s>" })
             struck = !struck
@@ -164,6 +167,13 @@ priv fn escape_html_cell(s: str) -> str {
         }
     }
     out
+}
+
+/// The tag for raised or lowered text at byte `i`.
+priv fn script_tag_at(s: str, i: u64) -> Option<str> {
+    if s.byte(i) != '<' { return .None }
+    for tag in ["<sup>", "</sup>", "<sub>", "</sub>"] { if s[i..].starts_with(tag) { return .Some(tag.clone()) } }
+    .None
 }
 
 /// The rows of a table in which cells span others, with its header first.

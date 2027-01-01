@@ -35,6 +35,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and pictures there keep their place in the text. Before, they came first
 - In tables, names of groups of rows ("Unpaid obligations:") have a row of their own, names with years above financial tables are their header,
   rows that were packed into one are parted, also where the drawn lines only part the columns, and words that a line end had cut ("re-sponse") are whole
+- Tables of the US Code of Federal Regulations and the Federal Register, and of many papers made with LaTeX, which draw the lines between columns
+  anew for each row, keep their names and each row whole, with all lines of its cells, and notes in their cells are marked as raised
+- Tables with lines between all rows but none at their sides, such as model cards and those of many leaflets, are read by their lines, with
+  the titles between their rows. Cells that Word shades line by line stay one cell
+- Numbers in drawn tables are no longer left out because they look like page numbers
+- Wide drawn tables with few marks in them are tables, and column names set sideways in their cells are kept
+- A label that stands once for several rows spans them, and a table's own top and bottom line gives no `---` beside it
+- Rows of tables that were written as two halves are one row, and a bold title inside a cell gets a row of its own
 - Running text beside lists of names, such as in the Congressional Record, and lists of places no longer become tables
 - Numbers below each other in the middle of a page, such as in a chart, are no longer dropped from Markdown and JSON as if they numbered lines
 - The grid lines and axes of a chart no longer strike through the numbers and names that they cross, such as "~~40~~"

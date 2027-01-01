@@ -191,3 +191,16 @@ test "the pages keep their lines when someone may read them" {
     assert apply_layout(mut listed, [], LiteParseConfig { pages_unused: true, extract_blocks: true }, true) == whole
     assert listed[0].projected_lines.len() == 1 && (listed[0].blocks ?? []).len() == 1
 }
+
+/// A line across at `y`, as the page's drawings give it.
+priv fn drawn_divider(y: f32, width: f32) -> PositionedBlock { PositionedBlock { block: .HorizontalRule, bbox: .Some(Rect { x: 98.0, y, width, height: 0.5 }) } }
+
+test "a table's own first and last line is no dividing line" {
+    let none: Vec<Vec<Cell>> = []
+    let table = PositionedBlock { block: .Table { header: .None, rows: none }, bbox: .Some(Rect { x: 100.0, y: 200.0, width: 300.0, height: 80.0 }) }
+    let kept = without_table_edges([drawn_divider(195.0, 304.0), table.clone(), drawn_divider(286.0, 304.0)])
+    assert kept.len() == 1
+    // one further away, and one across the whole page, divide it
+    assert without_table_edges([table.clone(), drawn_divider(300.0, 304.0)]).len() == 2
+    assert without_table_edges([table, drawn_divider(286.0, 412.0)]).len() == 2
+}

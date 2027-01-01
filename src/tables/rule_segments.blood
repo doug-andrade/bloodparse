@@ -7,6 +7,12 @@ namespace bloodparse;
 /// points apart, and real columns are at least 10 points wide.
 const TABLE_COL_BOUNDARY_CLUSTER_PT: f32 = 6.0
 
+/// The coloured boxes that Word draws behind the paragraphs of a cell end so far from its lines.
+const LEAST_CELL_MARGIN_PT: f32 = 3.5
+const MOST_CELL_MARGIN_PT: f32 = 8.0
+/// Pages with more boxes times lines than this are drawings.
+const MOST_SHADING_LOOKS: u64 = 4000000
+
 /// What a page's graphics say about tables, read once for all searches on the page.
 pub struct RuleSegments {
     /// The rules after joining those that lie together: by y, and by x.
@@ -60,6 +66,31 @@ pub fn extract_rule_segments(graphics: Vec<GraphicPrimitive>) -> RuleSegments {
     let groups = crossing_groups(hs, vs, down)
     RuleSegments { hs, vs, raw_vs: down, raw_hs: across, soft_hs: merge_rules(soft), shaded, groups }
 }
+
+/// The rules across and down without the sides of coloured boxes behind the paragraphs of a cell, which has lines of its own around them.
+/// Not from LiteParse.
+pub fn without_cell_shading(segs: RuleSegments) -> (Vec<Rule>, Vec<Rule>) {
+    let (across, down) = (segs.raw_hs.clone(), segs.raw_vs.clone())
+    if segs.shaded.len() * (across.len() + down.len()) > MOST_SHADING_LOOKS { return (across, down) }
+    let boxes: Vec<Rect> = []
+    for s in segs.shaded { if s.bbox.width >= 10.0 && s.bbox.height >= 5.0 { boxes.push(s.bbox) } }
+    // the lines that are drawn for themselves, and not the sides of a box
+    let lines = down.filter { v => !(boxes.any { b => is_same_edge(v.from, b.y) && (is_same_edge(v.at, b.x) || is_same_edge(v.at, b.x + b.width)) }) }
+    for s in segs.shaded { if s.bbox.width < 2.0 && s.bbox.height >= 5.0 { lines.push(Rule { at: s.bbox.x + s.bbox.width / 2.0, from: s.bbox.y, to: s.bbox.y + s.bbox.height }) } }
+    let inner: Vec<Rect> = []
+    for b in boxes {
+        let (x, right, y) = (b.x, b.x + b.width, b.y + b.height / 2.0)
+        let has_left = lines.any { v => x - v.at > LEAST_CELL_MARGIN_PT && x - v.at < MOST_CELL_MARGIN_PT && v.from < y && v.to > y }
+        let has_right = has_left && lines.any { v => v.at - right > LEAST_CELL_MARGIN_PT && v.at - right < MOST_CELL_MARGIN_PT && v.from < y && v.to > y }
+        if has_right { inner.push(b) }
+    }
+    if inner.is_empty() { return (across, down) }
+    across.retain { h => !(inner.any { b => is_same_edge(h.from, b.x) && is_same_edge(h.to, b.x + b.width) && (is_same_edge(h.at, b.y) || is_same_edge(h.at, b.y + b.height)) }) }
+    down.retain { v => !(inner.any { b => is_same_edge(v.from, b.y) && is_same_edge(v.to, b.y + b.height) && (is_same_edge(v.at, b.x) || is_same_edge(v.at, b.x + b.width)) }) }
+    (across, down)
+}
+
+priv fn is_same_edge(a: f32, b: f32) -> bool { (a - b).abs() < 0.2 }
 
 /// The rules without the underlines within one of `boxes`, whose tables are known: with the lines below them, these could make
 /// another. Boxes that vertical rules touch keep theirs, as such a grid may go on around them.

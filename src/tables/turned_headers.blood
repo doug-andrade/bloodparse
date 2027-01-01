@@ -3,6 +3,8 @@ namespace bloodparse;
 
 /// The most space between turned names and the first row below them, in widths of a name's line.
 const MOST_NAME_SPACE: f32 = 4.0
+/// Cells times turned texts that are looked at on a page.
+const MOST_TURNED_LOOKS: u64 = 4000000
 
 /// A piece of turned text, its place in the page's items and the column it stands above.
 priv struct TurnedName { item: TextItem, at: u64, column: u64 }
@@ -13,8 +15,9 @@ priv struct PlacedSpan { row: u64, column: u64, cell: SpanCell }
 /// Puts names set sideways above the columns of `t` into its header: into the row above the first filled one, if that has no
 /// text there, or into a row of their own. `items` are the page's, as its lines may have turned text elsewhere. Gives the text of names over the table that belong to no column.
 pub fn add_turned_names(mut t: NumberTable, items: Vec<TextItem>) -> Vec<str> {
+    let placed = fill_turned_cells(mut t, items)
     let .Some(box) = t.block.bbox else { return [] }
-    let names = names_above(box, items)
+    let names = names_above(box, items).filter { n => !placed.contains(n.at) }
     if names.len() < 2 { return [] }
     let cells = grid_cells(t.block.block)
     let columns = cells.fold(0u64) { n, c => later_row(n, c.column + c.cell.colspan.to_u64()) }
@@ -66,6 +69,61 @@ pub fn add_turned_names(mut t: NumberTable, items: Vec<TextItem>) -> Vec<str> {
     }
     put_names(mut t.block.block, cells, texts, below.row)
     other.map { n => trim_both(n.item.text).to_owned() }
+}
+
+/// Puts turned text into the empty cells of a drawn grid that it stands in, and says which of `items` these are.
+priv fn fill_turned_cells(mut t: NumberTable, items: Vec<TextItem>) -> Set<u64> {
+    let placed: Set<u64> = Set.new()
+    let own: Vec<TurnedName> = []
+    for i in 0..items.len() { if is_sideways(items[i].rotation) && !is_blank(items[i].text) { own.push(TurnedName { item: items[i].clone(), at: i, column: 0 }) } }
+    if own.is_empty() { return placed }
+    let rows: Vec<Vec<SpanCell>> = match t.block.block {
+        .MergedTable { rows, .. } => rows.clone()
+        .Table { header, rows } => table_rows(header.clone(), rows.clone()).map { row => row.map { c => SpanCell { text: c.text.clone(), bbox: c.bbox, text_item_indices: c.text_item_indices.clone() } } }
+        _ => []
+    }
+    if rows.fold(0u64, { n, row => n + row.len() }) * own.len() > MOST_TURNED_LOOKS { return placed }
+    // lines of a text that reads upwards go to the right, of one that reads downwards to the left
+    own.sort_by { x, y => if reads_down(x.item) { total_cmp(y.item.x, x.item.x) } else { total_cmp(x.item.x, y.item.x) } }
+    let filled: Vec<u64> = Vec.filled(rows.len(), 0)
+    for r in 0..rows.len() {
+        for c in 0..rows[r].len() {
+            let cell: view SpanCell = rows[r][c]
+            let (.Some(b), true) = (cell.bbox, is_blank(cell.text)) else { continue }
+            let inside = own.filter { n =>
+                let (x, y) = (n.item.x + 0.5 * n.item.width, n.item.y + 0.5 * n.item.height)
+                x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height && n.item.y > b.y - 3.0 && n.item.y + n.item.height < b.y + b.height + 3.0
+            }
+            if inside.is_empty() { continue }
+            let text = escape_inline(std.text.join(inside.map { n => trim_both(n.item.text).to_owned() }, " "))
+            for n in inside { placed.insert(n.at) }
+            rows[r][c].text = text
+            rows[r][c].text_item_indices = inside.map { n => n.at }
+            filled[r] += 1
+        }
+    }
+    if placed.is_empty() { return placed }
+    let new: Block = match t.block.block {
+        .Table { header, rows: old } => {
+            let all = table_rows(header.clone(), old.clone())
+            for r in 0..all.len() {
+                for c in 0..all[r].len() {
+                    all[r][c].text = rows[r][c].text.clone()
+                    all[r][c].text_item_indices = rows[r][c].text_item_indices.clone()
+                }
+            }
+            if header is .Some(_) { Block.Table { header: .Some(all[0].clone()), rows: all[1..].to_vec() } } else { Block.Table { header: .None, rows: all } }
+        }
+        .MergedTable { header_rows, .. } => {
+            // a row of such names below a title names the columns too
+            let heads = header_rows
+            if heads > 0 && heads + 1 < rows.len() && filled[heads] > 2 { heads += 1 }
+            Block.MergedTable { rows, header_rows: heads }
+        }
+        _ => { return placed }
+    }
+    t.block.block = new
+    placed
 }
 
 /// The turned text above the first rows of a table or in its header.

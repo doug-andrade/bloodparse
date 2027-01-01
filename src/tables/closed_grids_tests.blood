@@ -366,3 +366,63 @@ test "a title over both columns of a shaded form stays one cell" {
     let lines = [texts_at(104.0, ["Town", "Rome"]), title, texts_at(144.0, ["Country", "Italy"]), apart, texts_at(184.0, ["Phone", "0551234567"])].to_vec()
     assert grid_rows(lines, form) == [["Town | Rome", "Where the office of the firm is (2x1)", "Country | Italy", "Rome Italy (2x1)", "Phone | 0551234567"].to_vec()]
 }
+
+/// Words on one line, each with its height and how it is set off.
+priv fn words_of_heights(words: [(str, f32, f32, Script)]) -> Vec<PageWord> {
+    words.to_vec().map { w => PageWord { x: w.1, right: w.1 + 5.0 * w.0.char_count().to_f32(), top: 100.0, bottom: 100.0 + w.2, space: 3.0, text: w.0.clone(), is_value: false, is_bold: false, line: 0, span: w.1.to_u64(), item: .None, script: w.3 } }
+}
+
+priv fn cell_text_of(words: [(str, f32, f32, Script)]) -> str {
+    let all = words_of_heights(words)
+    cell_box_text([BoxTextLine { words: Vec.from_fn(all.len()) { i => i }, top: 100.0, bottom: 110.0 }], all)
+}
+
+test "raised words of a cell are marked only beside larger ones" {
+    assert cell_text_of([("13", 0.0, 5.0, .Raised), ("C", 10.0, 8.0, .None)]) == "<sup>13</sup>C"
+    assert cell_text_of([("13", 0.0, 5.0, .Raised), ("C", 10.0, 8.0, .Raised)]) == "<sup>13</sup>C"
+    // small print, which is raised only beside the larger text of another column
+    assert cell_text_of([("See", 0.0, 6.0, .Raised), ("below", 20.0, 6.0, .Raised)]) == "See below"
+}
+
+test "no part of a fraction in a cell is marked as raised" {
+    assert cell_text_of([("86", 0.0, 8.0, .None), ("45⁄64", 10.0, 5.0, .Raised)]) == "86 45⁄64"
+    assert cell_text_of([("3", 0.0, 5.0, .Lowered), ("⁄4", 5.0, 8.0, .None), ("barrel", 30.0, 8.0, .None)]) == "3⁄4 barrel"
+}
+
+/// Ten rows with a name, a mark in one of five columns, and a sum in the last of 24 columns in the first `full` rows.
+priv fn marked_rows(full: u64) -> Vec<ProjectedLine> {
+    Vec.from_fn(10) { r =>
+        let sum_at = if r < full { 553.0f32 } else { 213.0 + 20.0 * r.to_f32() }
+        let line = styled_line([("N${r}", 73.0, "Arial"), ("3", 103.0 + 20.0 * (r % 5).to_f32(), "Arial"), ("${r}", sum_at, "Arial")], 104.0 + 20.0 * r.to_f32(), 10.0)
+        line.span_item_indices = [r * 3, r * 3 + 1, r * 3 + 2]
+        line
+    }
+}
+
+test "a drawn table with few marks is one if two columns are full" {
+    let xs: Vec<f32> = [72.0]
+    for c in 0u64..25 { xs.push(92.0 + 20.0 * c.to_f32()) }
+    let drawn = drawn_grid(xs, Vec.from_fn(11) { r => 100.0 + 20.0 * r.to_f32() })
+    let tables = grid_rows(marked_rows(10), drawn)
+    assert tables.len() == 1 && tables[0].len() == 10
+    // with one full column it may be a drawing
+    assert grid_rows(marked_rows(3), drawn).is_empty()
+}
+
+test "white space through all of a drawn row parts it where labels stand below" {
+    let drawn: Vec<GraphicPrimitive> = []
+    for y in [100.0f32, 120.0, 190.0, 210.0] { drawn.push(rule(72.0, y, 372.0, y)) }
+    for x in [72.0f32, 172.0, 272.0, 372.0] { drawn.push(rule(x, 100.0, x, 210.0)) }
+    let lines = [
+        texts_at(104.0, ["Source", "What it is", "Such as"])
+        texts_at(122.0, ["Stationary:", "", ""])
+        texts_at(142.0, ["Major", "Ten tons a year of", "Refineries, mills"])
+        texts_at(154.0, ["", "one of these gases", ""])
+        texts_at(174.0, ["Area", "Less of all those", "Dry cleaners"])
+        texts_at(194.0, ["Mobile", "On roads", "Cars"])
+    ].to_vec()
+    assert grid_rows(lines, drawn) == [["Source | What it is | Such as", "Stationary: |  | ", "Major | Ten tons a year of one of these gases | Refineries, mills", "Area | Less of all those | Dry cleaners", "Mobile | On roads | Cars"].to_vec()]
+    // without a label it is a second paragraph
+    lines[4] = texts_at(174.0, ["", "Less of all those", "Dry cleaners"])
+    assert grid_rows(lines, drawn).len() == 1 && grid_rows(lines, drawn)[0].len() == 3
+}

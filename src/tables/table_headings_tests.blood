@@ -597,3 +597,21 @@ test "lines are ordered by their rounded height, then from the left" {
     let around = [Rule { at: 0.2, from: 9.0, to: 12.0 }, Rule { at: -0.2, from: 5.0, to: 8.0 }, Rule { at: 0.0, from: 1.0, to: 4.0 }].to_vec()
     assert order_by_rows(around) == [2, 1, 0]
 }
+
+test "names set without a wide space between them are parted at the left edges of the columns" {
+    let rows = [
+        pieces_line(114.0, [("one", 72.0), ("24", 142.0), ("0", 187.0), ("4", 272.0)])
+        pieces_line(128.0, [("two", 72.0), ("12", 142.0), ("12", 187.0), ("4", 272.0)])
+        pieces_line(142.0, [("three", 72.0), ("4", 142.0), ("12", 187.0), ("12", 272.0)])
+    ].to_vec()
+    let named = [pieces_line(100.0, [("Saccharometer", 72.0), ("DI Water", 142.0), ("Glucose Solution", 187.0), ("Yeast Suspension", 272.0)])].to_vec()
+    named.append_cloned(rows)
+    assert read_page(named, [])[0][0] == "Saccharometer | DI Water | Glucose Solution | Yeast Suspension"
+}
+
+test "a title that runs on past the table is no line of names" {
+    let words = words_line([("The", 72.0), ("parts", 92.0), ("of", 122.0), ("one", 137.0), ("panel", 157.0), ("made", 187.0), ("of", 212.0), ("aluminum", 227.0)])
+    let line = Vec.from_fn(words.len()) { k => k }
+    assert is_running_line(words, line, 180.0) && is_evenly_set(words, line, 10.0)
+    assert !is_evenly_set(words_line([("The", 72.0), ("parts", 122.0)]), [0u64, 1].to_vec(), 10.0)
+}

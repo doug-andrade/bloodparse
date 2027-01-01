@@ -3,8 +3,12 @@
 /// of rows.
 namespace bloodparse;
 
+/// Whether a word is set raised or lowered, as the 2 of "m²" and "CO₂".
+@derive(Copy, Eq)
+pub enum Script { None, Raised, Lowered }
+
 /// A word on the page, with the line, piece and item it is from. A word closer than `space` goes on with it.
-pub struct PageWord { x: f32, right: f32, top: f32, bottom: f32, space: f32, text: str, is_value: bool, is_bold: bool, line: u64, span: u64, item: Option<u64> }
+pub struct PageWord { x: f32, right: f32, top: f32, bottom: f32, space: f32, text: str, is_value: bool, is_bold: bool, line: u64, span: u64, item: Option<u64>, script: Script = .None }
 
 /// Words of one row that belong together: some text, or one number.
 pub struct PagePiece { x: f32, right: f32, top: f32, bottom: f32, text: str, is_value: bool, words: Vec<u64> }
@@ -24,9 +28,10 @@ pub struct NumberTable {
     is_small: bool = false
 }
 
-/// The space between a page's two columns. Those of `is_twin` each have rows of their own, so no table goes across both.
+/// The space between a page's two columns. Those of `is_twin` each have rows of their own, so no table goes across both. Of
+/// `is_sure`, a table with lines stands in one of them beside the text of the other.
 @derive(Copy)
-pub struct PageGutter { x: f32, is_twin: bool }
+pub struct PageGutter { x: f32, is_twin: bool, is_sure: bool = false }
 
 /// The page's words in rows from the top, and of a half the space beside it.
 pub struct NumberPage {
@@ -187,7 +192,7 @@ pub fn words_by_line(lines: Vec<ProjectedLine>) -> Vec<PageWord> {
             let it: view TextItem = lines[i].spans[s]
             if is_blank(it.text) || (is_turned && is_sideways(it.rotation)) { continue }
             let item: Option<u64> = if s < lines[i].span_item_indices.len() { .Some(lines[i].span_item_indices[s]) } else { .None }
-            let place = PageWord { x: 0.0, right: 0.0, top: it.y, bottom: it.y + it.height.max(1.0), space: 0.55 * it.height.max(1.0), is_value: false, is_bold: is_bold_item(it), text: "", line: i, span: s, item }
+            let place = PageWord { x: 0.0, right: 0.0, top: it.y, bottom: it.y + it.height.max(1.0), space: 0.55 * it.height.max(1.0), is_value: false, is_bold: is_bold_item(it), text: "", line: i, span: s, item, script: if it.sup { .Raised } else if it.sub { .Lowered } else { .None } }
             // dots that lead from a label to its numbers are one line, also where their boxes are so flat that each would stand alone
             if it.height < FLAT_PT {
                 let dots = from_chars(to_chars(it.text).filter { c => !is_whitespace(c) })
@@ -265,7 +270,35 @@ pub fn pages_of_words(move words: Vec<PageWord>, width: f32) -> Vec<NumberPage> 
     let is_twin = between.is_none()
     if is_twin { between = twin_gutter_of(words) }
     let .Some(x) = between else { return [NumberPage { words, rows, width, is_half: false }] }
-    // each half of a page in two columns of text is read on its own, with the lines that run across both
+    halves_at(PageGutter { x, is_twin }, words, rows, width)
+}
+
+/// The words of the rest of a page whose parts were `before`: in the same halves, as what is left may no longer show them. If it was
+/// whole, it gets halves where one of the tables taken out, whose boxes are `taken`, stands in a column beside other text.
+pub fn pages_of_rest(move words: Vec<PageWord>, width: f32, before: Vec<NumberPage>, taken: Vec<Rect>) -> Vec<NumberPage> {
+    let halves: Option<PageGutter> = if before.len() > 1 { before[0].gutter } else { .None }
+    for t in taken {
+        let .Some(x) = gutter_beside(t, words, width) else { continue }
+        halves = .Some(if halves is .Some(g) { PageGutter { x: g.x, is_twin: g.is_twin, is_sure: true } } else { PageGutter { x, is_twin: false, is_sure: true } })
+    }
+    let .Some(g) = halves else { return pages_of_words(words, width) }
+    let rows = page_rows(words, words_of_rows(words))
+    halves_at(g, words, rows, width)
+}
+
+/// The middle of the space beside a table in one of two columns, if at least ten words stand in the other and none across.
+priv fn gutter_beside(t: Rect, words: Vec<PageWord>, width: f32) -> Option<f32> {
+    if t.width > 0.45 * width { return .None }
+    let (right, foot) = (t.x + t.width, t.y + t.height)
+    let beside = words.filter { w => w.bottom > t.y && w.top < foot }
+    let is_left = t.x + t.width / 2.0 < width / 2.0
+    let x = if is_left { (right + beside.fold(width) { m, w => m.min(w.x) }) / 2.0 } else { (t.x + beside.fold(0.0) { m, w => m.max(w.right) }) / 2.0 }
+    if beside.len() < 10 || (beside.any { w => (w.x > x) != is_left }) || x < 0.4 * width || x > 0.6 * width { .None } else { .Some(x) }
+}
+
+/// The two halves of a page with columns of text, each read on its own, with the lines that run across both.
+priv fn halves_at(gutter: PageGutter, words: Vec<PageWord>, rows: Vec<Vec<PagePiece>>, width: f32) -> Vec<NumberPage> {
+    let x = gutter.x
     let out: Vec<NumberPage> = []
     for right in [false, true] {
         let own: Vec<u64> = []
@@ -275,7 +308,7 @@ pub fn pages_of_words(move words: Vec<PageWord>, width: f32) -> Vec<NumberPage> 
             let is_across = crosses_gutter(words, row, x)
             own.append_move(all.filter { w => is_across || (words[w].x > x) == right })
         }
-        out.push(NumberPage { words: words.clone(), rows: page_rows(words, own), width, is_half: true, gutter: .Some(PageGutter { x, is_twin }) })
+        out.push(NumberPage { words: words.clone(), rows: page_rows(words, own), width, is_half: true, gutter: .Some(gutter.clone()) })
     }
     out
 }

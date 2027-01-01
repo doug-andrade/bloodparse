@@ -357,3 +357,46 @@ test "sizes with a value each beside one label have a row each" {
     page.table(100.0, [0.0, 100.0, 250.0], [["Hazard", "Size", "Flood"], ["Low", "Small\nIntermediate\nLarge", "50 to 100-yr.\n100-yr to 200-yr.\n200-yr to PMF."], ["High", "Small", "300-yr"]])
     assert page.repaired() == [["Hazard | Size | Flood", "Low | Small | 50 to 100-yr.", " | Intermediate | 100-yr to 200-yr.", " | Large | 200-yr to PMF.", "High | Small | 300-yr"]]
 }
+
+priv fn rows_after(first: Vec<Vec<Cell>>, more: Vec<Vec<Cell>>) -> Vec<Vec<Cell>> {
+    let all = first.clone()
+    all.append_cloned(more)
+    all
+}
+
+test "two halves of a row at different heights are one row, and close names of columns stay apart" {
+    let p = RepairPage {}
+    let row = [Cell { text: "0910", text_item_indices: [p.add("0910", 72.0, 100.0)] }, Cell {}, Cell { text: "Insurance", text_item_indices: [p.add("Insurance", 200.0, 100.0)] }]
+    let other = [Cell {}, Cell { text: "112.85", text_item_indices: [p.add("112.85", 120.0, 106.0)] }, Cell {}]
+    // the row of names, and one of numbers
+    let first = [[Cell { text: "Code", text_item_indices: [p.add("Code", 72.0, 60.0)] }, Cell {}, Cell {}].to_vec(), [Cell { text: "0909", text_item_indices: [p.add("0909", 72.0, 80.0)] }, Cell { text: "1.20", text_item_indices: [p.add("1.20", 120.0, 80.0)] }, Cell {}].to_vec()].to_vec()
+    let whole = with_joined_halves(rows_after(first, [row.to_vec(), other.to_vec()].to_vec()), p.items)
+    assert whole.len() == 3 && whole[2].map({ c => c.text.clone() }) == ["0910", "112.85", "Insurance"]
+    // a text beside two rows belongs to neither
+    let third = [Cell { text: "0911", text_item_indices: [p.add("0911", 72.0, 112.0)] }, Cell {}, Cell {}]
+    assert with_joined_halves(rows_after(first, [row.to_vec(), other.to_vec(), third.to_vec()].to_vec()), p.items).len() == 5
+    // rows below each other
+    let next = [Cell {}, Cell { text: "1.40", text_item_indices: [p.add("1.40", 120.0, 112.0)] }, Cell {}]
+    assert with_joined_halves(rows_after(first, [row.to_vec(), next.to_vec()].to_vec()), p.items).len() == 4
+}
+
+test "a row that is parted stays so where two others are joined" {
+    let p = RepairPage {}
+    p.table(100.0, [0.0, 200.0, 260.0], [["Name", "2024", "2023"], ["Lowest fifth\nSecond fifth", "3.0\n8.2", "2.9\n8.0"], ["Third fifth", "", ""], ["", "14.0", "13.9"], ["Highest fifth", "52.2", "52.7"]])
+    // the numbers stand a little lower than their name
+    for i in mut p.items { if i.text == "14.0" || i.text == "13.9" { i.y -= 7.0 } }
+    assert p.repaired() == [["Name | 2024 | 2023", "Lowest fifth | 3.0 | 2.9", "Second fifth | 8.2 | 8.0", "Third fifth | 14.0 | 13.9", "Highest fifth | 52.2 | 52.7"]]
+}
+
+test "the title of a group of rows has a row of its own" {
+    let p = RepairPage {}
+    p.table(100.0, [72.0, 250.0], [["Number", "420"], ["Features\nHandle", "\nBlue grips"], ["Jaw", "1.5 in"]])
+    p.items[2].font_name = .Some("Calibri-Bold")
+    let out = repair_tables(p.blocks.clone(), p.items)
+    let rows = plain_rows(out[0].block) ?? []
+    assert rows.map({ r => r[0].text.clone() }) == ["Number", "Features", "Handle", "Jaw"]
+    assert rows[1][1].text == "" && trim_both(rows[2][1].text) == "Blue grips"
+    // a name of two lines in one font
+    p.items[2].font_name = .None
+    assert (plain_rows(repair_tables(p.blocks.clone(), p.items)[0].block) ?? []).len() == 3
+}

@@ -1,0 +1,423 @@
+/// Tests of our own, for tables whose lines down are drawn anew for each row. Characters are 5 points wide here.
+namespace bloodparse;
+
+/// The rows of each such table, as "a | b".
+priv fn stepped_rows(lines: Vec<ProjectedLine>, graphics: Vec<GraphicPrimitive>) -> Vec<Vec<str>> {
+    let segs = extract_rule_segments(graphics)
+    let pages = number_pages(lines, 612.0)
+    if pages.is_empty() { return [] }
+    stepped_tables(segs.raw_hs, segs.raw_vs, pages[0].words).map { t =>
+        match t.block.block {
+            .Table { header, rows } => table_rows(header.clone(), rows.clone()).map { row => std.text.join(row_of_texts(row), " | ") }
+            .MergedTable { rows, .. } => rows.map { row => std.text.join(row.map { c => if c.colspan * c.rowspan > 1 { "${c.text} (${c.colspan}x${c.rowspan})" } else { c.text.clone() } }, " | ") }
+            _ => []
+        }
+    }
+}
+
+/// Lines across at `across` from 72 to 372, and lines down at 172 and 272 in pieces that end at the heights `down`.
+priv fn stepped_lines(across: [f32], down: [f32]) -> Vec<GraphicPrimitive> {
+    let out: Vec<GraphicPrimitive> = []
+    for y in across { out.push(rule(72.0, y, 372.0, y)) }
+    for x in [172.0f32, 272.0] { for i in 1..down.len() { out.push(rule(x, down[i - 1], x, down[i])) } }
+    out
+}
+
+test "a row ends where all lines down break, with no line across" {
+    let lines = wrapped_rows()
+    lines.push(texts_at(184.0, ["Old pump", "Emptying the", "The hall"]))
+    lines.push(texts_at(196.0, ["", "lower tank", "upstairs"]))
+    let rows = ["Part | Used for | Kept in", "Blue valve | Closing the main pipe | The shed by the gate", "Red pump | Filling the upper tank | The hall next door", "Old pump | Emptying the lower tank | The hall upstairs"].to_vec()
+    assert stepped_rows(lines, stepped_lines([100.0, 120.0, 210.0], [100.0, 120.0, 149.0, 179.0, 210.0])) == [rows]
+}
+
+test "a table whose lines down don't break is left to the other rules" {
+    assert stepped_rows(wrapped_rows(), stepped_lines([100.0, 120.0, 180.0], [100.0, 180.0])).is_empty()
+}
+
+test "lines that break after every line of text say nothing about rows" {
+    let lines = [
+        texts_at(104.0, ["Part", "Used for", "Kept in"])
+        texts_at(124.0, ["Blue valve", "Closing the", "The shed be-"])
+        texts_at(136.0, ["", "main pipe", "hind the gate"])
+        texts_at(154.0, ["Red pump", "Filling the", "The hall be-"])
+        texts_at(166.0, ["", "upper tank", "side the door"])
+    ].to_vec()
+    assert stepped_rows(lines, stepped_lines([100.0, 120.0, 180.0], [100.0, 120.0, 134.0, 150.0, 164.0, 179.0, 180.0])).is_empty()
+}
+
+test "the title of a group stands between two lines across" {
+    let lines = [
+        texts_at(104.0, ["Part", "Used for", "Kept in"])
+        texts_at(124.0, ["Blue valve", "Pipes", "Shed"])
+        texts_at(138.0, ["Red pump", "Tanks", "Hall"])
+        styled_line([("Parts that are sold together with a tank", 130.0, "Arial")], 155.0, 10.0)
+        texts_at(174.0, ["Green tap", "Sinks", "Shed"])
+        texts_at(188.0, ["Grey hose", "Roofs", "Hall"])
+    ].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 150.0, 170.0, 200.0], [100.0, 120.0, 136.0, 150.0])
+    drawn.append_move(stepped_lines([], [170.0, 186.0, 200.0]))
+    assert stepped_rows(lines, drawn) == [["Part | Used for | Kept in", "Blue valve | Pipes | Shed", "Red pump | Tanks | Hall", "Parts that are sold together with a tank |  | ", "Green tap | Sinks | Shed", "Grey hose | Roofs | Hall"].to_vec()]
+}
+
+test "text between two tables is no title in one" {
+    let names = ["Part", "Used for", "Kept in"]
+    let lines = [
+        texts_at(104.0, names), texts_at(124.0, ["Blue valve", "Pipes", "Shed"]), texts_at(138.0, ["Red pump", "Tanks", "Hall"]), texts_at(152.0, ["Old pump", "Wells", "Hall"])
+        styled_line([("The parts below were bought in another year", 75.0, "Arial")], 176.0, 10.0)
+        texts_at(204.0, names), texts_at(224.0, ["Green tap", "Sinks", "Shed"]), texts_at(238.0, ["Grey hose", "Roofs", "Hall"]), texts_at(252.0, ["Old hose", "Lawns", "Shed"])
+    ].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 164.0, 200.0, 220.0, 264.0], [100.0, 120.0, 136.0, 150.0, 164.0])
+    drawn.append_move(stepped_lines([], [200.0, 220.0, 236.0, 250.0, 264.0]))
+    assert stepped_rows(lines, drawn) == [
+        ["Part | Used for | Kept in", "Blue valve | Pipes | Shed", "Red pump | Tanks | Hall", "Old pump | Wells | Hall"].to_vec()
+        ["Part | Used for | Kept in", "Green tap | Sinks | Shed", "Grey hose | Roofs | Hall", "Old hose | Lawns | Shed"].to_vec()
+    ]
+}
+
+test "a drawn row with several entries is parted where all of its cells end one" {
+    let lines = [
+        texts_at(104.0, ["Part", "Used for", "Kept in"])
+        texts_at(124.0, ["Blue valve", "Pipes.", "Shed 1."])
+        texts_at(136.0, ["", "Tanks.", "Shed 2."])
+        texts_at(154.0, ["Red pump", "Wells.", "Hall 1."])
+        texts_at(168.0, ["Old pump", "Ponds.", "Hall 2."])
+    ].to_vec()
+    assert stepped_rows(lines, stepped_lines([100.0, 120.0, 180.0], [100.0, 120.0, 150.0, 164.0, 180.0])) == [
+        ["Part | Used for | Kept in", "Blue valve | Pipes. | Shed 1.", " | Tanks. | Shed 2.", "Red pump | Wells. | Hall 1.", "Old pump | Ponds. | Hall 2."].to_vec()
+    ]
+}
+
+test "the dots that lead to a number are no text of its table" {
+    let lines = [
+        texts_at(104.0, ["Part", "Price", "Weight"])
+        texts_at(124.0, ["Valve ........", "15", "1.20"])
+        texts_at(138.0, ["Pump .........", "27", "4.50"])
+        texts_at(152.0, ["Hose .........", "9", "0.80"])
+    ].to_vec()
+    assert stepped_rows(lines, stepped_lines([100.0, 120.0, 164.0], [100.0, 120.0, 136.0, 150.0, 164.0])) == [["Part | Price | Weight", "Valve | 15 | 1.20", "Pump | 27 | 4.50", "Hose | 9 | 0.80"].to_vec()]
+}
+
+/// A paper's table: lines down in a piece per row, with space beside the lines across.
+priv fn paper_lines(rights: [f32]) -> Vec<GraphicPrimitive> {
+    let out = [rule(72.0, 100.0, 372.0, 100.0), rule(72.0, 121.0, 372.0, 121.0), rule(72.0, 170.0, 372.0, 170.0)].to_vec()
+    for x in rights { for p in [(103.0f32, 118.5f32), (123.5, 137.0), (137.0, 151.0), (151.0, 167.0)] { out.push(rule(x, p.0, x, p.1)) } }
+    out
+}
+
+test "space between the lines across and those down leaves one table with its names" {
+    let lines = [
+        texts_at(106.0, ["Network", "Size", "Time"])
+        texts_at(126.0, ["Small", "4.2", "113"])
+        texts_at(140.0, ["Middle", "3.4", "75"])
+        texts_at(154.0, ["Large", "6.9", "143"])
+    ].to_vec()
+    assert stepped_rows(lines, paper_lines([172.0, 272.0])) == [["Network | Size | Time", "Small | 4.2 | 113", "Middle | 3.4 | 75", "Large | 6.9 | 143"].to_vec()]
+}
+
+test "a column with two names and a clear space through all of its rows is two" {
+    let lines = [texts_at(106.0, ["Network", "Size", "Time"]), texts_at(126.0, ["Small", "4.2M", "113"]), texts_at(140.0, ["Middle", "3.4M", ""]), texts_at(154.0, ["Large", "6.9M", "143"])].to_vec()
+    assert stepped_rows(lines, paper_lines([172.0])) == [["Network | Size | Time", "Small | 4.2M | 113", "Middle | 3.4M | ", "Large | 6.9M | 143"].to_vec()]
+}
+
+test "a line under a word ends no row" {
+    let drawn = stepped_lines([100.0, 120.0, 210.0], [100.0, 120.0, 149.0, 179.0, 210.0])
+    drawn.push(rule(180.0, 134.5, 250.0, 134.5))
+    let lines = wrapped_rows()
+    lines.push(texts_at(184.0, ["Old pump", "Emptying the", "The hall"]))
+    lines.push(texts_at(196.0, ["", "lower tank", "upstairs"]))
+    assert stepped_rows(lines, drawn)[0][1] == "Blue valve | Closing the main pipe | The shed by the gate"
+}
+
+test "a drawing without names on top is no table" {
+    let lines = [texts_at(106.0, ["", "F", ""]), texts_at(126.0, ["B", "E", "H"]), texts_at(140.0, ["C", "A", ""]), texts_at(154.0, ["G", "I", "K"])].to_vec()
+    assert stepped_rows(lines, paper_lines([172.0, 272.0])).is_empty()
+}
+
+test "a label beside lines over the other columns only stands for all of their rows" {
+    let lines = [
+        texts_at(104.0, ["Kind", "Part", "Kept in"])
+        texts_at(124.0, ["", "Blue valve", "Shed"]), texts_at(144.0, ["Bought", "Red pump", "Hall"]), texts_at(164.0, ["", "Old pump", "Hall"])
+        texts_at(184.0, ["Hired", "Green tap", "Shed"]), texts_at(204.0, ["", "Grey hose", "Hall"]), texts_at(224.0, ["", "Old hose", "Shed"])
+        texts_at(244.0, ["Lent", "Ladder", "Hall"]), texts_at(264.0, ["", "Bucket", "Hall"]), texts_at(284.0, ["", "Rope", "Shed"])
+    ].to_vec()
+    // no line at 220 and 260
+    let drawn = stepped_lines([100.0, 120.0, 180.0, 240.0, 300.0], [100.0, 120.0, 140.0, 160.0, 180.0, 200.0, 220.0, 240.0, 260.0, 280.0, 300.0])
+    for y in [140.0f32, 160.0, 200.0, 280.0] { drawn.push(rule(172.0, y, 372.0, y)) }
+    let rows = stepped_rows(lines, drawn)
+    assert rows.len() == 1
+    assert rows[0].len() == 10
+    assert rows[0][1] == "Bought (1x3) | Blue valve | Shed"
+    assert rows[0][2] == "Red pump | Hall"
+    assert rows[0][4].starts_with("Hired (1x3)")
+    // two labels between the same lines over all columns are two
+    lines[9] = texts_at(284.0, ["Borrowed", "Rope", "Shed"])
+    assert stepped_rows(lines, drawn).all { t => !(t.any { row => row.contains("Lent Borrowed") || row.contains("(1x") }) }
+}
+
+test "two names under one with a clear space between them leave the table to the other rules" {
+    let drawn = stepped_lines([100.0, 120.0, 180.0], [100.0, 120.0, 135.0, 150.0, 165.0, 180.0])
+    let lines = [texts_at(104.0, ["Model", "Left", "Right"]), texts_at(124.0, ["", "CACC", "CACC"]), texts_at(139.0, ["Small", "81.1", "41.6"]), texts_at(154.0, ["Large", "83.9", "49.0"]), texts_at(169.0, ["Huge", "86.8", "48.9"])].to_vec()
+    assert stepped_rows(lines, drawn).len() == 1
+    let y: Vec<f32> = [124.0, 139.0, 154.0, 169.0]
+    for i in 1u64..5 {
+        let line = styled_line([("Row", 75.0, "Arial"), (if i == 1 { "CACC" } else { "81.1" }, 175.0, "Arial"), (if i == 1 { "ASR" } else { "75.6" }, 204.0, "Arial"), ("41.6", 275.0, "Arial")], y[i - 1], 10.0)
+        line.span_item_indices = Vec.from_fn(4) { k => i * 10 + k }
+        lines[i] = line
+    }
+    assert stepped_rows(lines, drawn).len() == 0
+}
+
+test "a name alone in the first row has others beside it that are turned" {
+    let lines = [texts_at(104.0, ["Model", "", ""]), texts_at(124.0, ["Small", "81.1", "41.6"]), texts_at(138.0, ["Large", "83.9", "49.0"]), texts_at(152.0, ["Huge", "86.8", "48.9"])].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 164.0], [100.0, 120.0, 136.0, 150.0, 164.0])
+    assert stepped_rows(lines, drawn).is_empty()
+    lines[0] = texts_at(104.0, ["Model", "Left", ""])
+    assert stepped_rows(lines, drawn) == [["Model | Left | ", "Small | 81.1 | 41.6", "Large | 83.9 | 49.0", "Huge | 86.8 | 48.9"].to_vec()]
+}
+
+/// A line of a table that has a number left of the columns of `texts_at`.
+priv fn numbered_row(y: f32, texts: [str]) -> ProjectedLine {
+    let line = styled_line([(texts[0].clone(), 45.0, "Arial"), (texts[1].clone(), 75.0, "Arial"), (texts[2].clone(), 175.0, "Arial"), (texts[3].clone(), 275.0, "Arial")], y, 10.0)
+    line.span_item_indices = Vec.from_fn(4) { i => y.to_u64() * 10 + i }
+    line
+}
+
+test "lines that belong to a wider table don't make one of some of its columns" {
+    let lines = [numbered_row(104.0, ["No.", "Part", "Used for", "Kept in"]), numbered_row(124.0, ["1", "Valve", "Pipes", "Shed"]), numbered_row(138.0, ["2", "Pump", "Tanks", "Hall"]), numbered_row(152.0, ["3", "Tap", "Wells", "Hall"])].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 164.0], [100.0, 120.0, 136.0, 150.0, 164.0])
+    assert stepped_rows(lines, drawn).len() == 1
+    drawn.push(rule(40.0, 122.0, 420.0, 122.0))
+    assert stepped_rows(lines, drawn).len() == 0
+}
+
+test "the lines across below a page's title and above its foot are no sides of a table between them" {
+    let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["Blue valve", "Pipes", "Shed"]), texts_at(138.0, ["Red pump", "Tanks", "Hall"]), texts_at(152.0, ["Old pump", "Wells", "Hall"])].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 164.0], [100.0, 120.0, 136.0, 150.0, 164.0])
+    for y in [85.0f32, 180.0] { drawn.push(rule(60.0, y, 369.0, y)) }
+    assert stepped_rows(lines, drawn) == [["Part | Used for | Kept in", "Blue valve | Pipes | Shed", "Red pump | Tanks | Hall", "Old pump | Wells | Hall"].to_vec()]
+}
+
+test "lines across that part entries of several lines are where the rows end" {
+    let lines = [texts_at(104.0, ["Who", "Price", "Fields"])].to_vec()
+    let ends: Vec<f32> = [100.0, 120.0]
+    let wide: Vec<f32> = [100.0, 120.0]
+    for i in 0u64..4 {
+        let y = 124.0 + 42.0 * i.to_f32()
+        lines.append_move([texts_at(y, ["Ann Example", "$$300", "Contracts,"]), texts_at(y + 14.0, ["12 High Road", "", "Insurance"]), texts_at(y + 28.0, ["Springfield", "", ""])].to_vec())
+        for k in [10.0f32, 24.0, 38.0] { ends.push(y + k) }
+        wide.push(y + 38.0)
+    }
+    assert stepped_rows(lines, stepped_lines(wide, ends)).len() == 0
+}
+
+/// A line of text over the whole width.
+priv fn wide_line(text: str, x: f32, y: f32) -> ProjectedLine { styled_line([(text.clone(), x, "Arial")], y, 10.0) }
+
+/// Three rows below names, with lines across below each and lines down inside, but none at the sides.
+priv fn open_sided_lines(top: f32) -> Vec<GraphicPrimitive> {
+    let ends: Vec<f32> = [top, top + 20.0, top + 40.0, top + 60.0, top + 80.0]
+    stepped_lines(ends, ends)
+}
+
+priv fn open_sided_texts(top: f32) -> Vec<ProjectedLine> {
+    [texts_at(top + 4.0, ["Part", "Used for", "Kept in"]), texts_at(top + 24.0, ["Blue valve", "Pipes", "Shed"]), texts_at(top + 44.0, ["Red pump", "", "Hall"]), texts_at(top + 64.0, ["Old pump", "Wells", "Hall"])].to_vec()
+}
+
+priv fn open_sided_result() -> Vec<str> { ["Part | Used for | Kept in", "Blue valve | Pipes | Shed", "Red pump |  | Hall", "Old pump | Wells | Hall"].to_vec() }
+
+test "a table with lines between all rows needs none at its sides" {
+    assert stepped_rows(open_sided_texts(100.0), open_sided_lines(100.0)) == [open_sided_result()]
+    let drawn = [100.0f32, 120.0, 150.0, 180.0]
+    assert stepped_rows(wrapped_rows(), stepped_lines(drawn, drawn)) == [wrapped_texts()]
+}
+
+test "one title above the names belongs to a table with open sides" {
+    let lines = [wide_line("Parts in the shed and the hall", 140.0, 84.0)].to_vec()
+    lines.append_move(open_sided_texts(100.0))
+    let drawn = open_sided_lines(100.0)
+    drawn.push(rule(72.0, 80.0, 372.0, 80.0))
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0].len() == 5
+    assert tables[0][0].starts_with("Parts in the shed and the hall")
+}
+
+test "columns that no line down parts belong to other rules" {
+    // the row of the names has lines across, but none down
+    let across: Vec<f32> = [100.0, 120.0, 140.0, 160.0, 180.0]
+    assert stepped_rows(open_sided_texts(100.0), stepped_lines(across, across[1..5].to_vec())).is_empty()
+}
+
+test "names above the first line of a table belong to other rules" {
+    let lines = [texts_at(84.0, ["Part", "Used for", "Kept in"])].to_vec()
+    lines.append_move(open_sided_texts(100.0))
+    assert stepped_rows(lines, open_sided_lines(100.0)).is_empty()
+    // but text in columns of the page that part where a line does are no names
+    let running = (Vec.from_fn(4) { i => texts_at(54.0 + 10.0 * i.to_f32(), ["and so the", "pipes of old", "parts are kept"]) })
+    running.append_move(open_sided_texts(100.0))
+    assert stepped_rows(running, open_sided_lines(100.0)) == [open_sided_result()]
+    lines[0] = wide_line("A list of parts in the shed and the hall", 75.0, 84.0)
+    assert stepped_rows(lines, open_sided_lines(100.0)) == [open_sided_result()]
+}
+
+test "a title between the rows of a table with open sides may be tall" {
+    let lines = open_sided_texts(100.0)
+    lines.push(wide_line("Parts that are sold only together with a tank,", 75.0, 184.0))
+    lines.push(wide_line("whatever its size may be:", 75.0, 196.0))
+    lines.push(texts_at(216.0, ["Green tap", "Sinks", "Shed"]))
+    lines.append_move(open_sided_texts(212.0)[1..4].to_vec())
+    let drawn = open_sided_lines(100.0)
+    drawn.append_move(open_sided_lines(212.0))
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1
+    assert tables[0].len() == 9 && tables[0][4].starts_with("Parts that are sold only together with a tank, whatever")
+}
+
+test "an empty strip and a title of its own start a second table with the same columns" {
+    let lines = open_sided_texts(100.0)
+    lines.push(wide_line("Parts for the garden", 160.0, 196.0))
+    lines.append_move(open_sided_texts(212.0))
+    let drawn = open_sided_lines(100.0)
+    drawn.append_move(open_sided_lines(212.0))
+    drawn.push(rule(72.0, 192.0, 372.0, 192.0))
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 2 && tables[0] == open_sided_result() && tables[1].len() == 5
+}
+
+test "wide spaces in the titles of groups are no columns" {
+    let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"])].to_vec()
+    let drawn = stepped_lines([100.0, 120.0], [100.0, 120.0])
+    for i in 0u64..4 {
+        let y = 120.0 + 60.0 * i.to_f32()
+        lines.push(styled_line([("Group ${i}", 75.0, "Arial"), ("Parts for houses", 190.0, "Arial")], y + 4.0, 10.0))
+        lines.push(texts_at(y + 24.0, ["Blue valve", "Pipes", "Shed"]))
+        lines.push(texts_at(y + 38.0, ["Red pump", "Tanks", "Hall"]))
+        drawn.append_move(stepped_lines([y + 20.0, y + 60.0], [y + 20.0, y + 35.0, y + 60.0]))
+    }
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0].len() == 13
+}
+
+test "one row below the names is a table, unless it holds several" {
+    let drawn = stepped_lines([100.0, 120.0, 160.0], [100.0, 120.0, 160.0])
+    let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["Blue valve", "Closing the", "The shed"]), texts_at(136.0, ["", "main pipe", ""])].to_vec()
+    assert stepped_rows(lines, drawn) == [["Part | Used for | Kept in", "Blue valve | Closing the main pipe | The shed"].to_vec()]
+    let packed = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["Valve", "Pipes", "Shed"]), texts_at(136.0, ["Pump", "Tanks", "Hall"])].to_vec()
+    assert stepped_rows(packed, drawn).is_empty()
+    // lines of text that fill their columns are one text
+    let long = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["A valve which is", "Closing all of the", "The shed near the"]), texts_at(136.0, ["as blue as sky", "main pipes", "old north gate"])].to_vec()
+    assert stepped_rows(long, drawn) == [["Part | Used for | Kept in", "A valve which is as blue as sky | Closing all of the main pipes | The shed near the old north gate"].to_vec()]
+}
+
+test "two rows of a table that goes on are none" {
+    let lines = open_sided_texts(100.0)
+    let drawn = stepped_lines([100.0, 120.0, 140.0], [100.0, 120.0, 140.0])
+    drawn.append_move(stepped_lines([], [150.0, 180.0]))
+    assert stepped_rows(lines, drawn).is_empty()
+}
+
+test "rows with open sides beside the columns of a wider table are part of it" {
+    let drawn = open_sided_lines(100.0)
+    assert stepped_rows(open_sided_texts(100.0), drawn).len() == 1
+    for y in [80.0f32, 198.0] { drawn.push(rule(72.0, y, 472.0, y)) }
+    drawn.push(rule(422.0, 80.0, 422.0, 198.0))
+    assert stepped_rows(open_sided_texts(100.0), drawn).is_empty()
+}
+
+test "a white row between shaded ones is no title, also where its columns stand close together" {
+    let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["Blue valve", "Pipes", "Shed"]), texts_at(144.0, ["Red pump of brass", "Tanks of any size", "Hall"]), texts_at(164.0, ["Old pump", "Wells", "Hall"])].to_vec()
+    // no line down passes the third row
+    let drawn = stepped_lines([100.0, 120.0, 140.0, 160.0, 180.0], [100.0, 120.0, 140.0])
+    drawn.append_move(stepped_lines([], [160.0, 180.0]))
+    assert stepped_rows(lines, drawn).is_empty()
+    // nor where a cell has a second line beside one that is in the middle
+    let split = lines[..2].to_vec()
+    split.append_move([texts_at(141.0, ["Red pump", "", ""]), texts_at(148.0, ["", "Tanks of any size", ""]), lines[3].clone()].to_vec())
+    assert stepped_rows(split, drawn).is_empty()
+    // a title goes over the lines down
+    lines[2] = wide_line("Parts that are sold together with a tank", 75.0, 145.0)
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0][2].starts_with("Parts that are sold together with a tank")
+}
+
+test "a tall white row between shaded ones ends no table" {
+    let lines = [texts_at(104.0, ["Part", "Used for", "Kept in"]), texts_at(124.0, ["Blue valve", "Pipes", "Shed"]), texts_at(144.0, ["Old valve", "Wells", "Shed"])].to_vec()
+    lines.push(texts_at(164.0, ["Red pump", "Tanks", "Hall"]))
+    for y in [176.0f32, 188.0, 200.0] { lines.push(texts_at(y, ["", "of any size", "next door"])) }
+    lines.push(texts_at(224.0, ["Old pump", "Wells", "Hall"]))
+    let drawn = stepped_lines([100.0, 120.0, 140.0, 160.0, 220.0, 240.0], [100.0, 120.0, 140.0, 160.0])
+    drawn.append_move(stepped_lines([], [220.0, 240.0]))
+    // the rows above it alone would be a table
+    assert stepped_rows(lines, drawn).is_empty()
+    // running text with a wide space in it does end one
+    let drawn_twice = stepped_lines([100.0, 130.0, 175.0, 230.0, 260.0, 305.0], [100.0, 130.0, 145.0, 160.0, 175.0])
+    drawn_twice.append_move(stepped_lines([], [230.0, 260.0, 275.0, 290.0, 305.0]))
+    let twice: Vec<ProjectedLine> = []
+    for y in [110.0f32, 240.0] {
+        twice.push(texts_at(y, ["Part", "Used for", "Kept in"]))
+        twice.push(texts_at(y + 22.0, ["Blue valve", "Pipes", "Shed"]))
+        twice.push(texts_at(y + 37.0, ["Red pump", "Tanks", "Hall"]))
+        twice.push(texts_at(y + 52.0, ["Old pump", "Wells", "Hall"]))
+    }
+    twice.insert(4, styled_line([("Next come the parts", 75.0, "Arial"), ("that are sold", 190.0, "Arial")], 184.0, 10.0))?
+    twice.insert(5, wide_line("with a tank and a hose of five metres", 75.0, 199.0))?
+    assert stepped_rows(twice, drawn_twice).len() == 2
+    // and so does text in columns of the page that stand where the table's do, as the names come again below it
+    twice[5] = styled_line([("with a tank and", 75.0, "Arial"), ("for a year", 190.0, "Arial")], 199.0, 10.0)
+    assert stepped_rows(twice, drawn_twice).len() == 2
+}
+
+test "names that repeat on other pages are no running header inside a drawn table" {
+    let lines = [plain_line("Parts of the pump", 72.0, 80.0, 10.0, 10.0)].to_vec()
+    lines.push(texts_at(99.0, ["Part", "Used for", "Kept in"]))
+    lines.push(texts_at(110.0, ["", "cleaning", "which shed"]))
+    lines.append_move(open_sided_texts(100.0)[1..].to_vec())
+    let page = page_of(lines)
+    page.graphics = open_sided_lines(100.0)
+    // as the line above it is
+    let chrome: Set<u64> = Set.new()
+    for i in [0u64, 1] { chrome.insert(i) }
+    let text = render_blocks(blocks_of_page(page, BlockOptions { chrome }), [])
+    assert text.contains("| Part | Used for cleaning | Kept in which shed |") && !text.contains("Parts of the pump")
+    // nor is the last number of a table the page's, though it stands lowest and in the middle
+    let wide = page_of(open_sided_texts(100.0)[..3].to_vec())
+    wide.projected_lines.push(texts_at(164.0, ["Old pump", "", ""]))
+    wide.projected_lines.push(styled_line([("105", 300.0, "Arial")], 164.5, 10.0))
+    wide.graphics = open_sided_lines(100.0)
+    let last: Set<u64> = Set.new()
+    last.insert(4)
+    assert render_blocks(blocks_of_page(wide, BlockOptions { chrome: last }), []).contains("| Old pump |  | 105 |")
+}
+
+/// A row with a label, a word, and more words from the second line down to the right side.
+priv fn row_of_words(y: f32, label: str, more: [(str, f32)]) -> ProjectedLine {
+    let pieces: Vec<(str, f32, str)> = [(label.clone(), 75.0, "Arial"), ("Daily", 175.0, "Arial")]
+    for m in more { pieces.push((m.0.clone(), m.1, "Arial")) }
+    styled_line(pieces, y, 10.0)
+}
+
+test "columns of numbers with no line between are parted around what stands over all of them" {
+    let lines = [row_of_words(104.0, "Shop", [("Ann", 275.0), ("Bob", 310.0), ("Cat", 345.0)])].to_vec()
+    for i in 1u64..5 { lines.push(row_of_words(104.0 + 20.0 * i.to_f32(), "Blue", [("1${i}", 275.0), ("2${i}", 310.0), ("3${i}", 345.0)])) }
+    lines.push(row_of_words(204.0, "Red", [("Shared", 307.0)]))
+    let drawn = stepped_lines([100.0, 120.0, 220.0], [100.0, 120.0, 140.0, 160.0, 180.0, 200.0, 220.0])
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0][0] == "Shop | Daily | Ann | Bob | Cat" && tables[0][4] == "Blue | Daily | 14 | 24 | 34" && tables[0][5] == "Red | Daily | Shared (3x1)"
+    // two texts with a wide space between don't go over all
+    lines[5] = row_of_words(204.0, "Red", [("9 / 8", 290.0), ("7 / 6", 325.0)])
+    assert !(stepped_rows(lines, drawn).any { t => t[5].contains("3x1") })
+    // a text at one side says nothing about the others
+    lines[5] = row_of_words(204.0, "Red", [("Shared", 275.0)])
+    assert !(stepped_rows(lines, drawn).any { t => t[5].contains("3x1") })
+}
+
+test "numbered lines of code with a shaded strip behind the numbers are no table" {
+    let code = ["<footer>", "let x = 5;", "if (x) {", "stop();", "}", "</footer>"]
+    let drawn = [rule(72.0, 100.0, 372.0, 100.0), rule(72.0, 172.0, 372.0, 172.0)].to_vec()
+    for i in 0..code.len() { drawn.push(rule(172.0, 100.0 + 12.0 * i.to_f32(), 172.0, 112.0 + 12.0 * i.to_f32())) }
+    let numbered = (Vec.from_fn(code.len()) { i => i }).map { i => texts_at(101.0 + 12.0 * i.to_f32(), ["${62 + i}", code[i].clone()]) }
+    assert stepped_rows(numbered, drawn).is_empty()
+    // the numbers of other things don't count up, or nothing beside them is code
+    let others = (Vec.from_fn(code.len()) { i => i }).map { i => texts_at(101.0 + 12.0 * i.to_f32(), ["${62 + 2 * i}", code[i].clone()]) }
+    assert stepped_rows(others, drawn).len() == 1
+}

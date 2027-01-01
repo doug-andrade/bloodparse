@@ -37,3 +37,20 @@ test "the turned labels of a chart above a table are no names of its columns" {
     let _ = add_turned_names(mut t, [sideways_name("Market risk", 84.0), sideways_name("Default risk", 106.0), sideways_name("Life risk", 136.0), sideways_name("Tax", 176.0)].to_vec())
     assert cells_of_table([t.block.clone()]) == rows
 }
+
+priv fn drawn_cell(text: str, x: f32, y: f32, wide: u16 = 1) -> SpanCell {
+    SpanCell { text: text.clone(), colspan: wide, bbox: .Some(Rect { x, y, width: 30.0 * wide.to_f32(), height: 40.0 }) }
+}
+
+test "turned text goes into the cells of a drawn grid that it stands in" {
+    let rows: Vec<Vec<SpanCell>> = [
+        [drawn_cell("", 50.0, 20.0), drawn_cell("2024", 80.0, 20.0, 3)]
+        [drawn_cell("Driver", 50.0, 60.0), drawn_cell("", 80.0, 60.0), drawn_cell("", 110.0, 60.0), drawn_cell("", 140.0, 60.0)]
+        [drawn_cell("Ann", 50.0, 100.0), drawn_cell("3", 80.0, 100.0), drawn_cell("", 110.0, 100.0), drawn_cell("1", 140.0, 100.0)]
+        [drawn_cell("Bob", 50.0, 140.0), drawn_cell("", 80.0, 140.0), drawn_cell("2", 110.0, 140.0), drawn_cell("", 140.0, 140.0)]
+    ]
+    let t = NumberTable { block: PositionedBlock { block: .MergedTable { rows, header_rows: 1 }, bbox: .Some(Rect { x: 50.0, y: 20.0, width: 120.0, height: 160.0 }) }, top: 20.0, words: [], items: Set.new() }
+    let left = add_turned_names(mut t, [sideways_name("Rome", 91.0), sideways_name("Oslo", 121.0), sideways_name("Total", 151.0)].to_vec())
+    assert left.is_empty()
+    assert t.block.block is .MergedTable { rows: all, header_rows } && header_rows == 2 && all.len() == 4 && all[1].map { c => c.text.clone() } == ["Driver", "Rome", "Oslo", "Total"]
+}

@@ -241,19 +241,26 @@ priv fn starts_as_schedule(text: str) -> bool {
     }
 }
 
+/// Whether a run of words is running text over half the width of a table.
+priv fn is_running_line(words: Vec<PageWord>, run: Vec<u64>, wide: f32) -> bool {
+    run.len() > 7 && (run.count { w => starts_lowercase(words[w].text) }) * 3 >= run.len() && words[run[run.len() - 1]].right - words[run[0]].x > 0.5 * wide
+}
+
 /// Whether a line above the numbers is a caption, a title, a sentence or a row of another table.
 priv fn ends_heading(words: Vec<PageWord>, line: Vec<u64>, p: HeadingPlace) -> bool {
     let text = text_of_words(words, line)
     if is_caption_line(text) || starts_as_schedule(text) { return true }
     let (left, right) = (p.cols[0].0, p.cols[p.cols.len() - 1].1)
     let b = box_of_words(words, line)
-    if b.left < left - 5.0 * p.high || b.right > right + 5.0 * p.high { return true }
+    let is_at_edges = names_at_edges(words, line, p.cols, p.high).is_some()
+    let most = if is_at_edges { 12.0 } else { 5.0 }
+    if b.left < left - 5.0 * p.high || b.right > right + most * p.high { return true }
     // "(in thousands of dollars)" above a whole table
     if text.starts_with("(in ") && text.ends_with(")") && b.left < p.cols[0].1 && b.right > p.cols[1].0 { return true }
     let runs = close_runs(words, line, p.high)
     // running text, also behind the number of its line
-    if (runs.any { r => r.len() > 7 && (r.count { w => starts_lowercase(words[w].text) }) * 3 >= r.len() && box_of_words(words, r).right - words[r[0]].x > 0.5 * (right - left) }) { return true }
-    if runs.len() == 1 {
+    if (runs.any { r => is_running_line(words, r, right - left) }) { return true }
+    if runs.len() == 1 && !is_at_edges {
         if line.len() > 3 && text.ends_with(".") { return true }
         // a title starts over the labels and runs on, or is in the middle of the whole table
         if line.len() > 2 && b.left <= p.cols[0].1 && b.left < left + 2.0 * p.high && b.right > p.cols[1].0 + p.high { return true }
@@ -394,6 +401,7 @@ priv fn heading_runs(mut page: HeadingPage, place: HeadingPlace, lines: Vec<Vec<
             each = .Some(own)
             was_ruled = true
         } else { was_ruled = false }
+        if out.is_empty() && names_at_edges(page.words, lines[i], cols, high) is .Some(own) { each = .Some(own) }
         if out.is_empty() && each.is_none() { each = even_groups(page.words, lines[i], cols, high) }
         let is_repeated = false
         let placed = placed_runs(mut page, lines[i], cols, place, below, named, has_name, next)
@@ -419,8 +427,9 @@ priv fn heading_runs(mut page: HeadingPage, place: HeadingPlace, lines: Vec<Vec<
                 let goes_on = if stub is .Some(s) { (below[s].box.top - boxes[i].bottom <= 0.45 * high || far < -0.2 * high) && below[s].to == 0 && runs[0].box.right <= cols[0].1.max(below[s].box.right) + high } else { far <= 0.45 * high }
                 if !goes_on { break }
             }
-            // names above columns that all have one, unless the old heading had both
-            if !is_tight && !(lines[i].all { w => old.contains(w) }) && (runs.all { r => r.from == r.to }) && (has_name[1..].all { h => h }) { break }
+            // names above columns that all have one, unless the old heading had both, or only this line has the name of the labels
+            let names_labels = !has_name[0] && gap <= 0.9 * high && runs.len() > 1 && runs[0].to == 0
+            if !is_tight && !names_labels && !(lines[i].all { w => old.contains(w) }) && (runs.all { r => r.from == r.to }) && (has_name[1..].all { h => h }) { break }
         }
         let left = below.filter { u => !(runs.any { r => r.from <= u.to && r.to >= u.from }) }
         below = runs.clone()
@@ -561,6 +570,26 @@ priv fn words_each(words: Vec<PageWord>, line: Vec<u64>, cols: Vec<(f32, f32)>) 
         let near = if c + 1 < n { cols[c + 1].0 + cols[c + 1].1 - cols[c].0 - cols[c].1 } else { cols[c].0 + cols[c].1 - cols[c - 1].0 - cols[c - 1].1 }
         if (mid - (cols[c].0 + cols[c].1) / 2.0).abs() > 0.06 * near { return .None }
         out.push(NameRun { from: c, to: c, words: [w], box: box_of_words(words, [w]) })
+    }
+    .Some(out)
+}
+
+/// The names of a line that are set so tight that no space parts them: a word starts right at the left edge of each column.
+priv fn names_at_edges(words: Vec<PageWord>, line: Vec<u64>, cols: Vec<(f32, f32)>, high: f32) -> Option<Vec<NameRun>> {
+    if cols.len() < 3 || line.len() < cols.len() || close_runs(words, line, high).len() > 1 { return .None }
+    let starts: Vec<u64> = []
+    for c in cols {
+        let .Some(k) = line.find_index { w => (words[w].x - c.0).abs() < 0.1 * high } else { return .None }
+        starts.push(k)
+    }
+    if starts[0] != 0 { return .None }
+    let out: Vec<NameRun> = []
+    for c in 0..starts.len() {
+        let end = if c + 1 < starts.len() { starts[c + 1] } else { line.len() }
+        if end <= starts[c] { return .None }
+        let own = line[starts[c]..end].to_vec()
+        let box = box_of_words(words, own)
+        out.push(NameRun { from: c, to: c, words: own, box })
     }
     .Some(out)
 }
@@ -1206,6 +1235,12 @@ priv fn old_heading(words: Vec<PageWord>, by_item: Map<u64, Vec<u64>>, rows: Vec
     if got < want { .None } else { .Some(out) }
 }
 
+/// Whether the words of a line follow each other without a space as wide as a line is high.
+priv fn is_evenly_set(words: Vec<PageWord>, line: Vec<u64>, high: f32) -> bool {
+    for k in 1..line.len() { if words[line[k]].x - words[line[k - 1]].right > high { return false } }
+    true
+}
+
 /// The lines above the numbers that may be of the heading, from below, and the title of the first part of the table between them and
 /// the numbers.
 priv fn lines_over(words: Vec<PageWord>, p: HeadingPlace, old: Set<u64>, table: u64, blocks: Vec<PositionedBlock>, owners: Map<u64, Vec<u64>>, tables: Vec<(u64, Rect)>) -> (Vec<Vec<u64>>, Vec<u64>) {
@@ -1215,9 +1250,17 @@ priv fn lines_over(words: Vec<PageWord>, p: HeadingPlace, old: Set<u64>, table: 
     let title: Vec<u64> = []
     let next = p.top
     for line in heading_lines(words, near) {
+        // a title that runs on past the table, whose words may stand a little further apart
+        if words[line[0]].x < p.cols[p.cols.len() - 1].0 && words[line[line.len() - 1]].right > right && is_evenly_set(words, line, p.high) && !text_of_words(words, line).contains("....") && is_running_line(words, line, right - left) { break }
         let l: Vec<u64> = []
         let is_torn = false
+        // a name at the edge of each column, the last one as wide as it is
+        let is_at_edges = names_at_edges(words, line, p.cols, p.high).is_some()
         for run in close_runs(words, line, p.high) {
+            if is_at_edges {
+                l.append_copy(run)
+                continue
+            }
             // text beside the table that starts behind it
             if words[run[0]].x > right && words[run[run.len() - 1]].right > right + p.high { continue }
             // a name in the middle over the last column may be much wider than its numbers

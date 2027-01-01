@@ -451,8 +451,9 @@ priv fn move_drawings(mut page: ParsedPage, down: f32) {
 }
 
 /// The blocks of a page, in reading order. Takes the lines out of the page, as copying them costs more than most of
-/// what follows. `all_words` are the words of these lines, from `words_by_line`.
-pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec<PageWord>) -> Vec<PositionedBlock> {
+/// what follows. `all_words` are the words of these lines, from `words_by_line`. The tables whose rows are
+/// drawn go to `exact`, and only hold their place in what it returns.
+pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec<PageWord>, mut exact: Vec<PositionedBlock>) -> Vec<PositionedBlock> {
     let dropped = running_lines_from_the_edges(page, options.running, options.chrome)
     // what needs all of the lines comes before they are taken
     let is_toc = is_contents_page(page)
@@ -464,10 +465,14 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let lines: Vec<ProjectedLine> = []
     let footers: Vec<PositionedBlock> = []
     let kept: Vec<u64> = []
+    let left_out: Vec<(u64, ProjectedLine)> = []
     let i: u64 = 0
     for line in move std.mem.take(mut page.projected_lines) {
         i += 1
-        if dropped.contains(i - 1) { continue }
+        if dropped.contains(i - 1) {
+            left_out.push((i - 1, line))
+            continue
+        }
         // Page numbers at the foot come last. In a table's region they could spoil the table.
         if !footers.is_empty() || is_foot(line) {
             footers.push(block_of_line(.Paragraph { text: line.text.clone(), bold: false, italic: false }, line))
@@ -493,17 +498,56 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let words = if learned.used.is_empty() { settled_words(words_of_lines(all_words, kept), page_label(lines, page.page_width)) } else { page_words(lines, page.page_width) }
     let seen: Vec<SeenRegion> = []
     let parts = pages_of_words(words, page.page_width)
+    // the lines of these say where their rows are, so nothing else takes text from them
+    let stepped = if rules.new_tables { stepped_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words) } else { [] }
+    // names of columns that repeat on other pages look like running headers
+    if !stepped.is_empty() && !left_out.is_empty() && learned.used.is_empty() {
+        let inside = left_out.filter { l => stepped.any { t => is_mostly_in(l.1.bbox, t.block.bbox ?? Rect {}) } }
+        if !inside.is_empty() {
+            // in the order of the page
+            let (more, places): (Vec<ProjectedLine>, Vec<u64>) = ([], [])
+            let next: u64 = 0
+            for k in 0..=lines.len() {
+                while next < inside.len() && (k == lines.len() || inside[next].0 < kept[k]) {
+                    more.push(inside[next].1.clone())
+                    places.push(inside[next].0)
+                    next += 1
+                }
+                if k < lines.len() {
+                    more.push(lines[k].clone())
+                    places.push(kept[k])
+                }
+            }
+            // no number of these is the page's
+            let label = (page_label(lines, page.page_width)).and_then { move k => places.find_index { p => p == kept[k] } }
+            let again = pages_of_words(settled_words(words_of_lines(all_words, places), label), page.page_width)
+            let tables = stepped_tables(rules.segs.raw_hs, rules.segs.raw_vs, again[0].words)
+            if (inside.all { l => tables.any { t => is_mostly_in(l.1.bbox, t.block.bbox ?? Rect {}) } }) {
+                lines = more
+                kept = places
+                parts = again
+                stepped = tables
+            }
+        }
+    }
+    if !stepped.is_empty() {
+        for i in 0..stepped.len() { take_leaders(mut stepped[i], parts[0].words, true) }
+        let is_twin = parts[0].gutter is .Some(g) && g.is_twin
+        for t in stepped {
+            let box = t.block.bbox ?? Rect {}
+            learned.found.push(Interruption { y: t.top, is_table: false, block: place_of_exact(exact.len(), t.block.bbox), in_column: box.width < 0.55 * page.page_width, column_first: is_twin })
+            exact.push(t.block.clone())
+        }
+        let rest = without_tables(lines, parts, stepped, mut page, mut rules, true)
+        lines = rest.0.clone()
+        parts = rest.1
+    }
     // the numbers and lines of a chart would make tables, titles and rules
     let charts = if rules.new_tables { charts_of(parts[0].words, rules.segs, page.graphics) } else { [] }
     if !charts.is_empty() {
-        lines = lines_without_numbers(lines, parts[0].words, charts)
-        // a table across the page stays whole, even if the rest of the page has two columns without the chart
-        let left = pages_of_words(page_words(lines, page.page_width), page.page_width)
-        parts = if parts.len() == 1 && left.len() > 1 { [whole_page(left[0])] } else { left }
-        let boxes = charts.map { c => c.block.bbox ?? Rect {} }
-        page.graphics.retain { g => !(boxes.any { b => is_mostly_in(g.bbox(), b) }) }
-        rules.segs = extract_rule_segments(page.graphics)
-        rules.drawn.retain { r => !(boxes.any { b => is_mostly_in(r, b) }) }
+        let rest = without_tables(lines, parts, charts, mut page, mut rules, false)
+        lines = rest.0.clone()
+        parts = rest.1
     }
     if options.old_tables { for p in mut parts { p.is_old = true } }
     let gutter = parts[0].gutter
@@ -579,6 +623,38 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     out
 }
 
+/// A block that holds the place of table `n` in `exact`, so that nothing repairs it or joins another to it.
+priv fn place_of_exact(n: u64, bbox: Option<Rect>) -> PositionedBlock { PositionedBlock { block: .GridFallback { lines: ["$EXACT_MARK$n"] }, bbox } }
+
+/// The start of the text in such a block, which no page has.
+const EXACT_MARK: str = "\u{0}table "
+
+/// The blocks with the tables of `exact` in their places.
+pub fn with_exact_tables(move blocks: Vec<PositionedBlock>, exact: Vec<PositionedBlock>) -> Vec<PositionedBlock> {
+    if exact.is_empty() { return blocks }
+    let places = Vec.from_fn(exact.len()) { n => "$EXACT_MARK$n" }
+    blocks.map { b =>
+        let n: Option<u64> = match b.block {
+            .GridFallback { lines } => if lines.len() == 1 && lines[0].starts_with(EXACT_MARK) { places.find_index { p => p == lines[0] } } else { .None }
+            _ => .None
+        }
+        if n is .Some(i) { exact[i].clone() } else { b.clone() }
+    }
+}
+
+/// The lines and parts of a page without `tables`, which also lose their drawings.
+priv fn without_tables(move lines: Vec<ProjectedLine>, move parts: Vec<NumberPage>, tables: Vec<NumberTable>, mut page: ParsedPage, mut rules: PageRules, is_exact: bool) -> (Vec<ProjectedLine>, Vec<NumberPage>) {
+    let boxes = tables.map { c => c.block.bbox ?? Rect {} }
+    let rest = lines_without_numbers(lines, parts[0].words, tables)
+    // a table across the page stays whole, even if the rest of the page has two columns without the ones taken out
+    let left = pages_of_rest(page_words(rest, page.page_width), page.page_width, parts, if is_exact { boxes.clone() } else { [] })
+    let kept: Vec<NumberPage> = if !is_exact && parts.len() == 1 && left.len() > 1 { [whole_page(left[0])] } else { left }
+    page.graphics.retain { g => !(boxes.any { b => is_mostly_in(g.bbox(), b) }) }
+    rules.segs = extract_rule_segments(page.graphics)
+    rules.drawn.retain { r => !(boxes.any { b => is_mostly_in(r, b) }) }
+    (rest, kept)
+}
+
 /// The tables of numbers on the page that the other ways to find tables miss or read worse, and the page's blocks without
 /// them, if these were needed to tell. `parts` are the page or its halves, with the words of the lines, which the tables count. The regions read for it go to `seen`.
 priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec<NumberPage>, rules: PageRules, image_mode: ImageMode, mut seen: Vec<SeenRegion>) -> (Vec<NumberTable>, Option<Vec<PositionedBlock>>) {
@@ -594,7 +670,8 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     }
     let other : Vec<NumberTable> = if rules.new_tables { [] } else { aligned_tables_of(parts) }
     if rules.is_toc { other = other.filter { t => has_three_columns(t) } }
-    let grids = closed_grid_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words, page.page_width, page.page_height)
+    let (across, down) = if rules.new_tables { without_cell_shading(rules.segs) } else { (rules.segs.raw_hs.clone(), rules.segs.raw_vs.clone()) }
+    let grids = closed_grid_tables(across, down, parts[0].words, page.page_width, page.page_height)
     let closed: Set<u64> = Set.new()
     for g in grids { for w in g.words { closed.insert(w) } }
     grids.append_move(ruled_row_tables(rules.segs.raw_hs, rules.segs.raw_vs, parts[0].words).filter { t => !(t.words.any { w => closed.contains(w) }) })

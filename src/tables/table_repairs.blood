@@ -20,6 +20,11 @@ const MOST_BLOCKS_BESIDE: u64 = 400
 /// The widest space between two parts of one number, and the least between two columns beside a table, in heights of a line.
 const MOST_DIGIT_SPACE: f32 = 0.4
 const LEAST_SIDE_SPACE: f32 = 0.8
+/// How much higher the title of a group of rows is than the names below it, if it isn't bolder.
+const LEAST_TITLE_SIZE: f32 = 1.1
+/// So much of their height two halves of one row share.
+const LEAST_SHARED_HEIGHT: f32 = 0.2
+const LEAST_SHARED_NAMES: f32 = 0.5
 /// How far the further lines of a text in a cell are indented, in heights of a line.
 const LEAST_INDENT: f32 = 0.35
 const MOST_INDENT: f32 = 1.7
@@ -338,6 +343,27 @@ priv fn parted_at_entries(row: Vec<Cell>, items: Vec<TextItem>) -> Option<Vec<Ve
     .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
 }
 
+/// Whether all pieces of a line are bold.
+priv fn is_bold_line(line: PieceLine, items: Vec<TextItem>) -> bool { line.items.all { i => is_bold_item(items[i]) } }
+
+/// The title of a group of rows and its first row, where both are in one row: the title is bolder or larger than the name below
+/// it, and nothing stands beside it.
+priv fn parted_at_title(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+    let names = lines[0]
+    if names.len() < 2 || left_of_pieces(names[0], items) > left_of_pieces(names[1], items) + near { return .None }
+    let is_larger = names[0].high > LEAST_TITLE_SIZE * names[1].high
+    if !is_larger && !(is_bold_line(names[0], items) && !is_bold_line(names[1], items)) { return .None }
+    let first = std.f32.INFINITY
+    for l in lines[1..] { if !l.is_empty() { first = first.min(l[0].mid) } }
+    if (first - names[1].mid).abs() > near { return .None }
+    let rest: Vec<u64> = []
+    for l in names[1..] { rest.append_copy(l.items) }
+    let parts = cell_of_parts(row[0], [names[0].items.clone(), rest], items, false)?
+    let below = row.clone()
+    below[0] = parts[1].clone()
+    .Some([Vec.from_fn(row.len()) { c => if c == 0 { parts[0].clone() } else { Cell {} } }, below])
+}
+
 /// The rows that one row holds, if two or more lines of numbers stand in its cells: a column has a number at each height, and all
 /// texts stand at these heights.
 priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -> Option<Vec<Vec<Cell>>> {
@@ -347,6 +373,7 @@ priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -
     let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
     if parted_at_numbers(row, lines, most, near, items) is .Some(rows) { return .Some(rows) }
     if parted_by_columns(row, lines, near, items) is .Some(rows) { return .Some(rows) }
+    if !right.is_empty() && parted_at_title(row, lines, near, items) is .Some(rows) { return .Some(rows) }
     // names of columns in the middle of their cells
     if right.is_empty() && lines.any({ ls => is_centred(ls, items) }) { return .None }
     parted_at_names(row, lines, near, items, right)
@@ -730,6 +757,49 @@ priv fn side_columns(table: u64, rows: Vec<Vec<Cell>>, blocks: Vec<PositionedBlo
     .Some((cells, texts))
 }
 
+/// From the top to the bottom of the texts of a row.
+priv fn heights_of(row: Vec<Cell>, items: Vec<TextItem>) -> (f32, f32) {
+    let (top, bottom) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for c in row { for i in c.text_item_indices {
+        if i >= items.len() || is_blank(items[i].text) { continue }
+        top = top.min(items[i].y)
+        bottom = bottom.max(items[i].y + items[i].height)
+    } }
+    (top, bottom)
+}
+
+/// Whether the texts of two rows share a part of their height, and no column. No two rows of a table do, so they are one, as
+/// where a sheet sets some of a row's cells at its top and others at its foot.
+priv fn is_one_row(a: Vec<Cell>, b: Vec<Cell>, least: f32, items: Vec<TextItem>) -> bool {
+    for c in 0..a.len() { if !is_blank(a[c].text) && !is_blank(b[c].text) { return false } }
+    let ((top, bottom), (next_top, next_bottom)) = (heights_of(a, items), heights_of(b, items))
+    bottom.min(next_bottom) - top.max(next_top) > least * (bottom - top).min(next_bottom - next_top)
+}
+
+/// The rows, with those joined that are two halves of one. A text in the middle beside two rows belongs to neither.
+priv fn with_joined_halves(move rows: Vec<Vec<Cell>>, items: Vec<TextItem>) -> Vec<Vec<Cell>> {
+    // names of columns in two lines may be set very close
+    let start = first_body_row(rows)
+    let joins = Vec.from_fn(rows.len()) { k => k > 0 && is_one_row(rows[k - 1], rows[k], if k <= start { LEAST_SHARED_NAMES } else { LEAST_SHARED_HEIGHT }, items) }
+    let out: Vec<Vec<Cell>> = []
+    let k: u64 = 0
+    for r in move rows {
+        let is_half = joins[k] && !(k > 1 && joins[k - 1]) && !(k + 1 < joins.len() && joins[k + 1])
+        k += 1
+        if !is_half {
+            out.push(r)
+            continue
+        }
+        let c: u64 = 0
+        let last = out.len() - 1
+        for cell in move r {
+            if !is_blank(cell.text) { out[last][c] = cell }
+            c += 1
+        }
+    }
+    out
+}
+
 /// Repairs the tables of a page.
 pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) -> Vec<PositionedBlock> {
     let out: Vec<PositionedBlock> = []
@@ -758,6 +828,9 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
             rows = whole
         }
         rows = with_whole_thousands(rows, items)
+        // a row that is parted and two that are joined leave as many as there were
+        let parted = rows.len()
+        rows = with_joined_halves(rows, items)
         if is_form_top(rows) {
             for r in rows {
                 let used: Vec<u64> = []
@@ -767,7 +840,7 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
             }
             continue
         }
-        if rows.len() == old.len() && rows[0].len() == old[0].len() {
+        if parted == old.len() && rows.len() == parted && rows[0].len() == old[0].len() {
             out.push(b)
             continue
         }

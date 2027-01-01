@@ -1,0 +1,630 @@
+/// Tables whose lines down are drawn anew for each row, as in the books of the US Government's printer: where all of them break at one
+/// height, a row ends, also with no line across. Not from LiteParse.
+namespace bloodparse;
+
+/// So near do two pieces of a line follow each other.
+const STEP_BREAK_PT: f32 = 0.6
+/// How many such breaks a table has at least.
+const FEWEST_STEPS: u64 = 2
+/// The title above a table, between two lines across, is at most this high.
+const MOST_BAR_PT: f32 = 25.0
+/// So many rows with a line below each has a table without lines at its sides.
+const FEWEST_OPEN_SIDED: u64 = 2
+/// The title of a group of rows, between two lines across, is at most this high.
+const MOST_TITLE_PT: f32 = 45.0
+/// The least space between columns of text, in heights of their lines: more than one between words.
+const LEAST_COLUMN_SPACE: f32 = 0.35
+/// How tall a white row between shaded ones may be.
+const MOST_WHITE_ROW_PT: f32 = 200.0
+/// So far from a line across may the lines down end, as LaTeX's tables leave space beside each.
+const MOST_RULE_GAP_PT: f32 = 6.0
+/// More pieces of lines than this are a drawing.
+const MOST_STEP_PIECES: u64 = 20000
+
+/// The lines down between two heights that no piece of them passes, and the heights between where a row ends.
+priv struct SteppedBand { top: f32, bottom: f32, at: Vec<f32>, breaks: Vec<f32> }
+
+/// The bands of the pieces `own`, from the top. Each is without a gap.
+priv fn stepped_bands(own: Vec<Rule>) -> Vec<SteppedBand> {
+    let sorted = own.clone()
+    sorted.sort_by { a, b => total_cmp(a.from, b.from) }
+    let out: Vec<SteppedBand> = []
+    for r in sorted {
+        let n = out.len()
+        if n == 0 || r.from > out[n - 1].bottom + STEP_BREAK_PT {
+            out.push(SteppedBand { top: r.from, bottom: r.to, at: [r.at], breaks: [] })
+            continue
+        }
+        // nothing before goes past the start of this piece
+        let last = n - 1
+        let known = out[last].breaks.len()
+        if r.from >= out[last].bottom - STEP_BREAK_PT && (known == 0 || r.from > out[last].breaks[known - 1] + STEP_BREAK_PT) { out[last].breaks.push(r.from) }
+        out[last].bottom = out[last].bottom.max(r.to)
+        if !(out[last].at.any { x => (x - r.at).abs() < 2.0 }) { out[last].at.push(r.at) }
+    }
+    out
+}
+
+/// Whether the lines down of a band break where nothing is drawn across between `left` and `right`.
+priv fn has_open_break(band: SteppedBand, hs: Vec<Rule>, left: f32, right: f32) -> bool { band.breaks.any { y => !(hs.any { h => (h.at - y).abs() < GRID_EDGE_PT && h.from < right && h.to > left }) } }
+
+/// Whether the lines down of one band stand where the other has lines too.
+priv fn has_same_lines(a: SteppedBand, b: SteppedBand) -> bool {
+    (a.at.all { x => b.at.any { y => (x - y).abs() < 2.0 } }) || b.at.all { x => a.at.any { y => (x - y).abs() < 2.0 } }
+}
+
+/// The grid with the titles over all columns in the first of them.
+priv fn with_titles_first(move grid: ClosedGrid) -> ClosedGrid {
+    let cols = grid.xs.len() - 1
+    let boxes: Vec<GridBox> = []
+    for b in move grid.boxes {
+        if b.top == 0 || b.right - b.left < cols || b.bottom > b.top + 1 {
+            boxes.push(b)
+            continue
+        }
+        for c in 0..cols { boxes.push(GridBox { top: b.top, bottom: b.bottom, left: c, right: c + 1, words: if c == 0 { b.words.clone() } else { [] } }) }
+    }
+    ClosedGrid { xs: grid.xs, ys: grid.ys, boxes }
+}
+
+/// The lines of each box, without those of titles that go on over the columns beside the first.
+priv fn without_titles(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> Vec<Vec<BoxTextLine>> {
+    let filled: Vec<u64> = Vec.filled(grid.ys.len() - 1, 0)
+    for b in grid.boxes { if !b.words.is_empty() { filled[b.top] += 1 } }
+    Vec.from_fn(lines.len()) { b =>
+        let g: view GridBox = grid.boxes[b]
+        if g.top > 0 && g.left == 0 && filled[g.top] == 1 && g.words.any({ w => words[w].x > grid.xs[1] }) { [] } else { lines[b].clone() }
+    }
+}
+
+/// Whether enough rows of a grid have text in several columns.
+priv fn has_rows_of_cells(grid: ClosedGrid, fewest: u64) -> bool {
+    let full: Vec<u64> = Vec.filled(grid.ys.len() - 1, 0)
+    for b in grid.boxes { if !b.words.is_empty() { full[b.top] += 1 } }
+    let used = full.count { n => n > 0 }
+    let wide = full.count { n => n > 1 }
+    wide >= fewest && wide * 3 >= used
+}
+
+/// Whether the first row has text in its first box and one more, in a title over several columns, or in a third or more of its boxes, as
+/// names and titles do and the top of a drawing doesn't. A name that stands alone has others beside it that are turned on their side: the
+/// readers for those see to such tables.
+priv fn has_names(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>) -> bool {
+    let (named, all, has_first) = (0u64, 0u64, false)
+    for b in 0..grid.boxes.len() {
+        if grid.boxes[b].top > 0 { continue }
+        all += 1
+        if !lines[b].is_empty() {
+            if grid.boxes[b].left == 0 && grid.boxes[b].right > 1 { return true }
+            if grid.boxes[b].left == 0 { has_first = true }
+            named += 1
+        }
+    }
+    (has_first && named > 1) || named * 2 >= all || (named > 1 && named * 3 >= all)
+}
+
+/// Whether cells hold matrices, drawn with pieces of tall brackets: each goes over several rows.
+priv fn has_matrices(lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool {
+    lines.any { box => box.any { l => l.words.any { w => to_chars(words[w].text).any { c => (c >= 0x239B && c <= 0x23AD) || (c >= 0xF8E6 && c <= 0xF8FE) } } } }
+}
+
+/// Whether the one row below the names may hold several: no cell there has a single line, none has twice as many as another, and
+/// one has lines that end before its column does, as running text doesn't.
+priv fn has_packed_row(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool {
+    let rows = grid.ys.len() - 1
+    let (names, rest): (Vec<u64>, Vec<u64>) = ([], [])
+    for b in 0..grid.boxes.len() { if !lines[b].is_empty() { if grid.boxes[b].bottom == rows { rest.push(lines[b].len()) } else { names.push(b) } } }
+    if rest.is_empty() || (names.any { b => grid.boxes[b].top > 1 }) || rows > 3 { return false }
+    let (fewest, most) = (rest.fold(rest[0]) { m, n => std.num.min(m, n) }, rest.fold(0u64) { m, n => std.num.max(m, n) })
+    if fewest < 2 || most >= fewest * 2 { return false }
+    for b in 0..grid.boxes.len() {
+        let g: view GridBox = grid.boxes[b]
+        if g.bottom != rows || lines[b].is_empty() { continue }
+        let wide = grid.xs[g.right] - grid.xs[g.left]
+        let full = lines[b].count { l => words[l.words[l.words.len() - 1]].right - words[l.words[0]].x > 0.75 * wide }
+        if full * 2 < lines[b].len() { return true }
+    }
+    false
+}
+
+/// Whether the lines break after every line of text and not after every row: a word goes on in the next row, or most boxes that fill
+/// their column do.
+priv fn breaks_by_line(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool {
+    let (rows, cols) = (grid.ys.len() - 1, grid.xs.len() - 1)
+    let at: Vec<Option<u64>> = Vec.filled(rows * cols, .None)
+    for b in 0..grid.boxes.len() { if !lines[b].is_empty() && grid.boxes[b].bottom == grid.boxes[b].top + 1 { at[grid.boxes[b].top * cols + grid.boxes[b].left] = .Some(b) } }
+    let (cut, high): (u64, u64) = (0, lines.count { l => l.len() > 1 })
+    for r in 1..rows {
+        for c in 0..cols {
+            let (.Some(a), .Some(b)) = (at[(r - 1) * cols + c], at[r * cols + c]) else { continue }
+            let own: view Vec<u64> = lines[a][lines[a].len() - 1].words
+            let end = to_chars(words[own[own.len() - 1]].text)
+            let next = first_char(words[lines[b][0].words[0]].text)
+            if end.len() > 2 && end[end.len() - 1] == '-' && is_lowercase(end[end.len() - 2]) && is_lowercase(next) { cut += 1 }
+        }
+    }
+    cut > 0 && cut * 2 >= high
+}
+
+/// Whether the lines across at `wide` part the rows, and the breaks between them only lines of text: right of the first column, which
+/// goes on below each of them, one has text in the first of these lines alone, and
+/// most of the rest is empty.
+priv fn has_rows_of_lines(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, wide: Vec<f32>) -> bool {
+    let (rows, cols) = (grid.ys.len() - 1, grid.xs.len() - 1)
+    let starts = Vec.from_fn(rows) { r => r == 0 || wide.any { y => (y - grid.ys[r]).abs() < GRID_EDGE_PT } }
+    let parts = (Vec.from_fn(rows) { r => r }).count { r => r > 0 && r + 1 < rows && starts[r] && !starts[r + 1] }
+    if parts < 3 { return false }
+    let (above, below): (Vec<u64>, Vec<u64>) = (Vec.filled(cols, 0), Vec.filled(cols, 0))
+    for b in 0..grid.boxes.len() {
+        let (r, c) = (grid.boxes[b].top, grid.boxes[b].left)
+        if lines[b].is_empty() || r == 0 { continue }
+        if !starts[r] { below[c] += 1 } else if r + 1 < rows && !starts[r + 1] { above[c] += 1 }
+    }
+    let filled = below.fold(0u64) { n, k => n + k }
+    below[0] >= parts && filled * 5 <= 3 * cols * (starts.count { s => !s }) && (Vec.from_fn(cols) { c => c }).any { c => c > 0 && below[c] == 0 && above[c] * 4 >= parts * 3 }
+}
+
+/// A table by its frame, with the heights where all of its lines down break and nothing is drawn across.
+/// `gaps` are the spaces beside lines across that the lines down leave open.
+priv struct SteppedFrame { left: f32, right: f32, top: f32, bottom: f32, breaks: Vec<f32>, gaps: Vec<(f32, f32)>, is_ruled: bool }
+
+/// Whether these are only some columns of a table: longer lines across go over its sides, or a row above it has lines under groups of names.
+/// Or its lines down belong to another table, which has its own lines at the top and the bottom.
+priv fn is_inside_table(hs: Vec<Rule>, left: f32, right: f32, top: f32, bottom: f32) -> bool {
+    let is_part = false
+    let (is_under_groups, has_top) = (false, false)
+    for h in hs {
+        if h.to < left + 2.0 || h.from > right - 2.0 { continue }
+        let goes_over = h.from < left - 5.0 || h.to > right + 5.0
+        if goes_over && h.from < left + 2.0 && h.to > right - 2.0 && h.at > top - MOST_RULE_GAP_PT && h.at < bottom {
+            // a wider table may end right above this one: then no line like its last follows
+            if h.at > top - 1.0 || (hs.any { o => o.at > h.at + 2.0 && o.at < bottom + 30.0 && (o.from - h.from).abs() < 2.0 && (o.to - h.to).abs() < 2.0 }) { is_part = true }
+        }
+        if !goes_over && h.to - h.from < 0.9 * (right - left) && (h.at - top).abs() < MOST_RULE_GAP_PT { is_under_groups = true }
+        if !goes_over && h.to - h.from >= 0.9 * (right - left) && h.at > top - 30.0 && h.at < top - MOST_RULE_GAP_PT { has_top = true }
+    }
+    let is_narrower = [top, bottom].all { y =>
+        hs.any({ h => (h.at - y).abs() < MOST_RULE_GAP_PT && (h.from > left + 2.0 || h.to < right - 2.0) && h.to - h.from > 0.5 * (right - left) }) &&
+            !(hs.any { h => (h.at - y).abs() < MOST_RULE_GAP_PT && h.from < left + 2.0 && h.to > right - 2.0 })
+    }
+    is_part || (is_under_groups && has_top) || is_narrower
+}
+
+/// Whether rows with open sides belong to a wider table: one line across above them and one below reach further, and beside them go lines down.
+priv fn is_beside_columns(hs: Vec<Rule>, down: Vec<Rule>, left: f32, right: f32, top: f32, bottom: f32) -> bool {
+    let (above, below): (Option<Rule>, Option<Rule>) = (.None, .None)
+    for h in hs {
+        if h.from > left + 2.0 || h.to < right - 2.0 || (h.from > left - 5.0 && h.to < right + 5.0) { continue }
+        if h.at < top + 2.0 && h.at > top - MOST_TITLE_PT && (above is .None || (above is .Some(a) && h.at > a.at)) { above = .Some(h) }
+        if h.at > bottom - 2.0 && h.at < bottom + MOST_TITLE_PT && (below is .None || (below is .Some(b) && h.at < b.at)) { below = .Some(h) }
+    }
+    let (.Some(a), .Some(b)) = (above, below) else { return false }
+    (a.from - b.from).abs() < 2.0 && (a.to - b.to).abs() < 2.0 && down.any { v => v.from < bottom - 2.0 && v.to > top + 2.0 && ((v.at > a.from + 5.0 && v.at < left - 5.0) || (v.at > right + 5.0 && v.at < a.to - 5.0)) }
+}
+
+/// The rows of a table with a line across below each, a line down between its columns, and none at its sides.
+priv fn open_sided_rows(own: Vec<Rule>, down: Vec<Rule>, left: f32, right: f32, top: f32, bottom: f32) -> u64 {
+    // the first and the last row may have no line at their ends
+    let heights: Vec<f32> = []
+    for h in own { if h.at > top + MOST_RULE_GAP_PT && h.at < bottom - MOST_RULE_GAP_PT && !(heights.any { y => (y - h.at).abs() < 4.0 }) { heights.push(h.at) } }
+    // a coloured bar may have sides
+    let is_open = [left, right].all { x =>
+        let beside = down.filter { v => (v.at - x).abs() < 5.0 && v.to > top && v.from < bottom }
+        beside.fold(0.0f32) { n, v => n + v.to.min(bottom) - v.from.max(top) } < 0.9 * (bottom - top)
+    }
+    if is_open { heights.len() + 1 } else { 0 }
+}
+
+/// What stands between two lines across: nothing, one text, or several with wide spaces between them.
+@derive(Copy, std.Eq)
+priv enum StripText { Empty, Title, Columns }
+
+/// The words with their middle in a box.
+priv fn words_between(words: Vec<PageWord>, left: f32, right: f32, top: f32, bottom: f32) -> Vec<u64> {
+    let own: Vec<u64> = []
+    for i in 0..words.len() {
+        let w: view PageWord = words[i]
+        let (x, y) = ((w.x + w.right) / 2.0, (w.top + w.bottom) / 2.0)
+        if x > left && x < right && y > top && y < bottom { own.push(i) }
+    }
+    own
+}
+
+/// What a strip holds, where `xs` are the lines down above or below it: columns stand close together too, but with a space at each.
+priv fn strip_text(words: Vec<PageWord>, xs: Vec<f32>, left: f32, right: f32, top: f32, bottom: f32) -> StripText {
+    let own = words_between(words, left, right, top, bottom)
+    if own.is_empty() { return .Empty }
+    let lines = box_lines(own, words)
+    for l in lines { for k in 1..l.words.len() { if words[l.words[k]].x - words[l.words[k - 1]].right > 1.2 * (l.bottom - l.top) { return .Columns } } }
+    if stands_in_parts(lines, words, xs) { .Columns } else { .Title }
+}
+
+/// Whether lines of text stand in several of the columns between the lines down `xs`: each has a space there, or stands on one side.
+priv fn stands_in_parts(lines: Vec<BoxTextLine>, words: Vec<PageWord>, xs: Vec<f32>) -> bool {
+    let (from, to) = (std.f32.INFINITY, -std.f32.INFINITY)
+    for l in lines {
+        from = from.min(words[l.words[0]].x)
+        to = to.max(words[l.words[l.words.len() - 1]].right)
+    }
+    let inside = xs.filter { x => x > from && x < to }
+    !inside.is_empty() && lines.all { l => inside.all { x =>
+        let k: u64 = 0
+        while k < l.words.len() && words[l.words[k]].right < x + 0.5 { k += 1 }
+        k == l.words.len() || (words[l.words[k]].x > x - 0.5 && (k == 0 || words[l.words[k]].x - words[l.words[k - 1]].right > LEAST_COLUMN_SPACE * (l.bottom - l.top)))
+    } }
+}
+
+/// Whether the names of the columns stand above the first line across, one in a column: the line of text there parts only where columns do.
+priv fn has_names_above(words: Vec<PageWord>, down: Vec<Rule>, left: f32, right: f32, top: f32, bottom: f32) -> bool {
+    let own = words_between(words, left, right, top - MOST_BAR_PT, top)
+    if own.is_empty() { return false }
+    let lines = box_lines(own, words)
+    let last: view BoxTextLine = lines[lines.len() - 1]
+    let at = down.filter { v => v.at > left + 5.0 && v.at < right - 5.0 && v.from > top - 2.0 && v.to < bottom + 2.0 }
+    let (high, parts) = (last.bottom - last.top, 0u64)
+    // the page's own columns of text may part there too
+    if box_lines(words_between(words, left, right, top - 6.0 * high, top), words).len() > 3 { return false }
+    for k in 1..last.words.len() {
+        let (a, b) = (words[last.words[k - 1]].right, words[last.words[k]].x)
+        let is_border = at.any { v => v.at > a && v.at < b }
+        if (b - a > 1.2 * high) != is_border { return false }
+        if is_border { parts += 1 }
+    }
+    // a page's head has one text on each side
+    parts > 1
+}
+
+/// The sides of a frame and the places of the lines down in it, from the left.
+priv fn frame_edges(f: SteppedFrame, down: Vec<Rule>) -> Vec<f32> {
+    let edges: Vec<f32> = [f.left, f.right]
+    for v in down { if v.at > f.left + 5.0 && v.at < f.right - 5.0 && v.from > f.top - 2.0 && v.to < f.bottom + 2.0 && !(edges.any { x => (x - v.at).abs() < 1.0 }) { edges.push(v.at) } }
+    edges.sort_by { a, b => total_cmp(a, b) }
+    edges
+}
+
+/// The frames of tables whose lines down break after every row. `hs` are the lines across, each in one piece.
+priv fn stepped_frames(hs: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> Vec<SteppedFrame> {
+    if hs.len() < 2 || down.len() < FEWEST_STEPS || down.len() > MOST_STEP_PIECES || hs.len() * down.len() > MOST_GRID_CROSSINGS { return [] }
+    // the left and right ends of lines across, each once
+    let sides: Vec<(f32, f32)> = []
+    for h in hs {
+        if sides.len() > MOST_GRIDS { return [] }
+        if !(sides.any { s => (s.0 - h.from).abs() < 2.0 && (s.1 - h.to).abs() < 2.0 }) { sides.push((h.from, h.to)) }
+    }
+    let out: Vec<SteppedFrame> = []
+    let short: Vec<SteppedFrame> = []
+    for s in sides {
+        let (left, right) = s
+        let own = hs.filter { h => (h.from - left).abs() < 2.0 && (h.to - right).abs() < 2.0 }
+        if own.len() < 2 { continue }
+        let bands = stepped_bands(down.filter { v => is_finite_rule(v) && v.to > v.from && v.at > left + 5.0 && v.at < right - 5.0 })
+        let from: u64 = 0
+        let (gaps, seams): (Vec<(f32, f32)>, Vec<f32>) = ([], [])
+        // rows with several texts that no line down passes, such as every other row of a table with the rest shaded
+        let has_open_row = false
+        for i in 1..=bands.len() {
+            if i < bands.len() {
+                let (a, b) = (bands[i - 1].bottom, bands[i].top)
+                // no text fits in there
+                if b - a < MOST_RULE_GAP_PT + 1.0 && has_same_lines(bands[i - 1], bands[i]) && (hs.any { h => h.at > a - 2.0 && h.at < b + 2.0 && h.from > left - 2.0 && h.to < right + 2.0 }) {
+                    gaps.push((a, b))
+                    // a line of its own over each half of the table ends the row too
+                    let parts = hs.filter { h => h.at > a - 2.0 && h.at < b + 2.0 && h.from > left - 2.0 && h.to < right + 2.0 }
+                    let covered = parts.fold(0.0f32) { n, h => n + h.to - h.from }
+                    if !(own.any { h => h.at > a - 2.0 && h.at < b + 2.0 }) && covered > 0.85 * (right - left) { seams.push(parts[0].at) }
+                    continue
+                }
+                // a taller space may hold text, and what follows it names its columns again
+                // and a line above its title starts the next table, if nothing is between
+                let is_apart = own.any { h => h.at > a + 8.0 && h.at < b - 4.0 && strip_text(words, bands[i - 1].at, left, right, a, h.at) == .Empty }
+                // a white row between shaded ones may have many lines of text, but a table that starts below it has several rows
+                let is_framed = own.any { h => (h.at - a).abs() < 2.0 } && own.any({ h => (h.at - b).abs() < 2.0 }) && !(own.any { h => h.at > a + 2.0 && h.at < b - 2.0 })
+                if is_framed && b - a < MOST_WHITE_ROW_PT && has_same_lines(bands[i - 1], bands[i]) && stands_in_parts(box_lines(words_between(words, left, right, a, b), words), words, bands[i - 1].at) && bands[i].breaks.is_empty() && !(own.any { h => h.at > b + 2.0 && h.at < bands[i].bottom - 2.0 }) {
+                    has_open_row = true
+                    continue
+                }
+                // unless it is one title in a table with lines across below all rows
+                let is_band = !has_open_break(bands[i - 1], hs, left, right) && !has_open_break(bands[i], hs, left, right) && strip_text(words, bands[i - 1].at, left, right, a, b) == .Title
+                let is_new = is_apart || !is_band && b - a > 25.0 && own.any({ h => h.at > b + 2.0 && h.at < bands[i].bottom - 2.0 && h.at < b + 60.0 })
+                if !is_new && b - a < MOST_TITLE_PT && has_same_lines(bands[i - 1], bands[i]) {
+                    // the lines around it, from which LaTeX keeps a distance
+                    let (above, below) = (own.find { h => (h.at - a).abs() < MOST_RULE_GAP_PT }, own.find { h => (h.at - b).abs() < MOST_RULE_GAP_PT && h.at > a + MOST_RULE_GAP_PT })
+                    if above is .Some(h) && below is .Some(k) {
+                        let is_title = strip_text(words, bands[i - 1].at, left, right, a, b) == .Title
+                        let is_close = (h.at - a).abs() < 2.0 && (k.at - b).abs() < 2.0
+                        if is_title || is_close {
+                            if !is_title { has_open_row = true }
+                            if !is_close {
+                                gaps.push((a, h.at))
+                                gaps.push((k.at, b))
+                            }
+                            continue
+                        }
+                    }
+                }
+            }
+            let (bands_top, bands_foot) = (bands[from].top, bands[i - 1].bottom)
+            let (top, bottom) = (bands_top, bands_foot)
+            // below the names of the columns, a row ends also where a line is drawn over a part of the columns, as above a sum
+            let names = own.fold(bottom) { m, h => if h.at > top + 2.0 { m.min(h.at) } else { m } }
+            let (breaks, open): (Vec<f32>, u64) = (std.mem.take(mut seams), 0)
+            for b in bands[from..i] { for y in b.breaks {
+                let is_open = !(hs.any { h => (h.at - y).abs() < GRID_EDGE_PT && h.from < right && h.to > left })
+                if is_open { open += 1 }
+                if is_open || y > names + 2.0 { breaks.push(y) }
+            } }
+            from = i
+            // the lines across above and below
+            for h in own {
+                if h.at < bands_top && h.at > bands_top - MOST_RULE_GAP_PT && h.at < top { top = h.at }
+                if h.at > bands_foot && h.at < bands_foot + MOST_RULE_GAP_PT && h.at > bottom { bottom = h.at }
+            }
+            if top < bands_top { gaps.push((top, bands_top)) }
+            if bottom > bands_foot { gaps.push((bands_foot, bottom)) }
+            let open_gaps = std.mem.take(mut gaps)
+            // one above it may close the table before
+            let (is_ruled, rows): (bool, u64) = (false, 0)
+            let is_whole = !has_open_row
+            has_open_row = false
+            if open == 0 && is_whole {
+                // with the title above the first line down
+                let bar = top
+                for h in own { if h.at > top - MOST_BAR_PT && h.at < top - MOST_RULE_GAP_PT && (bar == top || h.at > bar) { bar = h.at } }
+                let above = if bar < top { strip_text(words, bands[i - 1].at, left, right, bar, top) } else { StripText.Empty }
+                // names without lines between them are for other readers
+                let is_named_above = above == .Columns || (bar == top && has_names_above(words, down, left, right, top, bottom))
+                rows = if is_named_above { 0u64 } else { open_sided_rows(own, down, left, right, if above == .Title { bar } else { top }, bottom) }
+                is_ruled = rows > 1
+                if is_ruled {
+                    if above == .Title { top = bar }
+                    // a line over some columns ends no row of the others
+                    breaks = []
+                }
+            }
+            if (open == 0 && !is_ruled) || !(own.any { h => h.at < bottom && (h.at > top - MOST_RULE_GAP_PT || (h.at > top - 30.0 && !(bands.any { b => (b.bottom - h.at).abs() < 2.0 }))) }) { continue }
+            if is_inside_table(hs, left, right, top, bottom) { continue }
+            if is_ruled && is_beside_columns(hs, down, left, right, top, bottom) { continue }
+            // two rows alone are a table, but not two of one that goes on
+            let is_cut = rows == 2 && bands.any { b => b.top > top + 1.0 && b.top > bottom - 1.0 && b.top < bottom + MOST_BAR_PT && has_same_lines(bands[from - 1], b) }
+            let frame = SteppedFrame { left, right, top, bottom, breaks, gaps: open_gaps, is_ruled }
+            if open >= FEWEST_STEPS || (rows >= FEWEST_OPEN_SIDED && !is_cut) { out.push(frame) } else { short.push(frame) }
+        }
+    }
+    // a short table beside others is drawn as they are, and so is one with the same columns
+    let drawn: Vec<(f32, Vec<f32>)> = out.map { f => (f.top, frame_edges(f, down)) }
+    for f in move short {
+        let edges = frame_edges(f, down)
+        if (drawn.any { d => (d.0 - f.top).abs() < 2.0 || ((f.is_ruled || d.1.len() > 3) && d.1.len() == edges.len() && edges.all({ x => d.1.any { y => (x - y).abs() < 1.0 } })) }) { out.push(f) }
+    }
+    out
+}
+
+/// The lines across that `stepped_frames` looks at.
+priv fn stepped_across(across: Vec<Rule>, down: Vec<Rule>) -> Vec<Rule> { if across.len() < 2 || down.len() < FEWEST_STEPS { [] } else { long_joined_rules(across, GRID_BREAK_PT, 60.0) } }
+
+/// Whether a word is the dots that lead from a label to what stands beside it.
+priv fn is_leader_word(text: str) -> bool { text.len() > 2 && is_dots(text) }
+
+/// The lines of text in each box, without the dots that lead to the next.
+priv fn lines_in_cells(grid: ClosedGrid, words: Vec<PageWord>) -> Vec<Vec<BoxTextLine>> { grid.boxes.map { b => box_lines(b.words.filter { w => !is_leader_word(words[w].text) }, words) } }
+
+/// Whether the last word of a line ends what its cell says, as "; or" and "173.130." do.
+priv fn ends_entry(line: BoxTextLine, words: Vec<PageWord>) -> bool {
+    let last = words[line.words[line.words.len() - 1]].text.clone()
+    if (last == "or" || last == "and" || last == "or." || last == "and.") && line.words.len() > 1 { return words[line.words[line.words.len() - 2]].text.ends_with(";") }
+    last.ends_with(".") || last.ends_with(";")
+}
+
+/// The heights where a drawn row ends one entry and starts the next: there one ends in all of its cells with more text, two or more,
+/// and below it each has one line to the next such height.
+priv fn entry_breaks(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let rows: Vec<Vec<u64>> = Vec.from_fn(grid.ys.len()) { _ => [] }
+    for b in 0..grid.boxes.len() { if grid.boxes[b].bottom == grid.boxes[b].top + 1 && lines[b].len() > 1 { rows[grid.boxes[b].top].push(b) } }
+    for row in rows {
+        if row.len() < 2 { continue }
+        // from below, a line of every cell at a time
+        let most = row.fold(lines[row[0]].len()) { n, b => std.num.min(n, lines[b].len()) }
+        for k in 1..most {
+            let at = row.map { b => lines[b][lines[b].len() - k].top }
+            let above = row.map { b => lines[b][lines[b].len() - k - 1].bottom }
+            let (top, bottom) = (at.fold(std.f32.INFINITY) { m, y => m.min(y) }, above.fold(-std.f32.INFINITY) { m, y => m.max(y) })
+            if at.any({ y => y - top > 2.0 }) || !(row.all { b => ends_entry(lines[b][lines[b].len() - k - 1], words) }) { break }
+            out.push((top + bottom) / 2.0)
+        }
+    }
+    out
+}
+
+/// The spaces that part a drawn column in two, with no line between: its first row has a name on both sides,
+/// and two others have text on each.
+priv fn open_spaces(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> Vec<(u64, f32)> {
+    let out: Vec<(u64, f32)> = []
+    for c in 0..grid.xs.len() - 1 {
+        let own: Vec<u64> = (Vec.from_fn(grid.boxes.len()) { b => b }).filter { b => grid.boxes[b].left == c && grid.boxes[b].right == c + 1 && !lines[b].is_empty() }
+        if own.len() < 4 || grid.boxes[own[0]].top != 0 { continue }
+        let all: Vec<u64> = []
+        for b in own { for l in lines[b] { all.append_cloned(l.words) } }
+        all.sort_by { a, b => total_cmp(words[a].x, words[b].x) }
+        let end = words[all[0]].right
+        for w in all {
+            let (start, high) = (words[w].x, words[w].bottom - words[w].top)
+            if start - end >= 0.7 * high {
+                let x = (start + end) / 2.0
+                let names: view Vec<u64> = lines[own[0]][0].words
+                let on_left = own.count { b => b != own[0] && lines[b].any { l => l.words.any { w => words[w].x < x } } }
+                let on_right = own.count { b => b != own[0] && lines[b].any { l => l.words.any { w => words[w].x > x } } }
+                if (names.any { w => words[w].x < x }) && (names.any { w => words[w].x > x }) && on_left >= 2 && on_right >= 2 { out.push((c, x)) }
+            }
+            end = end.max(words[w].right)
+        }
+    }
+    out
+}
+
+/// The lines down that are missing between columns of numbers, at `.0` in the boxes `.1`: as many numbers as names stand in four rows or more,
+/// and any other row has one text in the middle of all.
+priv fn lines_between_numbers(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> Vec<(f32, Vec<u64>)> {
+    let out: Vec<(f32, Vec<u64>)> = []
+    for c in 0..grid.xs.len() - 1 {
+        let own: Vec<u64> = (Vec.from_fn(grid.boxes.len()) { b => b }).filter { b => grid.boxes[b].left == c && grid.boxes[b].right == c + 1 && !lines[b].is_empty() }
+        if own.len() < 5 || grid.boxes[own[0]].top != 0 || lines[own[0]].len() != 1 { continue }
+        let name: view BoxTextLine = lines[own[0]][0]
+        let n = name.words.len()
+        if n < 2 { continue }
+        let (full, rest) = (own.filter { b => is_row_of_numbers(b, own[0], n, lines, words) }, own.filter { b => !is_row_of_numbers(b, own[0], n, lines, words) })
+        if full.len() < 5 || rest.is_empty() { continue }
+        let middle = (grid.xs[c] + grid.xs[c + 1]) / 2.0
+        let is_one = rest.all { b =>
+            let (from, to) = grid.boxes[b].words.fold((std.f32.INFINITY, -std.f32.INFINITY)) { m, w => (m.0.min(words[w].x), m.1.max(words[w].right)) }
+            let has_parts = lines[b].any { l => line_has_parts(l, words) }
+            !has_parts && ((from + to) / 2.0 - middle).abs() < 0.1 * (grid.xs[c + 1] - grid.xs[c])
+        }
+        if !is_one { continue }
+        let between: Vec<(f32, Vec<u64>)> = []
+        for k in 1..n {
+            let (from, to) = full.fold((-std.f32.INFINITY, std.f32.INFINITY)) { m, b => (m.0.max(words[lines[b][0].words[k - 1]].right), m.1.min(words[lines[b][0].words[k]].x)) }
+            if to - from >= LEAST_COLUMN_SPACE * (name.bottom - name.top) { between.push(((from + to) / 2.0, full.clone())) }
+        }
+        if between.len() + 1 == n { out.append_move(between) }
+    }
+    out
+}
+
+priv fn line_has_parts(l: BoxTextLine, words: Vec<PageWord>) -> bool {
+    for k in 1..l.words.len() { if words[l.words[k]].x - words[l.words[k - 1]].right > 0.7 * (l.bottom - l.top) { return true } }
+    false
+}
+
+priv fn is_row_of_numbers(b: u64, name: u64, n: u64, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool { lines[b].len() == 1 && lines[b][0].words.len() == n && (b == name || lines[b][0].words.all { w => has_digit(words[w].text) }) }
+
+/// Whether a column under one name has two in its next row, such as "CACC  ASR", with a clear space from there down.
+priv fn has_packed_names(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool {
+    for c in 0..grid.xs.len() - 1 {
+        let own: Vec<u64> = (Vec.from_fn(grid.boxes.len()) { b => b }).filter { b => grid.boxes[b].left == c && grid.boxes[b].right == c + 1 && grid.boxes[b].top > 0 && !lines[b].is_empty() }
+        if own.len() < 3 || grid.boxes[own[0]].top != 1 || lines[own[0]].len() != 1 || (lines[own[0]][0].words.any { w => has_digit(words[w].text) }) { continue }
+        let names: view Vec<u64> = lines[own[0]][0].words
+        for k in 1..names.len() {
+            let (a, b) = (words[names[k - 1]].right, words[names[k]].x)
+            if b - a < 0.7 * (words[names[k]].bottom - words[names[k]].top) { continue }
+            let x = (a + b) / 2.0
+            let is_clear = own.all { n => lines[n].len() == 1 && (lines[n][0].words.any { w => words[w].right < x }) && (lines[n][0].words.any { w => words[w].x > x }) && lines[n][0].words.all { w => words[w].right < x || words[w].x > x } }
+            if is_clear { return true }
+        }
+    }
+    false
+}
+
+/// Where the columns start that lines are drawn over while the ones left of them go on, as labels there stand once for several rows.
+/// Three such lines or more start at the same line down below the names of the columns, and below most of them and in most rows the first column is empty. Labels with
+/// an empty row between them, and no line over all columns, are several.
+priv fn rows_start(f: SteppedFrame, rules: Vec<Rule>, edges: Vec<f32>, words: Vec<PageWord>) -> f32 {
+    let first = edges.fold(f.right) { m, x => if x > f.left + 2.0 { m.min(x) } else { m } }
+    let labels = words.filter { w => (w.x + w.right) / 2.0 > f.left && (w.x + w.right) / 2.0 < first && w.bottom > f.top && w.top < f.bottom }
+    let ends = rules.map { h => h.at }
+    ends.append_copy(f.breaks)
+    ends.push(f.bottom)
+    if (ends.len() + edges.len()) * (labels.len() + ends.len()) > MOST_GRID_CROSSINGS { return f.left }
+    // the heights below which there is no label up to the next end of a row
+    let heights = ends.clone()
+    let empty = heights.filter { from =>
+        let end = ends.fold(f.bottom) { m, y => if y > from + 2.0 { m.min(y) } else { m } }
+        !(labels.any { w => (w.top + w.bottom) / 2.0 > from && (w.top + w.bottom) / 2.0 < end })
+    }
+    let rows = f.breaks.count { y => empty.any { e => e == y } }
+    if rows * 2 < f.breaks.len() { return f.left }
+    let wide = rules.filter { h => h.from < f.left + 3.0 && h.to > f.right - 3.0 }
+    // the last label, and whether an empty row followed it
+    let (has_label, was_left) = (false, false)
+    ends.sort_by { a, b => total_cmp(a, b) }
+    for y in ends {
+        if (wide.any { h => (h.at - y).abs() < GRID_EDGE_PT }) {
+            has_label = false
+            was_left = false
+        }
+        if (empty.any { e => (e - y).abs() < 2.0 }) { was_left = has_label } else {
+            if was_left { return f.left }
+            has_label = true
+        }
+    }
+    let names = rules.fold(f.bottom) { m, h => if h.at > f.top + 2.0 && h.from < f.left + 3.0 && h.to > f.right - 3.0 { m.min(h.at) } else { m } }
+    let out = f.left
+    for x in edges {
+        if x < first - 1.0 || x > f.right - 5.0 { continue }
+        let own = rules.filter { h => h.at > names && (h.from - x).abs() < 2.0 && h.to > f.right - 3.0 }
+        if own.len() > 2 && (own.count { h => empty.any { e => e == h.at } }) * 2 >= own.len() && (out == f.left || x < out) { out = x }
+    }
+    out
+}
+
+/// Whether the grid is a code listing with a colored strip behind the numbers of its lines: those count up from the first row on.
+priv fn is_numbered_code(grid: ClosedGrid, words: Vec<PageWord>) -> bool {
+    let rows = grid.ys.len() - 1
+    if grid.xs.len() != 3 || rows < 4 || grid.boxes.len() != 2 * rows { return false }
+    let (last, code): (Option<u64>, u64) = (.None, 0)
+    for r in 0..rows {
+        let .Some(label) = grid.boxes.find { b => b.top == r && b.left == 0 } else { return false }
+        if label.words.len() != 1 { return false }
+        let count: Option<u64> = try std.num.parse_u64(words[label.words[0]].text)
+        let .Some(n) = count else { return false }
+        if last is .Some(k) && (n == 0 || n - 1 != k) { return false }
+        last = .Some(n)
+        if grid.boxes.any({ b => b.top == r && b.left == 1 && b.words.any { w => to_chars(words[w].text).any { c => is_code_sign(c) } } }) { code += 1 }
+    }
+    code * 2 >= rows
+}
+
+/// The tables with lines down that break after every row.
+pub fn stepped_tables(across: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> Vec<NumberTable> {
+    let hs = stepped_across(across, down)
+    let out: Vec<NumberTable> = []
+    for f in stepped_frames(hs, down, words) {
+        let pieces = down.filter { v => v.at > f.left + 5.0 && v.at < f.right - 5.0 && v.from > f.top - 2.0 && v.to < f.bottom + 2.0 }
+        // a line across ends where others go down, and one under a word doesn't
+        let edges: Vec<f32> = [f.left, f.right]
+        for v in pieces { if !(edges.any { x => (x - v.at).abs() < 1.0 }) { edges.push(v.at) } }
+        let rules = hs.filter { h => h.at > f.top - 2.0 && h.at < f.bottom + 2.0 && h.from > f.left - 2.0 && h.to < f.right + 2.0 && (edges.any { x => (x - h.from).abs() < 3.0 }) && edges.any { x => (x - h.to).abs() < 3.0 } }
+        let wide = rules.filter { h => h.from < f.left + 3.0 && h.to > f.right - 3.0 }.map { h => h.at }
+        let start = rows_start(f, rules, edges, words)
+        for y in f.breaks { if start == f.left || !(rules.any { h => (h.at - y).abs() < GRID_EDGE_PT && h.from < start + 2.0 && h.to > f.right - 3.0 }) { rules.push(Rule { at: y, from: start, to: f.right }) } }
+        for y in [f.top, f.bottom] { if !(rules.any { h => (h.at - y).abs() < GRID_EDGE_PT && h.from < f.left + 3.0 && h.to > f.right - 3.0 }) { rules.push(Rule { at: y, from: f.left, to: f.right }) } }
+        for g in f.gaps {
+            let beside = pieces.filter { v => (v.to - g.0).abs() < 1.0 || (v.from - g.1).abs() < 1.0 }
+            for v in beside { pieces.push(Rule { at: v.at, from: g.0, to: g.1 }) }
+        }
+        let lines = joined_rules(pieces, GRID_BREAK_PT)
+        for x in [f.left, f.right] { lines.push(Rule { at: x, from: f.top, to: f.bottom }) }
+        rules.sort_by { a, b => total_cmp(a.at, b.at) }
+        lines.sort_by { a, b => total_cmp(a.at, b.at) }
+        let group = RuleGroup { hs: rules.clone(), vs: lines.clone() }
+        let .Some(found) = (if f.is_ruled { titled_grid(group, words) } else { closed_grid(group, words) }) else { continue }
+        let grid = with_titles_first(found)
+        let texts = lines_in_cells(grid, words)
+        let (more, spaces): (Vec<f32>, Vec<(u64, f32)>) = (entry_breaks(grid, texts, words), open_spaces(grid, texts, words))
+        if is_numbered_code(grid, words) { continue }
+        let between = lines_between_numbers(grid, texts, words)
+        // those go around what stands over all of its columns
+        spaces.retain { s => !(between.any { t => t.0 > grid.xs[s.0] && t.0 < grid.xs[s.0 + 1] }) }
+        if !f.is_ruled && (!more.is_empty() || !spaces.is_empty() || !between.is_empty()) {
+            for y in more { rules.push(Rule { at: y, from: f.left, to: f.right }) }
+            rules.sort_by { a, b => total_cmp(a.at, b.at) }
+            for s in spaces {
+                // in the same rows as the line beside that column
+                let edge = if s.0 > 0 { grid.xs[s.0] } else { grid.xs[1] }
+                let beside = lines.filter { v => (v.at - edge).abs() < 1.0 }
+                for v in beside { lines.push(Rule { at: s.1, from: v.from, to: v.to }) }
+            }
+            for t in between { for b in t.1 { lines.push(Rule { at: t.0, from: grid.ys[grid.boxes[b].top], to: grid.ys[grid.boxes[b].bottom] }) } }
+            lines.sort_by { a, b => total_cmp(a.at, b.at) }
+            if closed_grid(RuleGroup { hs: rules, vs: lines }, words) is .Some(parted) {
+                grid = with_titles_first(parted)
+                texts = lines_in_cells(grid, words)
+            }
+        }
+        if (texts.any { l => l.len() > MOST_CELL_LINES }) || !has_names(grid, texts) || has_matrices(texts, words) || has_packed_names(grid, texts, words) || !has_rows_of_cells(grid, if f.is_ruled { 2 } else { 3 }) || has_rows_of_lines(grid, texts, wide) || has_running_text(grid, texts, words) || has_hidden_columns(grid, without_titles(grid, texts, words), words) || has_stacked_rows(grid, texts, words) || breaks_by_line(grid, texts, words) || (f.is_ruled && has_packed_row(grid, texts, words)) { continue }
+        let table = grid_table(grid, texts, words)
+        for b in grid.boxes { for w in b.words { if is_leader_word(words[w].text) { table.words.push(w) } } }
+        out.push(table)
+    }
+    apart(out)
+}
