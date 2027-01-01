@@ -51,6 +51,7 @@ fn smaller_copy(image: OcrPixels, step: u32) -> OcrPixels {
 }
 
 /// A part of a picture, from its first row and column up to the last ones, which aren't in it.
+@derive(Copy)
 struct PicturePart { left: u64, top: u64, right: u64, bottom: u64 }
 
 /// The part of a page, a few lines high, in which most letters were read, if that is less than half of the page.

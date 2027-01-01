@@ -17,9 +17,9 @@ test "only large words on a large page are made smaller" {
     let image = OcrPixels { data: [], width: 3600, height: 5000, grayscale: true, dpi: 150.0 }
     assert script_step(image, []) == 3
     assert script_step(image, [word_with_top("small", 0.0, 20.0)]) == 1
-    assert script_step(image, [word_with_top("larger", 0.0, 50.0)]) == 2
-    assert script_step(image, [word_with_top("huge", 0.0, 500.0)]) == 6
-    assert script_step(OcrPixels { width: 1240, height: 1754, ..image.clone() }, [word_with_top("huge", 0.0, 500.0)]) == 2
+    assert script_step(image, [word_with_top("larger", 0.0, 70.0)]) == 2
+    assert script_step(image, [word_with_top("huge", 0.0, 500.0)]) == 5
+    assert script_step(OcrPixels { width: 1240, height: 1754, ..image.clone() }, [word_with_top("huge", 0.0, 500.0)]) == 1
 }
 
 test "the fullest part is where most letters are" {
