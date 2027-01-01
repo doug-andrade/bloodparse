@@ -53,7 +53,7 @@ def run(program, pdf, case):
     more = re.sub(r"MODEL:(\w+)", lambda m: str(models[m[1]]), more)
     server = StandIn()
     try:
-        p = subprocess.run([program, "parse", pdf, "-q", "--ocr-server-url", server.url(path), *more.split()],
+        p = subprocess.run([program, "parse", pdf, "-q", "--ocr-server-url", server.url(path), *more.split(), *(["--old-paragraphs"] if program == ROOT / "bp" else [])],
                            capture_output=True, env=env, timeout=120)
         log = server.take_log()
     finally:

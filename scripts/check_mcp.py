@@ -425,7 +425,7 @@ def check_folder_search(folder):
     (docs / "way_out.pdf").symlink_to(folder / "a.pdf")
     server = Server(docs)
     said = server.text("search_folder", query="SAYS")
-    assert said.startswith("Found in 2 of the 7 documents:\n\na.pdf: 5 places, 95 times in all\n- page 1: Page 1 says line 1") and said.count("\n- page ") == 3, said
+    assert said.startswith("Found in 2 of the 7 documents:\n\na.pdf: 10 places, 95 times in all\n- page 1: Page 1 says line 1") and said.count("\n- page ") == 3, said
     assert "\n\nin/b.csv: 1 place\n- start " in said and "| Pear says 2* | 3 |" in said, said
     assert "not searched. To search them, use search_document on each of: mixed.pdf (2 pages); photo.png; scan.pdf (3 pages)." in said, said
     assert "couldn't be read: broken.pdf (" in said and "in/side/c.xlsx: 1 hidden sheet was left out, and this server can't show them." in said, said
@@ -456,7 +456,7 @@ def check_folder_search(folder):
         (folder / "odd" / f"photo{i}.png").write_bytes(noise_png(20, 20))
     odd = Server(folder / "odd")
     said = odd.text("search_folder", query="Page 3 says line 1 ")
-    assert "last.pdf: 1 place, 11 times in all\n- page 3: " in said and "middle.pdf: 1 place, 11 times in all\n- page 3: " in said, said
+    assert "last.pdf: 2 places, 11 times in all\n- page 3: " in said and "middle.pdf: 2 places, 11 times in all\n- page 3: " in said, said
     assert "last.pdf: page 1: " in said and "middle.pdf: page 2: " in said, said
     named, start = [], 0
     while start is not None:

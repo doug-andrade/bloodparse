@@ -52,6 +52,8 @@ export interface LiteParseConfig {
   keepClippedText?: boolean | undefined;
   /** Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this. Default false. */
   oldTables?: boolean | undefined;
+  /** Cut text into paragraphs, titles and lists with LiteParse's rules, as before 0.3.0. Default false. */
+  oldParagraphs?: boolean | undefined;
   /** Turn typographic quotes and dashes into ASCII. Default true. */
   normalizePunctuation?: boolean | undefined;
   extractAnnotations?: boolean | undefined;

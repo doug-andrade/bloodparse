@@ -1,0 +1,57 @@
+/// Tests of what is measured about lines, for where paragraphs end.
+namespace bloodparse;
+
+priv fn kind_of(text: str) -> u64 { mark_kind(to_chars(text)) }
+
+priv fn shape_of(text: str) -> LineShape { line_shape(plain_line(text, 72.0, 100.0, 10.0, 10.0)) }
+
+test "the kinds of markers" {
+    assert kind_of("• a") == 1 && kind_of("\u{F0B7} a") == 1 && kind_of("\u{83} a") == 1
+    assert kind_of("1. a") == 2 && kind_of("(12) a") == 2 && kind_of("7) a") == 2
+    assert kind_of("a) b") == 3 && kind_of("(iv) b") == 3 && kind_of("XII. b") == 3
+    assert kind_of("17 a") == 4 && kind_of("1.2 a") == 5 && kind_of("3.4.1. a") == 5
+    for text in ["", "a", "Mr. Smith", "(see above) a", "2021 was", "1,200 a", "1.5% a"] { assert kind_of(text) == 0 }
+}
+
+test "the marker after another" {
+    for (a, b) in [("1. a", "2. b"), ("(a) a", "(b) b"), ("i) a", "ii) b"), ("(iv) a", "(v) b"), ("3.9 a", "3.10 b"), ("• a", "• b")] { assert is_next_marker(shape_of(a), shape_of(b)) }
+    for (a, b) in [("1. a", "3. b"), ("1. a", "2) b"), ("(a) a", "b) b"), ("• a", "- b"), ("3.9 a", "4 b"), ("a", "b")] { assert !is_next_marker(shape_of(a), shape_of(b)) || shape_of(a).mark == 0 }
+}
+
+test "how lines start and end" {
+    for (text, end) in [("com-", 0u64), ("so,", 1), ("the", 2), ("in 12", 3), ("12 %", 4), ("first;", 5), ("these:", 6), ("the end.", 7), ("終わり。", 7)] { assert shape_of(text).end == end }
+    for (text, start) in [("the", 0u64), ("終", 1), ("(the", 2), ("12", 3), ("The", 4)] { assert shape_of(text).start == start }
+    assert shape_of("Name: ______").has_leaders && shape_of("Name ..... 3").has_leaders && !shape_of("and so on...").has_leaders
+}
+
+test "every pair of lines has all facts, also the first and last, and in text from right to left" {
+    for text in ["The first line of a text", "السطر الأول من النص", "文章の最初の行です"] {
+        let lines = [plain_line(text, 72.0, 100.0, 10.0, 10.0), plain_line(text, 72.0, 112.0, 10.0, 10.0), plain_line(text, 72.0, 124.0, 10.0, 10.0)].to_vec()
+        let shapes = shapes_of(lines, [0, 1, 2], 612.0)
+        for k in 1..3 {
+            let facts = end_facts(shapes, lines, [0, 1, 2], k)
+            assert facts.len() == END_FACTS
+            assert facts.all { f => f == f && f.abs() < 1000.0 }
+        }
+    }
+}
+
+test "a font whose size is off is measured by its line" {
+    let line = plain_line("The size of this font says 1", 72.0, 100.0, 10.0, 100.0)
+    assert line_shape(line).size == 10.0 && line_shape(line).print == 100.0
+}
+
+test "every part has all facts of titles" {
+    let lines = [plain_line("A title", 72.0, 100.0, 20.0, 20.0), plain_line("and its text", 72.0, 130.0, 10.0, 10.0)].to_vec()
+    let parts = [TextPart { lines: [0], shapes: [line_shape(lines[0])], level: .None }, TextPart { lines: [1], shapes: [line_shape(lines[1])], level: .None }].to_vec()
+    let facts = title_facts(lines, parts, page_styles(lines, 0.0, 792.0), page_of(lines.clone()))
+    assert facts.len() == 2 && (facts.all { f => f.len() == TITLE_FACTS && (f.all { x => x == x }) })
+    // the text has more letters, so its size is that of the page
+    assert facts[0][0] == 2.0 && facts[1][0] == 1.0
+}
+
+test "no tree looks for a fact that there is none of, or goes round" {
+    for n in END_NODES { assert n.0.to_u64() < END_FACTS }
+    for n in TITLE_NODES { assert n.0.to_u64() < TITLE_FACTS }
+    for i in 0..END_NODES.len() { assert (END_NODES[i].2 < 0 || END_NODES[i].2.to_u64() > i) && (END_NODES[i].3 < 0 || END_NODES[i].3.to_u64() > i) }
+}

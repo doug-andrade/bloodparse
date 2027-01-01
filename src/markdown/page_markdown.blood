@@ -53,6 +53,8 @@ priv fn apply_page_layout(mut page: ParsedPage, rules: DocumentRules, outline: V
         outline: outline.filter { o => o.page_index >= 0 && o.page_index.to_u64() + 1 == page.page_number }
         image_mode: config.image_mode
         old_tables: config.old_tables
+        old_paragraphs: config.old_paragraphs
+        body: rules.body
     }
     // finding the blocks takes the lines, which others may still read
     let kept = if config.pages_unused && !config.extract_blocks { [] } else { page.projected_lines.clone() }
@@ -105,7 +107,7 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     let merged = repair_tables(part_side_tables(mend_tables(merge_spanned_tables(split, page.text_items), page.text_items), page), page.text_items)
     if (merged.any { b => b.block is .Table { .. } }) {
         let settled = settled_words(words, foot)
-        merged = read_tables_whole(with_headings(merged, page, settled.clone()), page, settled, options.old_tables)
+        merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
     }
     .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
 }

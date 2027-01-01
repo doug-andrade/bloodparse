@@ -16,6 +16,10 @@ pub struct BlockOptions {
     image_mode: ImageMode = .Placeholder
     /// Whether tables are found by LiteParse's ways in place of `leftover_tables`.
     old_tables: bool = false
+    /// Whether text is cut into paragraphs, titles and lists by LiteParse's rules in place of `text_blocks`.
+    old_paragraphs: bool = false
+    /// The size of the document's text, or 0 if it isn't known.
+    body: f32 = 0.0
 }
 
 /// How many cut tables are put together again on one page.
@@ -449,6 +453,8 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         drawn
         // our finders read no turned text
         new_tables: !options.old_tables && !is_turned
+        new_paragraphs: !options.old_paragraphs
+        styles: if options.old_paragraphs { PageStyles {} } else { page_styles(lines, options.body, page.page_height) }
     }
     let learned = place_model_tables(page, lines)
     lines = without_lines(lines, learned.used)
@@ -466,10 +472,11 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         // what is left after that, by the space between columns, on parts of the page that may have any
         let left: Vec<NumberPage> = []
         for k in 0..parts.len() { if open[k] { left.push(parts[k].clone()) } }
+        let all = (if left.is_empty() { [] } else { aligned_tables_of(left) }).filter { t => (!is_toc || has_three_columns(t)) && !is_list_table(t) }
+        give_way(mut found, all)
         let taken: Set<u64> = Set.new()
         for t in found { for w in t.words { taken.insert(w) } }
-        let all = if left.is_empty() { [] } else { aligned_tables_of(left) }
-        let more = all.filter { t => (!is_toc || has_three_columns(t)) && !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) && !is_list_table(t) }
+        let more = all.filter { t => !(t.words.any { w => taken.contains(w) }) && !(found.any { n => is_next_to(t, n) }) }
         found.append_move(more)
         if !found.is_empty() { for part in parts { add_last_rows(mut found, part) } }
         for i in 0..found.len() { take_leaders(mut found[i], parts[0].words, true) }
@@ -556,6 +563,16 @@ priv fn number_tables_of(page: ParsedPage, lines: Vec<ProjectedLine>, parts: Vec
     found.append_move(grids)
     for i in 0..found.len() { take_leaders(mut found[i], parts[0].words) }
     (found, if rules.new_tables { .None } else { .Some(blocks) })
+}
+
+/// Takes out the tables of a few even lines that are only a part of one in `others`, which has more words and touches no other table.
+priv fn give_way(mut found: Vec<NumberTable>, others: Vec<NumberTable>) {
+    if !(found.any { t => t.is_even }) { return }
+    for t in others {
+        let near = found.filter { p => is_next_to(t, p) }
+        if near.is_empty() || !(near.all { p => p.is_even }) || near.fold(0u64, { n, p => n + p.words.len() }) >= t.words.len() { continue }
+        found.retain { p => !is_next_to(t, p) }
+    }
 }
 
 /// Whether two tables stand closer than two lines of text, one above the other.
@@ -676,7 +693,7 @@ priv fn classify_lines(move lines: Vec<ProjectedLine>, page: ParsedPage, rules: 
     for t in of_columns { if !t.placed { blocks.push(t.block.clone()) } }
 
     let out: Vec<PositionedBlock> = []
-    for pb in move stitch_regions(blocks, starts) {
+    for pb in move stitch_regions(blocks, starts, page.text_items, rules.new_paragraphs) {
         if pb.block is .Table { .. } || pb.block is .MergedTable { .. } {
             let block = pb.block.clone()
             pb.block = if has_covered_cells(block) { defer_table_cleanup(block) } else { decorate_table(clean_table(block), page.text_items) }
@@ -687,8 +704,9 @@ priv fn classify_lines(move lines: Vec<ProjectedLine>, page: ParsedPage, rules: 
 }
 
 /// Joins a paragraph at the end of a region with one at the start of the next, when a word or a
-/// sentence goes on there. `starts` says where the blocks of each region start.
-priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>) -> Vec<PositionedBlock> {
+/// sentence goes on there. `starts` says where the blocks of each region start. In our new way (`is_new`) print of
+/// another size isn't joined, such as a caption with the text beside it, and more is than in LiteParse.
+priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>, items: Vec<TextItem>, is_new: bool) -> Vec<PositionedBlock> {
     if starts.len() <= 1 { return blocks }
     let is_start = Vec.filled(blocks.len(), false)
     for k in 1..starts.len() { is_start[starts[k]] = true }
@@ -697,7 +715,13 @@ priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>) -> V
     for pb in move blocks {
         let may_join = is_start[i] && !out.is_empty()
         i += 1
-        if may_join && joined_across(out[out.len() - 1].block, pb.block) is .Some(block) {
+        let joined: Option<Block> = .None
+        if may_join && (!is_new || has_one_size(out[out.len() - 1], pb, items)) {
+            let last: view Block = out[out.len() - 1].block
+            joined = joined_across(last, pb.block)
+            if joined.is_none() && is_new { joined = part_joined_across(last, pb.block, is_line_high(out[out.len() - 1], items)) }
+        }
+        if joined is .Some(block) {
             let last = out.len() - 1
             out[last].block = block.clone()
             absorb(mut out[last], pb)
@@ -706,6 +730,23 @@ priv fn stitch_regions(move blocks: Vec<PositionedBlock>, starts: Vec<u64>) -> V
         out.push(pb)
     }
     out
+}
+
+priv fn is_line_high(b: PositionedBlock, items: Vec<TextItem>) -> bool {
+    b.bbox is .Some(r) && !b.text_item_indices.is_empty() && items.get_view(b.text_item_indices[0]) is .Some(it) && it.height > 0.0 && r.height < 1.6 * it.height
+}
+
+/// Whether the print of `a` and `b` is about as tall, as far as the last three `items` of `a` and the first three of `b`
+/// tell. Three, as one may be a raised number.
+priv fn has_one_size(a: PositionedBlock, b: PositionedBlock, items: Vec<TextItem>) -> bool {
+    let (x, y) = (0.0f32, 0.0f32)
+    for k in 0..std.num.min(3, a.text_item_indices.len()) {
+        if items.get_view(a.text_item_indices[a.text_item_indices.len() - 1 - k]) is .Some(it) { x = x.max(it.height) }
+    }
+    for k in 0..std.num.min(3, b.text_item_indices.len()) {
+        if items.get_view(b.text_item_indices[k]) is .Some(it) { y = y.max(it.height) }
+    }
+    x <= 0.0 || y <= 0.0 || (x < 1.15 * y && y < 1.15 * x)
 }
 
 /// Both paragraphs as one, if `b` goes on with `a`.

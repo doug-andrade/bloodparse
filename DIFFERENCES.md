@@ -1,7 +1,7 @@
 # Where the output differs from LiteParse's on purpose
 
 bloodparse aims to give the output LiteParse 2.26.0 gives, byte for byte, but for the bugs of LiteParse that are fixed
-here, and for tables, the reading order and some letters, which it reads better.
+here, and for paragraphs, titles, lists, tables, the reading order and some letters, which it reads better.
 What isn't ported is in [ROADMAP.md](ROADMAP.md), not here.
 
 ## Fixed
@@ -203,7 +203,11 @@ without, and each reads the page region by region. Those two no longer run first
    refused, and so is a reading that puts two amounts at one height into one cell. The title of a table is cut off. A form to fill in, with names of columns and rows
    and nothing in it, is a table.
    Justified lines, whose spaces are stretched to one width in each line, are no table where words happen to stand below each other. A table between
-   drawn lines that all end with its column of the page doesn't take in a figure beside it.
+   drawn lines that all end with its column of the page doesn't take in a figure beside it. Where a table is close to the text
+   above and below it and both were read as one, its lines are tried alone if they have as many parts each, with wide spaces between them.
+   These few lines give way to a larger table that goes on with them, and columns of text of the page are no such text. Lines that part a word at
+   their end, while the next one goes on with it at the left and below the space between two parts, are running text, so no small table is made of
+   them, and a larger one is cut there.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
 3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.
@@ -221,6 +225,43 @@ functions of both programs are put in order anew. A book of 849 pages in two col
 `turned_headers_tests.blood` and `page_blocks_tests.blood`.
 
 A table of a few rows more than three lines apart, with fewer than five columns, may be read as text now, and so may a small one that made LiteParse's rules join two regions.
+
+## Paragraphs, titles and lists, cut in our own way
+For Markdown and `--extract-blocks`. `--old-paragraphs` (`old_paragraphs`, `oldParagraphs`) brings back LiteParse's way, and a later version will
+drop it. LiteParse goes from line to line with fixed rules, mostly on gaps and sizes, so two paragraphs without a
+gap between them become one. Here:
+
+1. Each line of a region is told apart as the start of something new or not (`text_blocks.blood`). Numbers and letters in sequence,
+   bullets, tags and bookmarks of the file decide alone, and a bookmark also says over how many lines its title goes. For the rest, small decision trees weigh 47 facts
+   (`paragraph_ends.blood`), such as the gap, the indent, the print, and whether the next word would have fit on the line above.
+2. What was cut is then looked at as a whole. Other trees weigh 40 facts (`title_signs.blood`) and say if it is a title, such as its print
+   against that of the page, its length, and what stands around it. A tag or bookmark over a whole paragraph makes no title of it, and
+   neither do letters that OCR was unsure of, such as specks. A bold part that starts with "§" is a title even in the size of the text,
+   but not the head of a page that only names a section, such as "§ 150.506".
+3. A paragraph or an item that goes on in the next column is joined with the rest in more cases, and not if the print is of another size,
+   such as a caption and the text beside it.
+4. A point of a text, such as "(2) The buyer pays", gives no names of columns to a table below it, and two rows of names stay two.
+
+The numbers of the trees were learned from two kinds of pages: 2,700 tagged PDFs from the web, and 5,800 pages of DocLayNet whose
+blocks people marked. `scripts/train_paragraph_ends.py` makes them, and `scripts/score_paragraphs.py` scores. On pages that nothing was tuned on:
+
+| Pages | | LiteParse's way | Here |
+| --- | --- | --- | --- |
+| 426 tagged, of the web | every paragraph cut right | 58 | 229 |
+| | of 5,168 ends, missed / too many | 2,036 / 399 | 427 / 418 |
+| 993 marked by people | every paragraph cut right | 225 | 583 |
+| | of 9,082 ends, missed / too many | 3,234 / 705 | 356 / 834 |
+| | of 1,744 titles, missed / too many | 463 / 164 | 264 / 126 |
+
+Whole pages were judged too, 100 random ones of the web that nobody had looked at, without knowing which output was which: 13 are right in LiteParse's
+way and 37 in this one, and none got worse. 28 have serious faults in both, from tables, scans, charts and the reading order.
+
+The scores of `scripts/accuracy.py` for words, order and tables are the same in both ways, as they don't count paragraphs. Markdown of 60 PDFs from the web, without OCR,
+takes 11% more processor time and 1% more memory.
+
+Not solved: the lines of a title beside other text may be read across both, as the lines are made before. A title in two colours may come apart, and
+each line of an address or a chart's label may be a paragraph.
+The tests are in `text_blocks_tests.blood` and `paragraph_ends_tests.blood`. The checks compare `--old-paragraphs` with LiteParse, and the default with `fixtures/paragraphs`.
 
 ## Reading order, read better
 LiteParse cuts a page in two again and again, at blank space or where many lines start. Where a title, a figure or a table hides

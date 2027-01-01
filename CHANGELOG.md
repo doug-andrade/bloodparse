@@ -18,6 +18,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   does on x86-64. There is no download for it: [CONTRIBUTING.md](CONTRIBUTING.md#set-up) says how to build it
 
 ### Changed
+- Markdown and layout blocks cut text into paragraphs, titles and lists in a new way. Paragraphs without a gap between them no longer run together, and more titles are
+  found, such as those of sections of laws. On pages that it wasn't made with, those with every paragraph cut right went from 58 to 229 of 426 and from 225 to 583 of 993.
+  Markdown of a PDF takes about 11% more processor time for it. `--old-paragraphs`, and `old_paragraphs` or `oldParagraphs` in the packages, brings back the old way.
+  A later version will drop it
 - Scans in other languages are read in their language without being told, page by page. Before, every scan was read as English unless
   `--ocr-language` named another, so a Russian or Japanese one came out as nonsense. The data for a language is downloaded the first time a page needs it,
   3 to 16 MB for most, and without a connection a warning names the language. Such a page takes at least twice as long as before. Clear English scans

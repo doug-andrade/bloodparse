@@ -55,7 +55,7 @@ priv fn runs_on(prev: ProjectedLine, cur: ProjectedLine) -> bool {
 }
 
 /// Characters after which a line is not taken to run on.
-priv fn is_closing(c: u32) -> bool {
+fn is_closing(c: u32) -> bool {
     match c {
         '.' | '!' | '?' | ':' | ';' | '”' | '"' | ')' | ']' | '。' | '』' | '」' => true
         _ => false

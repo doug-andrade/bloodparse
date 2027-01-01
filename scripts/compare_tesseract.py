@@ -21,7 +21,7 @@ CASES = ["--format json", "--format markdown --dpi 200 --num-workers 1", "--form
 
 
 def run(program, pdf, case):
-    p = subprocess.run([program, "parse", pdf, "-q", "--tessdata-path", ROOT / "vendor/tessdata", *case.split()],
+    p = subprocess.run([program, "parse", pdf, "-q", "--tessdata-path", ROOT / "vendor/tessdata", *case.split(), *(["--old-paragraphs"] if program == ROOT / "bp" else [])],
                        capture_output=True, env=env, timeout=600)
     # LiteParse writes the last message as Rust does for debugging
     messages = re.sub(r'^Error: (?:Ocr\("|OCR failed: )(.*?)(?:"\))?$', r"Error: \1", p.stderr.decode(), flags=re.M)

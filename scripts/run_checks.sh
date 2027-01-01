@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 # the longest first, so that none of them is left over at the end
 slow=(compare_ocr compare_ocria compare_table_model compare_tesseract)
 quick=(check_mcp compare_blocks compare_office compare_screenshots compare_jobs compare_ocr_merge compare_pictures compare
-  compare_complexity compare_extras compare_items compare_layout compare_signals compare_text_tables compare_ruled_tables)
+  compare_complexity compare_extras compare_items compare_layout compare_signals compare_text_tables compare_ruled_tables
+  check_pages pages_test)
 checks=()
 for check in "${@:-all}"; do
   case $check in

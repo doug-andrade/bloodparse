@@ -4,6 +4,9 @@ The PDFs in fixtures/pdf come from that repository, and fixtures/expected is its
 Two PDFs in fixtures/shapes (untrusted_math.pdf and untrusted_diagonal.pdf) are altered copies of such PDFs. The other
 folders in fixtures hold LiteParse's output too, mostly for files made up for this project, and
 fixtures/ocr_merge/skewed_invoice_ocr.json is from its tests. scripts/dump_*.rs are written against its code.
+The PDFs in pages are single pages of works of the US government, which are in the public domain: the Code of Federal
+Regulations, the Federal Register, the Congressional Record and a bill (govinfo.gov), forms and publications of the Internal Revenue
+Service (irs.gov), and NIST Special Publication 800-53. pages/facts.txt names each.
 Files ported from LiteParse say so at the top and name the source file. In packages, the descriptions of options and fields
 come from LiteParse too, and so does fixtures/typographic-punctuation.pdf.
 png.blood is ported from LiteParse and from the Rust crates png 0.18.1
@@ -246,5 +249,9 @@ characters from it:
   THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The numbers in src/markdown/paragraph_trees.blood and src/markdown/title_trees.blood were learned, in part, from the pages and
+labels of DocLayNet by IBM Research (https://github.com/DS4SD/DocLayNet), licensed under CDLA-Permissive-1.0. None of its pages,
+texts or labels are here.
 
 Not affiliated with or endorsed by LlamaIndex.

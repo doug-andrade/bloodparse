@@ -62,12 +62,17 @@ const MOST_STRETCHED: f32 = 4.0
 const LEAST_FRAME_LINES: u64 = 3
 /// How many drawn lines beside a table are compared with each other.
 const MOST_NEAR_LINES: u64 = 1000
+/// How many lines with even pieces between running text may be a table, and how wide the space between their pieces is, in heights of the letters.
+const LEAST_EVEN_LINES: u64 = 3
+const LEAST_EVEN_SPACE: f32 = 2.0
+/// How far a larger table that goes on with them stands from these at most.
+const MOST_PART_GAP: f32 = 8.0
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
 /// Lines from the top that may be a table.
 @derive(Copy)
-priv struct LineStretch { from: u64, to: u64, cuts: u64 }
+priv struct LineStretch { from: u64, to: u64, cuts: u64, is_even: bool = false }
 
 /// Whether a line has two parts with a wide space between them.
 priv fn is_parted(l: Vec<TextPiece>, high: f32) -> bool { (Vec.from_fn(l.len()) { k => k }).any { k => k > 0 && l[k].x - l[k - 1].right >= LEFT_WIDE_SPACE * high } }
@@ -157,6 +162,75 @@ priv fn stand_apart(lines: Vec<Vec<TextPiece>>, s: LineStretch, x: f32, high: f3
         if (p.right - left_end).abs() < 0.3 * high { left += 1 } else if (p.right - right_end).abs() < 0.3 * high { right += 1 }
     } } }
     4 * left > n && 4 * right > n
+}
+
+/// The lines between those of running text that have as many pieces as the next, with a wide space between any two, one below the other.
+priv fn even_lines(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: LineStretch, high: f32) -> Vec<LineStretch> {
+    let out: Vec<LineStretch> = []
+    if s.cuts >= LEFT_MOST_CUTS { return out }
+    let box = box_of_lines(lines, s.from, s.to)
+    let wide = box.right - box.left
+    let from = s.from
+    while from < s.to {
+        // where each space starts and ends, as far as it goes through all lines so far
+        let spaces = Vec.from_fn(lines[from].len() - 1) { k => (lines[from][k].right, lines[from][k + 1].x) }
+        let to = from + 1
+        while to < s.to && lines[to].len() == lines[from].len() {
+            let next = Vec.from_fn(spaces.len()) { k => (spaces[k].0.max(lines[to][k].right), spaces[k].1.min(lines[to][k + 1].x)) }
+            if (next.any { g => g.1 - g.0 < LEAST_EVEN_SPACE * high }) { break }
+            spaces = next
+            to += 1
+        }
+        if to - from >= LEAST_EVEN_LINES && to - from < s.to - s.from && !spaces.is_empty() && !(spaces.any { g => g.1 - g.0 < LEAST_EVEN_SPACE * high }) {
+            if follows_text(words, lines, s, from, true, spaces, wide, high) && follows_text(words, lines, s, to, false, spaces, wide, high) { out.push(LineStretch { from, to, cuts: LEFT_MOST_CUTS, is_even: true }) }
+        }
+        from = to
+    }
+    out.reverse()
+    out
+}
+
+/// The tables without those of a few even lines that go on in a larger one close by: a later step reads what stands between with it.
+priv fn without_first_rows(found: Vec<NumberTable>, high: f32) -> Vec<NumberTable> {
+    let out: Vec<NumberTable> = []
+    for t in found { if !t.is_even || !(found.any { o => goes_on_in(t, o, high) }) { out.push(t.clone()) } }
+    out
+}
+
+/// Whether the larger table `o` has as many columns as `t` and starts or ends close to it.
+priv fn goes_on_in(t: NumberTable, o: NumberTable, high: f32) -> bool {
+    if o.is_even || o.words.len() <= t.words.len() || width_of_table(o.block.block) != width_of_table(t.block.block) { return false }
+    let (.Some(a), .Some(b)) = (t.block.bbox, o.block.bbox) else { return false }
+    a.x < b.x + b.width && b.x < a.x + a.width && b.y - a.y - a.height < MOST_PART_GAP * high && a.y - b.y - b.height < MOST_PART_GAP * high
+}
+
+/// Whether running text, at most `wide`, stands above line `at`, or below if not `above`, or the lines `s` end there. It goes over the spaces
+/// between the pieces of the lines there, and has none of its own at one of them, as columns of text have. The last line of a paragraph may be short.
+priv fn follows_text(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: LineStretch, at: u64, above: bool, spaces: Vec<(f32, f32)>, wide: f32, high: f32) -> bool {
+    if at == (if above { s.from } else { s.to }) { return true }
+    for n in 0..3u64 {
+        if (if above { at < s.from + n + 1 } else { at + n >= s.to }) { return false }
+        let own = if above { at - n - 1 } else { at + n }
+        let l: view Vec<TextPiece> = lines[own]
+        for k in 1..l.len() {
+            let (a, b) = (l[k - 1].right, l[k].x)
+            if b - a >= LEAST_EVEN_SPACE * high { return false }
+            if b - a < LEFT_WIDE_SPACE * high || !(spaces.any { g => g.0 < b && g.1 > a }) { continue }
+            // the next line has it too
+            if (if above { own == 0 } else { own + 1 == lines.len() }) { return false }
+            let next: view Vec<TextPiece> = lines[if above { own - 1 } else { own + 1 }]
+            if (Vec.from_fn(next.len()) { c => c }).any({ c => c > 0 && next[c].x.min(b) - next[c - 1].right.max(a) >= 0.5 * high }) { return false }
+        }
+        let (all, plain) = (0u64, 0u64)
+        for p in l { for w in p.words {
+            all += 1
+            if !has_digit(words[w].text) && words[w].text.len() > 1 { plain += 1 }
+        } }
+        let (x, right) = (l[0].x, l[l.len() - 1].right)
+        // text on one side of the spaces is a cell
+        if x < spaces[0].0 && right > spaces[spaces.len() - 1].1 && right - x > 0.8 * wide && all > 4 && 2 * plain > all { return true }
+    }
+    false
 }
 
 /// Whether drawn lines, equally long, frame a table in one column of a page, and what else was read stands beside it in the other.
@@ -264,6 +338,27 @@ priv fn starts_with_number(text: str) -> bool {
     words.len() > 1 && has_digit(words[0]) && !(to_chars(words[0]).any { c => is_alphabetic(c) }) && to_chars(words[1]).any { c => is_alphabetic(c) }
 }
 
+/// Whether most rows of a column start with a number.
+priv fn starts_with_numbers(rows: Vec<Vec<Cell>>, c: u64) -> bool { (rows.count { row => starts_with_number(row[c].text) }) * 10 > rows.len() * 6 }
+
+/// Whether a table of two columns of numbers, each followed by the same sign, has a row of a few words in one cell: running text.
+priv fn holds_text_between(rows: Vec<Vec<Cell>>) -> bool {
+    starts_with_numbers(rows, 1) && repeats_unit(rows, 1) && rows.any { row => is_blank(row[1].text) && text_words(row[0].text) > 3 }
+}
+
+/// Whether the numbers of a column are mostly followed by the same few words, such as "N" in the latitude 40°32'20" N.
+priv fn repeats_unit(rows: Vec<Vec<Cell>>, c: u64) -> bool {
+    let all: Vec<str> = []
+    for row in rows { if starts_with_number(row[c].text) {
+        let words = words_of(row[c].text)
+        all.push(std.text.join(words.slice(1, words.len()), " "))
+    } }
+    let n = all.len()
+    all.sort()
+    all.dedup()
+    all.len() * 2 <= n
+}
+
 /// Whether rows are something else than a table: authors beside each other, the ")" beside the names in old contracts, a list with its
 /// marks or numbers, references, or the same line again and again.
 pub fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 = 0) -> bool {
@@ -293,7 +388,7 @@ pub fn is_other_text(rows: Vec<Vec<Cell>>, columns: u64, cost: f32, lines: u64 =
     if columns == 4 && has_marks(rows, 0) && has_marks(rows, 2) { return true }
     if columns > 2 { return is_wide_list(rows, columns) }
     // two lists beside each other, such as programmes with the time before each entry
-    if rows.len() > 2 && (all.all { c => (rows.count { row => starts_with_number(row[c].text) }) * 10 > rows.len() * 6 }) { return true }
+    if rows.len() > 2 && (all.all { c => starts_with_numbers(rows, c) && !repeats_unit(rows, c) }) { return true }
     // the same entries in both, as in the programmes of two days
     if (rows.count { row => row[0].text == row[1].text && words_of(row[0].text).len() > 1 }) * 3 > rows.len() { return true }
     // names with what they stand for, as in a form. With names on both sides, two parties sign beside each other
@@ -358,6 +453,34 @@ pub fn is_list_table(t: NumberTable) -> bool {
     let .Table { header, rows } = t.block.block else { return false }
     let all = table_rows(header.clone(), rows.clone())
     !all.is_empty() && all[0].len() == 2 && is_marked_list(all)
+}
+
+/// The first of the lines `s` that parts a word at its end while the next one goes on with it further left and below the space before
+/// another piece: running text. In a table the rest stands below the cell it belongs to. With `at_edge` only where the line ends with the
+/// widest of them and no other stands between, which tells it in a large table too.
+priv fn line_with_parted_word(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: LineStretch, high: f32, at_edge: bool) -> Option<u64> {
+    let right = -std.f32.INFINITY
+    for l in lines.view_of()[s.from..s.to] { right = right.max(l[l.len() - 1].right) }
+    for k in s.from..s.to {
+        let own: view Vec<TextPiece> = lines[k]
+        let last: view TextPiece = own[own.len() - 1]
+        if own.len() < 2 || (at_edge && last.right < right - high) { continue }
+        let chars = to_chars(words[last.words[last.words.len() - 1]].text)
+        if chars.len() < 3 || chars[chars.len() - 1] != '-' || !is_alphabetic(chars[chars.len() - 2]) { continue }
+        // where the lines start that stand above or below this one, as lines of another column of the page may stand between
+        let x = own[0].x
+        for l in lines.view_of()[s.from..s.to] { if l[0].x < last.right && l[l.len() - 1].right > own[0].x { x = x.min(l[0].x) } }
+        for n in k + 1..std.num.min(k + (if at_edge { 2 } else { 4 }), lines.len()) {
+            let next: view Vec<TextPiece> = lines[n]
+            if next[0].mid - own[0].mid > CLOSE_LINES * high { break }
+            if next[0].x > last.right || next[next.len() - 1].right < own[0].x { continue }
+            // the cell goes on below itself
+            if (next.view_of()[1..].any { p => (p.x - last.x).abs() < 0.3 * high }) { break }
+            if next[0].x <= x + 2.0 * high && starts_lowercase(words[next[0].words[0]].text) && (next.any { p => own.view_of()[1..].any { o => p.x < o.x - 0.5 * high && p.right > o.x + high } }) { return .Some(k) }
+            break
+        }
+    }
+    .None
 }
 
 /// Whether the columns are running text beside each other. There many cells end with a line as long as any and without a full stop,
@@ -759,7 +882,6 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
     }
     left.reverse()
     let out: Vec<NumberTable> = []
-    let small: Vec<bool> = []
     let has_text_columns = false
     while !left.is_empty() {
         let s = left[left.len() - 1]
@@ -769,6 +891,8 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         if s.to < s.from + 2 || (!known.is_empty() && !has_more_beside(lines, s.from, s.to, known)) { continue }
         if gutter is .Some(x) && stand_apart(lines, s, x, high) { continue }
         if is_long_lines(lines, s, high) || runs_in_columns(page.words, lines, s, high) {
+            // even lines alone tell nothing about the page
+            if s.is_even { continue }
             has_text_columns = true
             // few lines may also have a table
             if s.to - s.from < 2 * LEAST_RUNNING_LINES { is_open = true }
@@ -786,7 +910,10 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             read = read_whole(mut state, box_of_lines(lines, s.from, s.to), 2, most_cost.min(LEFT_MOST_COST), 1.25 * LEFT_LINE_COST)
             state.has_full_lines = false
         }
-        let .Some(r) = read else { continue }
+        let .Some(r) = read else {
+            if least_columns == 2 { left.append_move(even_lines(page.words, lines, s, high)) }
+            continue
+        }
         // the halves are read alone later
         if gutter is .Some(x) && is_ruled_beside(state, r, x, high) { continue }
         if row_across(state, r) is .Some(k) && s.cuts < LEFT_MOST_CUTS {
@@ -819,19 +946,38 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         if r.cost > most_cost * r.lines.to_f32() { continue }
         let .Some(t) = table_of_reading(state, r, [], true) else { continue }
         let .Table { header, rows } = t.block else { continue }
-        if !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
-            if cuts_text(state, r) { has_text_columns = true }
+        let parted = line_with_parted_word(page.words, lines, s, high, true)
+        let is_small = r.rows.len() <= LEFT_FEW_ROWS
+        let is_text = parted is .Some(_) || (is_small && r.columns > 2 && line_with_parted_word(page.words, lines, s, high, false) is .Some(_))
+        if is_text || !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
+            if !s.is_even && cuts_text(state, r) { has_text_columns = true }
+            let parts = if least_columns == 2 { even_lines(page.words, lines, s, high) } else { [] }
+            if parts.is_empty() && parted is .Some(k) && !is_small && s.cuts < LEFT_MOST_CUTS {
+                parts.push(LineStretch { from: k + 1, to: s.to, cuts: s.cuts + 1, is_even: s.is_even })
+                parts.push(LineStretch { from: s.from, to: k, cuts: s.cuts + 1, is_even: s.is_even })
+            }
+            left.append_move(parts)
             continue
         }
-        small.push(r.columns == 2 && r.rows.len() <= LEFT_FEW_ROWS)
-        out.push(found_table(t, r))
+        // lines of text between several lists of the same kind
+        if least_columns == 2 && !s.is_even && r.columns == 2 && holds_text_between(table_rows(header.clone(), rows.clone())) {
+            let parts = even_lines(page.words, lines, s, high)
+            if !parts.is_empty() {
+                left.append_move(parts)
+                continue
+            }
+        }
+        let one = found_table(t, r)
+        one.is_even = s.is_even
+        one.is_small = r.columns == 2 && is_small
+        out.push(one)
     }
+    if (out.any { t => t.is_even }) { out = without_first_rows(out, high) }
     if !has_text_columns {
         out.append_move(forms)
         return out
     }
-    let kept: Vec<NumberTable> = []
-    for k in 0..out.len() { if !small[k] { kept.push(out[k].clone()) } }
+    let kept = out.filter { t => !t.is_small }
     kept.append_move(forms)
     kept
 }

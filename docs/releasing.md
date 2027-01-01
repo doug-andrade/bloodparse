@@ -3,6 +3,36 @@
 How bloodparse gets to the people who install it, and what each step needs. Publishing is Doug's decision each time: a
 version that is out on npm or PyPI can't be replaced, only followed by a higher one.
 
+## Check the accuracy
+The other checks compare with LiteParse and with saved results, so they don't see a fault that both have, or one on a kind of page that
+none of them has. This one asks if the output is what a person sees on the page. Do it on the commit to be released, before
+the version is set, with the program of the last release beside its `libpdfium.so` or `libpdfium.dylib` as `OLD`:
+
+1. **Facts, one second.** `scripts/check_pages.py --against OLD pages FOLDER...` names each thing that the last release read
+   rightly and this one doesn't.
+2. **What changed, about a minute for 25,000 pages.** `scripts/judge_pages.py changed OLD ./bp OUT FILE...` finds the pages that read
+   otherwise than before, and picks 40 of them: 20 with the clearest signs of a fault, and 20 at random. Judge them by eye,
+   without looking up which output is the new one, then run `scripts/judge_pages.py add OUT`.
+3. **New pages.** Draw about 50 pages at random from documents that nobody has used yet, and make a [set](../scripts/judge_pages.py)
+   of them: a folder with the files and `pages.tsv`, whose first line is `name`, `file`, `page`, `kind` with tabs between.
+   `judge_pages.py set FOLDER OUT --against OLD` lays both outputs beside the picture, and `judge_pages.py score FOLDER OLD ./bp`
+   counts them once they are judged.
+4. **Pages set aside.** The same two commands for the set whose folder is named `held`. Only outputs that nobody has seen yet need a judge.
+   Whoever changes how bloodparse reads must not look into it.
+
+All of them stop with an error when a program doesn't run, and end with exit code 1 when only the new one fails on a file. Such a
+page counts as `serious`.
+
+The sets and the 61 documents for step 2 aren't in this repository, as most of them may not be passed on.
+
+**A release is held if any of these is so**, as Doug decided:
+- A fact that the last release read rightly is wrong now.
+- One of the changed pages that were judged has become `serious`.
+- On the new pages, or on those set aside, fewer are `right` than with the last release.
+
+It goes on once the fault is mended, or once Doug has let it pass by name. What he let pass is written in the release notes. Each fault found
+gets its facts, so that step 1 finds it from then on.
+
 ## Set the version
 In `package.blood`, `program/commands.blood` (twice), `src/ocr/ocr_cache.blood`, `packages/node/package.json` and `package-lock.json` (twice),
 `packages/python/pyproject.toml`, and `packages/blood/README.md` and `packages/blood/sample/package.blood`, whose tag has to be the coming

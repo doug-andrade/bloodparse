@@ -188,6 +188,8 @@ export interface LiteParseConfig {
   pdfReader: "pdfium" | "auto" | "blood";
   /** Find tables as before 0.3.0, with the steps of LiteParse. A later version will drop this. Default false. */
   oldTables: boolean;
+  /** Cut text into paragraphs, titles and lists with LiteParse's rules, as before 0.3.0. Default false. */
+  oldParagraphs: boolean;
 }
 
 /**

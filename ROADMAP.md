@@ -439,6 +439,10 @@ What a user would notice first comes first. Fixes of LiteParse's bugs are in [DI
       with `--old-tables` for the way before. Pages set aside gain most, and tables of text. [DIFFERENCES.md](DIFFERENCES.md) has the
       scores. Still weak: the order on the pages of olmOCR-bench set aside (84.1 to 83.3), and tables whose rows stand far apart
   - [ ] Take out `--old-tables` with the finders behind it that turned pages don't need
+- [x] Text cut into paragraphs, titles and lists in our own way (`text_blocks.blood`). On by default, with `--old-paragraphs` for the way before. On pages set aside, those with every
+      paragraph cut right rise from 58 to 229 of 426 and from 225 to 583 of 993. [DIFFERENCES.md](DIFFERENCES.md) has the scores
+  - [ ] Take out `--old-paragraphs` with LiteParse's rules behind it, and then compare Markdown with our own saved output alone
+  - [ ] Titles whose lines are read together with the text beside them
 - [x] A README with pictures, drawn by `scripts/readme_images.py` from `benchmarks/results.json` and from bp's own output.
       What it said about files, OCR and options in detail is in [docs/usage.md](docs/usage.md)
 - [x] Damaged PDFs: text is rescued from files that were cut short, overwritten in places or have a wrong table of contents, and

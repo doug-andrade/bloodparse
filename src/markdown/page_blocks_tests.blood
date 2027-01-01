@@ -10,9 +10,9 @@ priv fn blocks_of_page(page: ParsedPage, options: BlockOptions) -> Vec<Positione
 }
 
 /// The blocks of a page, with the headings that its own sizes make.
-priv fn sized_blocks(page: ParsedPage) -> Vec<PositionedBlock> {
+priv fn sized_blocks(page: ParsedPage, old_paragraphs: bool = false) -> Vec<PositionedBlock> {
     let body = compute_body_size([page.clone()])
-    blocks_of_page(page, BlockOptions { sizes: build_heading_map([page.clone()], body) })
+    blocks_of_page(page, BlockOptions { sizes: build_heading_map([page.clone()], body), old_paragraphs })
 }
 
 priv fn default_blocks(page: ParsedPage) -> Vec<PositionedBlock> { blocks_of_page(page, BlockOptions {}) }
@@ -234,10 +234,11 @@ test "a paragraph all in bold is bold, one with a bold word marks it" {
         l.spans = [TextItem { text: "x", font_name: .Some("Arial-Bold") }]
         l.all_bold = true
     }
-    let blocks = sized_blocks(page_of(bold))
+    let blocks = sized_blocks(page_of(bold.clone()), true)
     assert blocks.len() == 1 && blocks[0].block is .Paragraph { bold: b, italic: i, .. } && b && !i
     let text = render_blocks(blocks, [])
     assert text.starts_with("**") && text.ends_with("**")
+    assert sized_blocks(page_of(bold)).all { b => b.block is .Heading { .. } || (b.block is .Paragraph { bold: is_bold, .. } && is_bold) }
     let mixed = sized_blocks(page_of([styled_line([("a sentence with a", 50.0, "Arial"), ("bold", 180.0, "Arial-Bold"), ("word in it.", 230.0, "Arial")], 50.0, 10.0)]))
     assert mixed.len() == 1 && mixed[0].block is .Paragraph { text: t, bold: b, italic: i } && !b && !i && t.contains("**bold**")
 }
@@ -364,11 +365,15 @@ test "a heading that turns out too long becomes a paragraph with all items" {
     let lines = [line_of_item(first, 50.0, 50.0, 14.0, 0), line_of_item("But the continuation line pushes the combined run far over the limit", 50.0, 66.0, 14.0, 1)].to_vec()
     for i in 0..10 { lines.push(line_of_item("plain body text keeps the size map honest and body-dominant here.", 50.0, 300.0 + i.to_f32() * 12.0, 10.0, 2 + i)) }
     let sizes = build_heading_map([page_of(lines.clone())], 10.0)
-    let blocks = blocks_of_page(page_of(lines.clone()), BlockOptions { sizes: sizes.clone() })
+    let blocks = blocks_of_page(page_of(lines.clone()), BlockOptions { sizes: sizes.clone(), old_paragraphs: true })
     assert blocks[0].block is .Paragraph { .. } && blocks[0].text_item_indices == [0, 1]
     assert blocks[0].bbox is .Some(b) && b.y == 50.0 && b.y + b.height == 80.0
+    // in our own way too, nothing of it is lost
+    let ours: Vec<u64> = []
+    for b in blocks_of_page(page_of(lines.clone()), BlockOptions { sizes: sizes.clone() }) { ours.append_copy(b.text_item_indices) }
+    assert ours == Vec.from_fn(12) { i => i }
     lines.remove(1)?
-    assert blocks_of_page(page_of(lines), BlockOptions { sizes })[0].block is .Heading { .. }
+    assert blocks_of_page(page_of(lines), BlockOptions { sizes, old_paragraphs: true })[0].block is .Heading { .. }
 }
 
 /// Not from LiteParse's tests: there the heading's box takes in the line that doesn't go on with it, and the paragraph
@@ -379,11 +384,13 @@ test "a heading's box has the lines of the heading" {
     let lines: Vec<ProjectedLine> = [line_of_item(words, 50.0, 50.0, 14.0, 0), line_of_item("and goes on for about as many in the next one", 50.0, 66.0, 14.0, 1), line_of_item("while the third line makes it far too long", 50.0, 82.0, 14.0, 2)]
     // only the first line has a level, from its bookmark
     let outline: Vec<OutlineTarget> = [OutlineTarget { level: 2, title: words, page_index: 0, y_pdf: .None }]
-    let blocks = blocks_of_page(page_of(lines.clone()), BlockOptions { outline })
+    let blocks = blocks_of_page(page_of(lines.clone()), BlockOptions { outline: outline.clone(), old_paragraphs: true })
     assert blocks.len() == 2 && blocks[0].block is .Heading { .. } && blocks[0].text_item_indices == [0, 1]
     assert blocks[0].bbox is .Some(b) && b.y == 50.0 && b.y + b.height == 80.0
     // with a level, all three are a note in larger type
-    let note = blocks_of_page(page_of(lines), BlockOptions { sizes })
+    let ours = blocks_of_page(page_of(lines.clone()), BlockOptions { outline })
+    assert ours[0].text_item_indices[0] == 0 && ours[0].bbox is .Some(b) && b.y == 50.0
+    let note = blocks_of_page(page_of(lines), BlockOptions { sizes, old_paragraphs: true })
     assert note.len() == 1 && note[0].block is .Paragraph { .. } && note[0].text_item_indices == [0, 1, 2]
     assert note[0].bbox is .Some(b) && b.y == 50.0 && b.y + b.height == 96.0
 }
@@ -411,9 +418,9 @@ test "a heading right above a bold paragraph stays one" {
     let blocks = default_blocks(bold_opening(texts))
     assert blocks[0].block is .Heading { text, .. } && text == "Where to apply"
     assert blocks[1].block is .Paragraph { text } && text.contains("Applications may") && text.contains("named in the first part")
-    // but not a label
+    // but not a label, with LiteParse's rules
     texts[0] = "Name: A. Author"
-    assert default_blocks(bold_opening(texts))[0].block is .Paragraph { text } && text.contains("A. Author") && text.contains("named in the first part")
+    assert blocks_of_page(bold_opening(texts), BlockOptions { old_paragraphs: true })[0].block is .Paragraph { text } && text.contains("A. Author") && text.contains("named in the first part")
 }
 
 test "a numbered bold heading isn't replaced by the one before it" {

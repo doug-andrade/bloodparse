@@ -1,0 +1,221 @@
+/// Tests of the way text is cut: where a part ends, what it is, and what goes on in the next column.
+namespace bloodparse;
+
+priv fn body_line(text: str, x: f32, y: f32) -> ProjectedLine { plain_line(text, x, y, 10.0, 10.0) }
+
+/// What the new way makes of lines of a page, each block as its kind and text.
+priv fn new_blocks(lines: Vec<ProjectedLine>) -> Vec<str> {
+    let page = page_of(lines.clone())
+    let body = compute_body_size([page.clone()])
+    let blocks = blocks_of_page(page, BlockOptions { sizes: build_heading_map([page.clone()], body), body })
+    blocks.map { b => match b.block {
+        .Paragraph { text, .. } => "P ${text}"
+        .Heading { text, .. } => "H ${text}"
+        .ListItem { text, .. } => "L ${text}"
+        _ => "other"
+    } }
+}
+
+// Two paragraphs of full lines, without a gap or an indent between them.
+const FIRST_TALK: [str; 3] = ["The committee met on Monday to look at the plans for the bridge",
+    "and heard from the engineers that the work would take two years", "at the least."]
+const SECOND_TALK: [str; 3] = ["Members asked how traffic would cross the river in that time and",
+    "were told that the old bridge stays open until the new one is", "ready for use."]
+
+test "paragraphs without a gap or indent are parted where a word would have fit" {
+    let lines: Vec<ProjectedLine> = []
+    let y: f32 = 100.0
+    for text in [FIRST_TALK[0], FIRST_TALK[1], FIRST_TALK[2], SECOND_TALK[0], SECOND_TALK[1], SECOND_TALK[2]] {
+        lines.push(body_line(text, 72.0, y))
+        y += 12.0
+    }
+    let blocks = new_blocks(lines)
+    assert blocks.len() == 2
+    assert blocks[0].ends_with("two years at the least.") && blocks[1].starts_with("P Members asked")
+}
+
+test "numbers in sequence start parts, and a number within a sentence doesn't" {
+    let blocks = new_blocks([
+        body_line("(1) The seller gives the buyer all papers that belong to the car", 72.0, 100.0)
+        body_line("and the keys that were made for it, before the end of the month.", 72.0, 112.0)
+        body_line("(2) The buyer pays the price in full on the day that the car and", 72.0, 124.0)
+        body_line("the papers are handed over, and signs for them in the presence of", 72.0, 136.0)
+        body_line("2 witnesses who are not related to either the buyer or the seller.", 72.0, 148.0)
+    ])
+    assert blocks.len() == 2
+    assert blocks[1].starts_with("P (2)") && blocks[1].contains("presence of 2 witnesses")
+}
+
+test "a bullet without a character of its own starts an item, and no title" {
+    // U+0083 and U+F0A7 stand for squares in fonts of signs
+    for bullet in ["\u{83}", "\u{F0A7}", "\u{2756}", "•"] {
+        let blocks = new_blocks([
+            body_line("Drivers have to keep to these rules while they are at work in town:", 72.0, 100.0)
+            plain_line("${bullet} Keep the camera clean", 72.0, 120.0, 14.0, 14.0)
+            plain_line("${bullet} Report any fault at once", 72.0, 140.0, 14.0, 14.0)
+            body_line("The rules were made known to all drivers in the spring of last year.", 72.0, 170.0)
+        ])
+        assert blocks.len() == 4
+        assert blocks[1] == "L Keep the camera clean" && blocks[2] == "L Report any fault at once"
+    }
+}
+
+test "a title in large print stays whole wherever its lines are cut" {
+    let lines = [plain_line("Services for", 72.0, 80.0, 20.0, 20.0), plain_line("our members: what is", 72.0, 104.0, 20.0, 20.0), plain_line("new this year", 72.0, 128.0, 20.0, 20.0)].to_vec()
+    let y: f32 = 170.0
+    for text in FIRST_TALK {
+        lines.push(body_line(text, 72.0, y))
+        y += 12.0
+    }
+    let blocks = new_blocks(lines)
+    assert blocks.len() == 2
+    assert blocks[0] == "H Services for our members: what is new this year"
+}
+
+test "two lines of large print that each say something of their own aren't one title" {
+    let lines = [plain_line("Time: Tuesday at six", 72.0, 80.0, 16.0, 16.0), plain_line("Place: the town hall", 72.0, 100.0, 16.0, 16.0)].to_vec()
+    for k in 0..3 { lines.push(body_line(FIRST_TALK[k], 72.0, 150.0 + 12.0 * k.to_f32())) }
+    assert !(new_blocks(lines).any { b => b.contains("six Place") })
+}
+
+test "a tag or bookmark over a whole paragraph makes no title of it" {
+    let lines: Vec<ProjectedLine> = []
+    for k in 0..3 { lines.push(body_line(FIRST_TALK[k], 72.0, 100.0 + 12.0 * k.to_f32())) }
+    for line in mut lines { line.mcid = .Some(7) }
+    let page = page_of(lines)
+    page.struct_nodes = [StructNode { role: "H2", mcids: [7], bbox: .None, alt_text: .None }]
+    let blocks = blocks_of_page(page, BlockOptions {})
+    assert blocks.len() == 1 && blocks[0].block is .Paragraph { .. }
+    // but a short line in the print of the text is one if the file says so
+    page.projected_lines = [body_line("What the committee heard", 72.0, 80.0), page.projected_lines[0].clone()]
+    page.projected_lines[0].mcid = .Some(7)
+    page.projected_lines[1].mcid = .None
+    assert blocks_of_page(page, BlockOptions {})[0].block is .Heading { level: 2, .. }
+}
+
+test "a title over several lines that one tag names is one" {
+    let lines: Vec<ProjectedLine> = [body_line("Tip Income Not Reported on", 72.0, 88.0), body_line("Line 1a", 72.0, 100.0)]
+    for k in 0..3 { lines.push(body_line(FIRST_TALK[k], 72.0, 124.0 + 12.0 * k.to_f32())) }
+    for l in mut lines { l.mcid = .Some(8) }
+    lines[0].mcid = .Some(7)
+    lines[1].mcid = .Some(7)
+    let page = page_of(lines)
+    page.struct_nodes = [StructNode { role: "H4", mcids: [7], bbox: .None, alt_text: .None }]
+    let blocks = blocks_of_page(page, BlockOptions {})
+    assert blocks.len() == 2 && blocks[0].block is .Heading { level: 4, text } && text == "Tip Income Not Reported on Line 1a"
+}
+
+test "code, rules and blank lines stand between parts" {
+    let blocks = new_blocks([body_line(FIRST_TALK[0], 72.0, 100.0), mono_line("let x = 1", 112.0), body_line(SECOND_TALK[0], 72.0, 124.0), body_line("-----", 72.0, 136.0), body_line(" ", 72.0, 148.0)])
+    assert blocks.len() == 4 && blocks[1] == "other" && blocks[3] == "other"
+}
+
+priv fn cut_paragraph(text: str) -> Block { .Paragraph { text: text.clone(), bold: false, italic: false } }
+
+/// The text of both as one, or nothing if they stay apart.
+priv fn joined_text(a: Block, b: Block) -> str {
+    match part_joined_across(a, b) {
+        .Some(.ListItem { text, .. }) => text.clone()
+        .Some(.Paragraph { text, .. }) => text.clone()
+        _ => ""
+    }
+}
+
+test "what goes on in the next column is joined" {
+    let item: Block = .ListItem { ordered: true, marker: "4)", level: 0, text: "Damage to those who work for the insured, if in", bold: false, italic: false }
+    assert joined_text(item, cut_paragraph("the service of the same")) == "Damage to those who work for the insured, if in the service of the same"
+    // a long paragraph that stops within a sentence, and a short line that may be a name or a title
+    let long = "We welcome this work, which opens the way for both companies to build engines that neither could have built alone, said"
+    assert part_joined_across(cut_paragraph(long), cut_paragraph("Franklin Chang, who leads the company.")) is .Some(_)
+    assert part_joined_across(cut_paragraph("Yours sincerely"), cut_paragraph("Franklin Chang, who leads the company.")).is_none()
+    // the sentence has ended, another item starts, or the print is another
+    assert part_joined_across(cut_paragraph("All has been said."), cut_paragraph("the end")).is_none()
+    assert part_joined_across(cut_paragraph(long), cut_paragraph("(2) The buyer pays the price in full.")).is_none()
+    assert part_joined_across(cut_paragraph(long), .Paragraph { text: "the end", bold: true, italic: false }).is_none()
+    assert joined_text(cut_paragraph("the way for both com-"), cut_paragraph("panies to build it")) == "the way for both companies to build it"
+}
+
+test "a caption isn't joined with the larger print of the next column, and a raised number doesn't count" {
+    let long = "James Gillray, High Change in Bond Street, an etching on wove paper, coloured by hand and published in London in"
+    let item = TextItem { text: "x", width: 50.0, height: 8.0 }
+    let larger = TextItem { text: "x", width: 50.0, height: 10.0 }
+    let raised = TextItem { text: "4", width: 3.0, height: 5.0 }
+    let blocks: Vec<PositionedBlock> = [PositionedBlock { block: cut_paragraph(long), text_item_indices: [0] }
+        PositionedBlock { block: cut_paragraph("meant to bewilder the viewer with silks."), text_item_indices: [1] }]
+    assert stitch_regions(blocks.clone(), [0, 1], [item.clone(), larger.clone()], true).len() == 2
+    assert stitch_regions(blocks.clone(), [0, 1], [item.clone(), item.clone()], true).len() == 1
+    // LiteParse's way joins them whatever their size
+    assert stitch_regions(blocks.clone(), [0, 1], [item.clone(), larger.clone()], false).len() == 1
+    blocks[0].text_item_indices = [0, 2]
+    assert stitch_regions(blocks.clone(), [0, 1], [item.clone(), item.clone(), raised], true).len() == 1
+}
+
+test "a number too large for any list is read, and starts no item" {
+    let blocks = new_blocks([body_line("12345678901.1.1.1.1 is the number of the file", 72.0, 100.0), body_line("4294967296.... and so on", 72.0, 130.0)])
+    assert blocks.len() == 2 && blocks[0] == "P 12345678901.1.1.1.1 is the number of the file"
+}
+
+test "a title of the greatest length keeps the end of a word cut at the end of a line" {
+    let first = "Annual report on the state of public roads and bridges in the north-"
+    let last = "ern counties with notes on costs and plans for repair until the end of th"
+    // as long as a title may be once they are one, and longer before
+    assert first.char_count() + last.char_count() - 1 == HEADING_MAX_TEXT_CHARS
+    let size: f32 = 20.0
+    let blocks = new_blocks([plain_line(first, 72.0, 80.0, size, size), plain_line(last, 72.0, 103.0, size, size)
+        body_line(FIRST_TALK[0], 72.0, 160.0), body_line(FIRST_TALK[1], 72.0, 172.0), body_line(FIRST_TALK[2], 72.0, 184.0)])
+    assert blocks[0].contains("northern counties") && blocks[0].ends_with("the end of th")
+}
+
+test "a title is where the page shows it, and not where turned text in the margin moved it" {
+    let line = body_line("Storage", 72.0, 900.0)
+    line.span_item_indices = [0]
+    let page = page_of([line.clone()])
+    assert shown_top(line, page) == 900.0
+    page.projected_item_frames = [ItemFrame { original: Rect { x: 72.0, y: 100.0, width: 40.0, height: 10.0 }, projected: Rect { x: 72.0, y: 850.0, width: 40.0, height: 10.0 } }]
+    assert shown_top(line, page) == 150.0
+}
+
+test "two rows of names at the end of a region stay apart" {
+    let names = styled_line([("Method", 72.0, "Arial"), ("Edit Score", 167.0, "Arial"), ("Overall Score", 251.0, "Arial"), ("Entropy", 342.0, "Arial")], 80.0, 7.0)
+    let more = body_line("Llama2-7B Llama3-8B Llama2-7B Llama3-8B", 148.0, 91.0)
+    assert new_blocks([names, more]).len() == 2
+}
+
+test "what OCR was unsure of is no title" {
+    let line = body_line("oe 3", 72.0, 100.0)
+    line.span_item_indices = [0]
+    let part = TextPart { lines: [0], shapes: [line_shape(line)], level: .None }
+    let page = page_of([line.clone()])
+    page.text_items = [TextItem { text: "oe 3", confidence: .Some(0.8) }]
+    assert is_misread([line.clone()], part, page)
+    // words need less, and the file's own text is never in doubt
+    line.text = "Technical bulletin"
+    assert !is_misread([line.clone()], part, page)
+    page.text_items[0].confidence = .Some(0.5)
+    assert is_misread([line.clone()], part, page)
+    page.text_items[0].confidence = .None
+    assert !is_misread([line], part, page)
+}
+
+test "a bold title of a law is one in the size of the text" {
+    let line = styled_line([("§ 127.1313 Storage of hazardous materials.", 72.0, "Arial-Bold")], 100.0, 10.0)
+    let part = TextPart { lines: [0], shapes: [line_shape(line)], level: .None }
+    assert is_law_title([line.clone()], part)
+    assert !is_law_title([body_line("§ 127.1313 Storage of hazardous materials.", 72.0, 100.0)], part)
+}
+
+priv fn blocks_with_bold_line(text: str) -> Vec<str> {
+    new_blocks([styled_line([(text.clone(), 72.0, "Arial-Bold")], 40.0, 10.0), body_line(FIRST_TALK[0], 72.0, 100.0), body_line(FIRST_TALK[1], 72.0, 112.0)])
+}
+
+test "the head of a page of laws is no title, as it names a section and not what it is about" {
+    for head in ["§ 150.506", "§172.510", "**§ 150.506**", "§§ 1.1–1.9", "§ 172.510 21 CFR Ch. I (4-1-23 Edition)"] { assert is_bare_section(head) }
+    for title in ["§ 127.1313 Storage", "§ 127.1313 Storage of hazardous materials.", "§ 1.5 CFR references", "Storage"] { assert !is_bare_section(title) }
+    assert blocks_with_bold_line("§ 150.506")[0].starts_with("P ") && !blocks_with_bold_line("§ 127.1313 Storage")[0].starts_with("P ")
+}
+
+test "a point of a text gives no names of columns to a table" {
+    assert is_point_of_text(cut_paragraph("(c) The following segments are for command stations:"))
+    assert is_point_of_text(cut_paragraph("[CGD 82-055, 48 FR 44535, as amended by USCG-2001-9286]"))
+    assert !is_point_of_text(cut_paragraph("(1) (2) (3) (4)")) && !is_point_of_text(cut_paragraph("Time (ms) Peak moment (Nm)"))
+}
