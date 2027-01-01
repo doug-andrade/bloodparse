@@ -459,23 +459,24 @@ pub fn is_list_table(t: NumberTable) -> bool {
 /// another piece: running text. In a table the rest stands below the cell it belongs to. With `at_edge` only where the line ends with the
 /// widest of them and no other stands between, which tells it in a large table too.
 priv fn line_with_parted_word(words: Vec<PageWord>, lines: Vec<Vec<TextPiece>>, s: LineStretch, high: f32, at_edge: bool) -> Option<u64> {
-    let (x, right) = (std.f32.INFINITY, -std.f32.INFINITY)
-    for l in lines.view_of()[s.from..s.to] {
-        x = x.min(l[0].x)
-        right = right.max(l[l.len() - 1].right)
-    }
+    let right = -std.f32.INFINITY
+    for l in lines.view_of()[s.from..s.to] { right = right.max(l[l.len() - 1].right) }
     for k in s.from..s.to {
         let own: view Vec<TextPiece> = lines[k]
         let last: view TextPiece = own[own.len() - 1]
         if own.len() < 2 || (at_edge && last.right < right - high) { continue }
         let chars = to_chars(words[last.words[last.words.len() - 1]].text)
         if chars.len() < 3 || chars[chars.len() - 1] != '-' || !is_alphabetic(chars[chars.len() - 2]) { continue }
-        // lines of another column of the page may stand between
+        // where the lines start that stand above or below this one, as lines of another column of the page may stand between
+        let x = own[0].x
+        for l in lines.view_of()[s.from..s.to] { if l[0].x < last.right && l[l.len() - 1].right > own[0].x { x = x.min(l[0].x) } }
         for n in k + 1..std.num.min(k + (if at_edge { 2 } else { 4 }), lines.len()) {
             let next: view Vec<TextPiece> = lines[n]
             if next[0].mid - own[0].mid > CLOSE_LINES * high { break }
             if next[0].x > last.right || next[next.len() - 1].right < own[0].x { continue }
-            if next[0].x <= (if at_edge { x } else { own[0].x }) + 2.0 * high && starts_lowercase(words[next[0].words[0]].text) && (next.any { p => own.view_of()[1..].any { o => p.x < o.x - 0.5 * high && p.right > o.x + high } }) { return .Some(k) }
+            // the cell goes on below itself
+            if (next.view_of()[1..].any { p => (p.x - last.x).abs() < 0.3 * high }) { break }
+            if next[0].x <= x + 2.0 * high && starts_lowercase(words[next[0].words[0]].text) && (next.any { p => own.view_of()[1..].any { o => p.x < o.x - 0.5 * high && p.right > o.x + high } }) { return .Some(k) }
             break
         }
     }
