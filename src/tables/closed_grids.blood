@@ -439,7 +439,7 @@ priv fn is_cut_word(a: PageWord, b: PageWord) -> bool {
 priv fn is_list_bullet(text: str) -> bool { text.char_count() == 1 && is_bullet(first_char(text)) && !is_dash(first_char(text)) }
 
 /// How word `k` of a line is set off in its cell. Small print beside larger text isn't. Nor is any part of a fraction, such as "45⁄64", although its digits are small.
-priv fn script_in_cell(own: Vec<u64>, k: u64, words: Vec<PageWord>) -> Script {
+priv fn script_in_cell(own: Vec<u64>, k: u64, words: Vec<PageWord>) -> WordScript {
     let text: view str = words[own[k]].text
     let (top, bottom) = (words[own[k]].top, words[own[k]].bottom)
     let is_off = own.any { w => bottom - top < 0.88 * (words[w].bottom - words[w].top) || (words[w].script == .None && (words[w].bottom - bottom).abs() > 0.1 * (bottom - top)) }

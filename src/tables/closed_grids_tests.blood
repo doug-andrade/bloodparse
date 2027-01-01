@@ -368,11 +368,11 @@ test "a title over both columns of a shaded form stays one cell" {
 }
 
 /// Words on one line, each with its height and how it is set off.
-priv fn words_of_heights(words: [(str, f32, f32, Script)]) -> Vec<PageWord> {
+priv fn words_of_heights(words: [(str, f32, f32, WordScript)]) -> Vec<PageWord> {
     words.to_vec().map { w => PageWord { x: w.1, right: w.1 + 5.0 * w.0.char_count().to_f32(), top: 100.0, bottom: 100.0 + w.2, space: 3.0, text: w.0.clone(), is_value: false, is_bold: false, line: 0, span: w.1.to_u64(), item: .None, script: w.3 } }
 }
 
-priv fn cell_text_of(words: [(str, f32, f32, Script)]) -> str {
+priv fn cell_text_of(words: [(str, f32, f32, WordScript)]) -> str {
     let all = words_of_heights(words)
     cell_box_text([BoxTextLine { words: Vec.from_fn(all.len()) { i => i }, top: 100.0, bottom: 110.0 }], all)
 }

@@ -5,10 +5,10 @@ namespace bloodparse;
 
 /// Whether a word is set raised or lowered, as the 2 of "m²" and "CO₂".
 @derive(Copy, Eq)
-pub enum Script { None, Raised, Lowered }
+pub enum WordScript { None, Raised, Lowered }
 
 /// A word on the page, with the line, piece and item it is from. A word closer than `space` goes on with it.
-pub struct PageWord { x: f32, right: f32, top: f32, bottom: f32, space: f32, text: str, is_value: bool, is_bold: bool, line: u64, span: u64, item: Option<u64>, script: Script = .None }
+pub struct PageWord { x: f32, right: f32, top: f32, bottom: f32, space: f32, text: str, is_value: bool, is_bold: bool, line: u64, span: u64, item: Option<u64>, script: WordScript = .None }
 
 /// Words of one row that belong together: some text, or one number.
 pub struct PagePiece { x: f32, right: f32, top: f32, bottom: f32, text: str, is_value: bool, words: Vec<u64> }
