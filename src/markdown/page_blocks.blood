@@ -423,6 +423,25 @@ priv fn is_mostly_in(r: Rect, b: Rect) -> bool {
 
 priv fn is_foot(line: ProjectedLine) -> bool { line.region_path.len() == 1 && line.region_path[0] == FOOTER_PATH }
 
+/// How far layout moved the level text of the page down, which it does to stack text turned in the margin above it.
+priv fn move_of_level_text(page: ParsedPage) -> f32 {
+    let frames: view Vec<ItemFrame> = page.projected_item_frames
+    if frames.len() != page.text_items.len() { return 0.0 }
+    for i in 0..frames.len() { if canonical_rotation(page.text_items[i].rotation) == 0 { return frames[i].projected.y - frames[i].original.y } }
+    0.0
+}
+
+/// Moves what is drawn on the page along with its text. LiteParse leaves it, so there no line fits a table on such a page.
+priv fn move_drawings(mut page: ParsedPage, down: f32) {
+    page.graphics = (move std.mem.take(mut page.graphics)).map { g =>
+        match g {
+            .Stroke { x1, y1, x2, y2, color, width } => .Stroke { x1, y1: y1 + down, x2, y2: y2 + down, color: color.clone(), width }
+            .Rect { bbox, fill, stroke } => .Rect { bbox: Rect { x: bbox.x, y: bbox.y + down, width: bbox.width, height: bbox.height }, fill: fill.clone(), stroke: stroke.clone() }
+        }
+    }
+    for i in mut page.image_refs { i.bbox.y += down }
+}
+
 /// The blocks of a page, in reading order. Takes the lines out of the page, as copying them costs more than most of
 /// what follows. `all_words` are the words of these lines, from `words_by_line`.
 pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec<PageWord>) -> Vec<PositionedBlock> {
@@ -430,6 +449,8 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     // what needs all of the lines comes before they are taken
     let is_toc = is_contents_page(page)
     let is_turned = rotated_text_is_content(page)
+    let down = if options.old_tables || is_turned { 0.0 } else { move_of_level_text(page) }
+    if down != 0.0 { move_drawings(mut page, down) }
     let drawn = detect_horizontal_rules(page)
     let lines: Vec<ProjectedLine> = []
     let footers: Vec<PositionedBlock> = []
@@ -534,6 +555,16 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         if footers.len() > known_footers && !out.is_empty() && out[out.len() - 1].block is .HorizontalRule { out.truncate(out.len() - 1) }
     }
     out.append_move(footers)
+    if down != 0.0 {
+        // these boxes are given as the page has them
+        for b in mut out {
+            let is_drawing = match b.block {
+                .Figure { .. } | .HorizontalRule => true
+                _ => false
+            }
+            if is_drawing && b.bbox is .Some(r) { b.bbox = .Some(Rect { x: r.x, y: r.y - down, width: r.width, height: r.height }) }
+        }
+    }
     out
 }
 

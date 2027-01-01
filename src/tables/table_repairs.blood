@@ -16,6 +16,9 @@ const MOST_BLOCKS_BESIDE: u64 = 400
 /// The widest space between two parts of one number, and the least between two columns beside a table, in heights of a line.
 const MOST_DIGIT_SPACE: f32 = 0.4
 const LEAST_SIDE_SPACE: f32 = 0.8
+/// How far the further lines of a text in a cell are indented, in heights of a line.
+const LEAST_INDENT: f32 = 0.35
+const MOST_INDENT: f32 = 1.7
 
 /// The pieces of text at one height: the middle of the line, how high it is, and the pieces from the left.
 priv struct PieceLine { mid: f32, high: f32, items: Vec<u64> }
@@ -46,6 +49,8 @@ priv fn lines_of_pieces(own: Vec<u64>, items: Vec<TextItem>) -> Vec<PieceLine> {
 }
 
 priv fn text_of_pieces(line: PieceLine, items: Vec<TextItem>) -> str { std.text.join(line.items.map { i => trim_both(items[i].text).to_owned() }, " ") }
+
+priv fn left_of_pieces(line: PieceLine, items: Vec<TextItem>) -> f32 { line.items.fold(std.f32.INFINITY) { a, i => a.min(items[i].x) } }
 
 /// Whether a piece of text is in several cells of a row.
 priv fn shares_items(row: Vec<Cell>) -> bool {
@@ -91,12 +96,19 @@ priv fn cell_at_heights(cell: Cell, lines: Vec<PieceLine>, heights: Vec<f32>, ne
         own[k].append_copy(l.items)
         has_ended = words_of(text_of_pieces(l, items)).any { w => has_leader(w) }
     }
+    cell_of_parts(cell, own, items, goes_on)
+}
+
+/// A cell parted into the pieces of text in `own`, which has all of its pieces in their order. `.None` if its text isn't that of them.
+priv fn cell_of_parts(cell: Cell, own: Vec<Vec<u64>>, items: Vec<TextItem>, goes_on: bool) -> Option<Vec<Cell>> {
+    let out: Vec<Cell> = Vec.from_fn(own.len()) { _ => Cell {} }
     let words = cell.text.split(" ").filter { w => !w.is_empty() }
     let next: u64 = 0
     for k in 0..own.len() {
         if own[k].is_empty() { continue }
         let whole = std.text.join(own[k].map { i => items[i].text.clone() }, " ")
-        let wanted = bare_letters(whole)
+        // where dots lead on, the full stop before them may be gone
+        let wanted = bare_letters(whole).replace(".", "")
         let from = next
         if !goes_on || wanted.is_empty() {
             // each line has its words, and stars have no letters. Dots that lead to the numbers are gone already
@@ -106,7 +118,7 @@ priv fn cell_at_heights(cell: Cell, lines: Vec<PieceLine>, heights: Vec<f32>, ne
             // a word parted at the end of a line is one word of the cell
             let seen = ""
             while next < words.len() && seen.len() < wanted.len() {
-                seen.push(bare_letters(words[next]))
+                seen.push(bare_letters(words[next]).replace(".", ""))
                 next += 1
             }
             while next < words.len() && is_dots(words[next]) { next += 1 }
@@ -120,7 +132,8 @@ priv fn cell_at_heights(cell: Cell, lines: Vec<PieceLine>, heights: Vec<f32>, ne
     if next == words.len() { .Some(out) } else { .None }
 }
 
-priv fn without_marks_around(text: str) -> str { without_tags(text.replace("*", "")) }
+/// A text without the marks of bold and slanted words. Stars that it shows stay.
+priv fn without_marks_around(text: str) -> str { without_tags(text.replace("\\*", "\u{1}").replace("*", "").replace("\u{1}", "\\*")) }
 
 /// Whether a text is a number with no word beside it but a short unit such as "bps".
 priv fn is_bare_number(text: str) -> bool { (is_lone_value(text) && (to_chars(text).filter { c => is_alphabetic(c) }).len() <= 3) || is_coordinate(text) }
@@ -179,15 +192,89 @@ priv fn parted_by_columns(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32,
     .Some(Vec.from_fn(rows) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
 }
 
+/// For each line of a cell, whether it goes on with the text above it, as it is indented a little against its first line. Names of a
+/// lower level are indented more.
+priv fn lines_that_go_on(lines: Vec<PieceLine>, items: Vec<TextItem>) -> Vec<bool> {
+    let begin: Option<f32> = .None
+    lines.map { l =>
+        let left = left_of_pieces(l, items)
+        let goes_on = begin is .Some(b) && left > b + LEAST_INDENT * l.high && left < b + MOST_INDENT * l.high
+        if !goes_on { begin = .Some(left) }
+        goes_on
+    }
+}
+
+/// Whether each line in the cells of a row is a text of its own: there are as many in all of them, none begins with a small letter, and
+/// where one begins, it had room in the line above in half of the columns or more.
+priv fn have_lines_apart(lines: Vec<Vec<PieceLine>>, items: Vec<TextItem>, right: Vec<f32>) -> bool {
+    let full = (Vec.from_fn(lines.len()) { c => c }).filter { c => !lines[c].is_empty() }
+    if right.len() != lines.len() || full.len() < 2 || (full.any { c => lines[c].len() != lines[0].len() }) { return false }
+    (Vec.from_fn(lines[0].len() - 1) { i => i + 1 }).all { k =>
+        let early = full.count { c =>
+            let (above, next) = (lines[c][k - 1].items.clone(), lines[c][k].items[0])
+            let last = above[above.len() - 1]
+            let word = first_word_of(items[next].text).char_count().to_f32() / std.num.max(items[next].text.char_count(), 1).to_f32() * items[next].width
+            items[last].x + items[last].width + word + 0.5 * items[next].height < right[c]
+        }
+        2 * early >= full.len() && !(full.any { c => starts_lowercase(text_of_pieces(lines[c][k], items)) })
+    }
+}
+
+priv fn first_word_of(text: str) -> str {
+    let words = words_of(text)
+    if words.is_empty() { "" } else { words[0].clone() }
+}
+
+/// The rows that one row holds where each text begins at the left edge of its column and its further lines are indented, as in a table
+/// with lines drawn between its columns but none between its rows. `.None` without such lines.
+priv fn parted_at_names(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, near: f32, items: Vec<TextItem>, right: Vec<f32>) -> Option<Vec<Vec<Cell>>> {
+    if row.len() < 2 || lines[0].len() < 2 { return .None }
+    let goes_on = lines.map { ls => lines_that_go_on(ls, items) }
+    let starts: Vec<f32> = []
+    for i in 0..lines[0].len() { if !goes_on[0][i] { starts.push(lines[0][i].mid) } }
+    if starts.len() < 2 { return .None }
+    // dots that lead on also tell where a name ends
+    let indented = goes_on[0].count({ g => g }) + lines[0][..lines[0].len() - 1].to_vec().count({ l => trim_both(items[l.items[l.items.len() - 1]].text).ends_with("....") })
+    // a name that begins beside a text that goes on belongs to the row above it
+    let all = starts.len()
+    let further: Vec<f32> = []
+    for c in 1..row.len() { for i in 0..lines[c].len() { if goes_on[c][i] { further.push(lines[c][i].mid) } } }
+    starts.retain { h => !(further.any { m => (h - m).abs() <= near }) }
+    if starts.len() < 2 || 3 * starts.len() < 2 * all { return .None }
+    let filled: Set<u64> = Set.new()
+    let above = starts[0]
+    for c in 1..row.len() { for i in 0..lines[c].len() {
+        let l: view PieceLine = lines[c][i]
+        above = above.min(l.mid)
+        if goes_on[c][i] { indented += 1 }
+        if starts.find_index({ h => (h - l.mid).abs() <= near }) is .Some(k) { filled.insert(k) }
+    } }
+    // the end of a row of the page before
+    if above < starts[0] - near {
+        starts.push(above)
+        starts.sort_by { a, b => total_cmp(a, b) }
+    }
+    if (indented == 0 && !have_lines_apart(lines, items, right)) || filled.len() < 2 || 2 * filled.len() < starts.len() { return .None }
+    let cells: Vec<Vec<Cell>> = []
+    for c in 0..row.len() {
+        let own: Vec<Vec<u64>> = Vec.from_fn(starts.len()) { _ => [] }
+        for l in lines[c] { own[std.num.max(1, starts.count { h => h <= l.mid + near }) - 1].append_copy(l.items) }
+        let .Some(parts) = cell_of_parts(row[c], own, items, true) else { return .None }
+        cells.push(parts)
+    }
+    .Some(Vec.from_fn(starts.len()) { r => Vec.from_fn(row.len()) { c => cells[c][r].clone() } })
+}
+
 /// The rows that one row holds, if two or more lines of numbers stand in its cells: a column has a number at each height, and all
 /// texts stand at these heights.
-priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
+priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -> Option<Vec<Vec<Cell>>> {
     let lines = row.map { c => lines_of_pieces(c.text_item_indices, items) }
     let most = lines.fold(0u64) { a, l => std.num.max(a, l.len()) }
     if most < 2 || shares_items(row) { return .None }
     let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
     if parted_at_numbers(row, lines, most, near, items) is .Some(rows) { return .Some(rows) }
-    parted_by_columns(row, lines, near, items)
+    if parted_by_columns(row, lines, near, items) is .Some(rows) { return .Some(rows) }
+    parted_at_names(row, lines, near, items, right)
 }
 
 priv fn parted_at_numbers(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, most: u64, near: f32, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
@@ -485,7 +572,11 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
         }
         let has_header = b.block is .Table { header: .Some(_), .. }
         let rows: Vec<Vec<Cell>> = []
-        for r in old { if parted_row(r, items) is .Some(parts) { rows.append_cloned(parts) } else { rows.push(r.clone()) } }
+        let right = Vec.from_fn(old[0].len()) { c => old.fold(0.0f32) { a, r => r[c].text_item_indices.fold(a) { b, i => if i < items.len() { b.max(items[i].x + items[i].width) } else { b } } } }
+        for k in 0..old.len() {
+            // names of columns often have several lines
+            if parted_row(old[k], items, if k > 0 || !has_header { right } else { [] }) is .Some(parts) { rows.append_cloned(parts) } else { rows.push(old[k].clone()) }
+        }
         rows = with_whole_thousands(rows, items)
         if is_form_top(rows) {
             for r in rows {

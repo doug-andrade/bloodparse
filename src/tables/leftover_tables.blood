@@ -70,9 +70,9 @@ const MOST_PART_GAP: f32 = 8.0
 /// How often lines are parted again.
 const LEFT_MOST_CUTS: u64 = 6
 
-/// Lines from the top that may be a table.
+/// Lines from the top that may be a table. With `is_bare`, they are read as if no lines were drawn among them.
 @derive(Copy)
-priv struct LineStretch { from: u64, to: u64, cuts: u64, is_even: bool = false }
+priv struct LineStretch { from: u64, to: u64, cuts: u64, is_even: bool = false, is_bare: bool = false }
 
 /// Whether a line has two parts with a wide space between them.
 priv fn is_parted(l: Vec<TextPiece>, high: f32) -> bool { (Vec.from_fn(l.len()) { k => k }).any { k => k > 0 && l[k].x - l[k - 1].right >= LEFT_WIDE_SPACE * high } }
@@ -899,6 +899,7 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
             continue
         }
         is_open = true
+        state.rules = if s.is_bare { [] } else { rules.0.clone() }
         let words: Vec<u64> = []
         for l in lines.view_of()[s.from..s.to] { for p in l { words.append_copy(p.words) } }
         state.own = words
@@ -950,8 +951,14 @@ priv fn leftover_tables(page: NumberPage, gone: Vec<bool>, taken: Vec<RectF>, ru
         let is_small = r.rows.len() <= LEFT_FEW_ROWS
         let is_text = parted is .Some(_) || (is_small && r.columns > 2 && line_with_parted_word(page.words, lines, s, high, false) is .Some(_))
         if is_text || !is_whole_table(state, r, table_rows(header.clone(), rows.clone()), least_columns) {
-            if !s.is_even && cuts_text(state, r) { has_text_columns = true }
             let parts = if least_columns == 2 { even_lines(page.words, lines, s, high) } else { [] }
+            // lines may stand only between groups of rows
+            if parts.is_empty() && least_columns == 2 && !is_text && !s.is_bare && (rules.0.any { l => l.at > lines[s.from][0].mid && l.at < lines[s.to - 1][0].mid }) {
+                s.is_bare = true
+                left.push(s)
+                continue
+            }
+            if !s.is_even && cuts_text(state, r) { has_text_columns = true }
             if parts.is_empty() && parted is .Some(k) && !is_small && s.cuts < LEFT_MOST_CUTS {
                 parts.push(LineStretch { from: k + 1, to: s.to, cuts: s.cuts + 1, is_even: s.is_even })
                 parts.push(LineStretch { from: s.from, to: k, cuts: s.cuts + 1, is_even: s.is_even })
