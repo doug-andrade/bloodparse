@@ -56,7 +56,7 @@ def test_pages_are_those_of_liteparse(pdf):
 @pytest.mark.parametrize("output_format, extension", [("text", "txt"), ("markdown", "md"), ("md", "md")])
 def test_text_is_that_of_liteparse(pdf, output_format, extension):
     expected = pdf.parents[1] / "expected" / f"{pdf.stem}.{extension}"
-    text = LiteParse(**QUIET, output_format=output_format).parse(str(pdf)).text
+    text = LiteParse(**QUIET, output_format=output_format, old_paragraphs=True).parse(str(pdf)).text
     # the command line of LiteParse adds the end of the line, and a line for each page to its text
     if extension == "md":
         assert text.rstrip("\n") == expected.read_text().rstrip("\n")
@@ -295,7 +295,7 @@ def test_config():
 def test_command_line(sample_pdf):
     run = [sys.executable, "-m", "bloodparse"]
     done = subprocess.run([*run, "parse", sample_pdf, "--no-ocr", "-q", "--format", "markdown"], capture_output=True)
-    assert (done.returncode, done.stdout) == (0, (FIXTURES / "expected" / "sample.md").read_bytes())
+    assert (done.returncode, done.stdout) == (0, (FIXTURES / "paragraphs" / "sample.md").read_bytes())
     assert subprocess.run([*run, "parse", "missing.pdf"], capture_output=True).returncode == 1
 
 

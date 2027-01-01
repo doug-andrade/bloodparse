@@ -44,7 +44,12 @@ async function load(directory, name) {
   const package_ = await import(`${pathToFileURL(join(directory, `${name}.js`))}?copy=${copies++}`);
   const file = name === "index" ? "bloodparse.wasm" : "liteparse_wasm_bg.wasm";
   package_.initSync({ module: readFileSync(join(directory, file)) });
-  return package_;
+  if (name !== "index") return package_;
+  // LiteParse's way to cut paragraphs, as compare.py does
+  const LiteParse = class extends package_.LiteParse {
+    constructor(options) { super({ ...options, oldParagraphs: true }); }
+  };
+  return { ...package_, LiteParse };
 }
 
 /** Everything about a value that a caller can see, but for the order of its fields and the kind of a list of bytes. */

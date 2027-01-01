@@ -44,7 +44,7 @@ def run(program, pdf, case):
             args += ["--ocr-server-url", server.url("/" + word[4:]), "--num-workers", "1"]
         else: args.append(word)
     try:
-        p = subprocess.run([program, "parse", pdf, "-q", "--format", "json", "--extract-blocks", *args], capture_output=True, env=env, timeout=120)
+        p = subprocess.run([program, "parse", pdf, "-q", "--format", "json", "--extract-blocks", *args, *(["--old-paragraphs"] if program == ROOT / "bp" else [])], capture_output=True, env=env, timeout=120)
     except subprocess.TimeoutExpired:
         return {"exit": "timeout", "blocks": None, "digest": ""}
     finally:

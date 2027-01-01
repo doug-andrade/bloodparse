@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scores how Markdown is cut into paragraphs, titles and items of lists, on the pages of `train_paragraph_ends.py`.
 
-    score_paragraphs.py WORK BP [--part b] [--pages 900] [OPTION ...]      such as --new-paragraphs, for `bp parse`
+    score_paragraphs.py WORK BP [--part b] [--pages 900] [OPTION ...]      such as --old-paragraphs, for `bp parse`
 
 Of the pages set aside: the tagged ones of the web, whose tags are often wrong, and those of DocLayNet, whose blocks people marked. An
 end counts if the letters around it stand once in the text, outside tables. A page is cut right if no end is missed and none is

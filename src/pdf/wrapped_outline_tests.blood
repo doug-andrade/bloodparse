@@ -77,8 +77,9 @@ test "headings with bookmarks of their own stay apart" {
 }
 
 test "a title that repeats its first line is joined as before" {
+    // where the page lacks the rest of it, only LiteParse's rules do
     for title in ["Safety Safety", "Safety Safety Procedures"] {
-        let blocks = blocks_with_bookmarks(title_lines(["Safety", "Safety"], 14.0), [HeadingSize { size: 14.0, level: 1 }], [bookmark(title, 1, .Some(692.0))])
+        let blocks = blocks_with_bookmarks(title_lines(["Safety", "Safety"], 14.0), [HeadingSize { size: 14.0, level: 1 }], [bookmark(title, 1, .Some(692.0))], title == "Safety Safety Procedures")
         assert headings_in(blocks) == ["1 Safety Safety"]
     }
 }

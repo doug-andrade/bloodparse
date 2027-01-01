@@ -36,8 +36,9 @@ scripts/check_docs.py                  # after a change to the docs, or to which
   script in `docs/checks.md`, what a user notices in `CHANGELOG.md`, and code, data or fonts of others in `NOTICE`.
 
 ## Never
-- Edit anything in `fixtures` to make a check pass. Most of it is LiteParse's own output. `fixtures/fixed` has ours where it
-  differs on purpose: add to it only for an entry in `DIFFERENCES.md` that Doug has agreed to, after looking at each difference.
+- Edit anything in `fixtures` to make a check pass. Most of it is LiteParse's output. `fixtures/fixed` has ours where it
+  differs on purpose: add to it only for an entry in `DIFFERENCES.md` that Doug has agreed to, after looking at each difference. `fixtures/paragraphs`
+  is ours too. The checks compare with LiteParse by `--old-paragraphs`.
 - Add LlamaIndex's model weights (OCRia-nano), their config, their lists of characters or their output, or a command that
   downloads them: they aren't open source. The checks make up models of their own. Files of the accuracy test sets stay out too.
 - Publish a package, tag a version or reserve a name without Doug's word.

@@ -43,7 +43,7 @@ fn ocr_merge_line(line: str) -> str needs { std.sys.Stdio } fails { std.json.Bad
     let parsed: Vec<ParsedPage> = []
     for p in pages { parsed.push(project_page(p.clone(), true)) }
     let faint = pages.map { p => p.text_items.map { it => it.ocr_faint } }
-    let markdown = apply_layout(mut parsed, [], LiteParseConfig { image_mode: .Off, keep_headers_footers: true }, true)
+    let markdown = apply_layout(mut parsed, [], LiteParseConfig { image_mode: .Off, keep_headers_footers: true, old_paragraphs: true }, true)
     for p in mut parsed {
         p.markdown = ""
         turn_page_back(mut p)

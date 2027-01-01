@@ -52,7 +52,7 @@ def results_of(answer):
 def parses(program, models, pdf, options):
     out = {}
     for f in FORMATS:
-        code, text = run(models, program, "parse", pdf, "-q", "--format", f, *options)
+        code, text = run(models, program, "parse", pdf, "-q", "--format", f, *options, *(["--old-paragraphs"] if program == ROOT / "bp" else []))
         out[f] = [code, json.loads(text) if f == "json" and code == 0 else text]
     return out
 

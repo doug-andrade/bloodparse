@@ -34,7 +34,7 @@ for (const name of NAMES) {
 
   test(`${name}: Markdown is that of LiteParse`, async () => {
     for (const outputFormat of ["markdown", "md"]) {
-      const { text } = await new LiteParse({ ...QUIET, outputFormat }).parse(pdf(name));
+      const { text } = await new LiteParse({ ...QUIET, outputFormat, oldParagraphs: true }).parse(pdf(name));
       assert.equal(text.trimEnd(), expected("expected", `${name}.md`).trimEnd());
     }
   });

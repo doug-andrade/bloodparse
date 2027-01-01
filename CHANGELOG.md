@@ -6,8 +6,6 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## Unreleased
 
 ### Added
-- `--new-paragraphs`, and `new_paragraphs` or `newParagraphs` in the packages, cuts text into paragraphs, titles and lists in a new way, for
-  Markdown and layout blocks. Far fewer paragraphs run together. It is off for now
 - `bloodparse mcp FOLDER...`, a [server for AI agents](docs/usage.md#for-ai-agents-an-mcp-server) by the Model Context Protocol. An agent can list,
   read and search the documents in the folders that you name, one by one or all at once, and look at their pages, but reach no other file. It works over stdin and stdout
 - A warning for each page of a scan that the built-in OCR was unsure of, so that many words may be wrong, and for one that shows
@@ -20,6 +18,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   does on x86-64. There is no download for it: [CONTRIBUTING.md](CONTRIBUTING.md#set-up) says how to build it
 
 ### Changed
+- Markdown and layout blocks cut text into paragraphs, titles and lists in a new way. Paragraphs without a gap between them no longer run together, and more titles are
+  found, such as those of sections of laws. On pages that it wasn't made with, those with every paragraph cut right went from 58 to 229 of 426 and from 225 to 583 of 993.
+  Markdown of a PDF takes about 11% more processor time for it. `--old-paragraphs`, and `old_paragraphs` or `oldParagraphs` in the packages, brings back the old way.
+  A later version will drop it
 - Tables in Markdown and layout blocks are found in a new way. It finds more tables of text, and takes fewer lists, charts and columns of text for tables.
   `--old-tables`, and `old_tables` or `oldTables` in the packages, brings back the tables of 0.2. A later version will drop it
 - With `--target-pages`, or `--max-pages` under 100, damage to parts of the PDF that these pages don't use is no longer reported

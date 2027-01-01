@@ -980,7 +980,7 @@ fn run_dump(c: DumpCommand) -> u8 needs { Pdfium, Resvg, Tesseract, OnnxRuntime,
     }
     let config = LiteParseConfig {}
     if c.markdown || c.signals || c.text_tables || c.ruled_tables || c.paragraph_ends || c.table_model.is_some() {
-        config = LiteParseConfig { output_format: .Markdown, emit_word_boxes: true, extract_text_metadata: true, extract_content_bounds: true }
+        config = LiteParseConfig { output_format: .Markdown, emit_word_boxes: true, extract_text_metadata: true, extract_content_bounds: true, old_paragraphs: true }
     }
     let options = PageOptions.from_config(config)
     // compared with LiteParse's, which reads them for every format
