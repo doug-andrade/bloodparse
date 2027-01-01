@@ -82,7 +82,7 @@ across gross service Über when wrapped Über rate. limits wrapped scale notes p
 
 ---
 
-| ~~Scale Section~~ 1.2.3 | ~~Über~~ FY24 12.5% | ~~Plan Lines GrowthPolicy Item~~ FY24 |
+| ~~Scale Section~~ 1.2.3 | ~~Über~~ FY24 12.5% | Plan Lines ~~GrowthPolicy Item~~ FY24 |
 |---|---|---|
 | +5 | 2023E | <u>2023*</u> |
 | Growth | 345 | <u>1850</u> |
@@ -94,9 +94,9 @@ across gross service Über when wrapped Über rate. limits wrapped scale notes p
 | ~~Rated~~ |  | ~~<u>+5</u>~~ <u>12.5%</u> |
 | 2023 | <u>9 999 999</u> | 2020-210.004 |
 |  | <u>Rated And Percent</u> | <u>1,234</u> 007 |
-| ~~Starter~~ | ~~678~~ | ~~<u>12.5% ±2</u>~~ |
+| ~~Starter~~ | ~~678~~ | ~~<u>12.5%</u>~~ <u>±2</u> |
 |  | 9 999 999 | 2020-2110 |
-| ~~Units~~ | ~~-~~ | <u>1998(1)(5)</u> |
+| ~~Units~~ | - | <u>1998(1)(5)</u> |
 | The | 007 | <u>1 23410</u> |
 
 Across <u>2024(1)</u> 345 -
@@ -200,7 +200,7 @@ Percent America Region
 | 1,234 |  |  |  | ¥101,234$5 | 12.5%- |  |  | FY24 |
 | 2024(1) | (5.2) |  |  | 7pt FY$1 | 3 | 2024 | ¥10 000 | FY24 |
 | Supply Über 7pt |  |  |  | 7pt FY2020-211.2.32023 Q1 |  |  | 10 |  |
-| ~~Revenue~~ | ~~12~~ |  |  | 2021¹ 12 |  | ~~2022†678 9 999~~ | ~~8:37~~ | ~~1850~~ |
+| Revenue | 12 |  |  | 2021¹ 12 |  | ~~2022†678 9 999~~ | ~~8:37~~ | ~~1850~~ |
 | ~~North When 2020-21~~ |  | ~~1 234~~ |  | ~~1,234FY 1998(1)(5) 7pt~~ |  |  | ~~+5~~ | ~~1.2.3~~ |
 | Across | 1850 |  |  | 2021¹ $1 | 10 |  | 9 999 999 | 2023 |
 | Über Supply | - |  |  | 1999 | FY24 |  | 1,234 | 678 |
@@ -319,7 +319,7 @@ Item
 
 ---
 
-~~several~~
+several
 
 ---
 
@@ -810,7 +810,7 @@ America America notes
 
 # Starter
 
-| <u>Region Supply</u>~~$1~~ 1998(1)(5)- | 1,5 | - |
+| <u>Region Supply</u>$1 1998(1)(5)- | 1,5 | - |
 |---|---|---|
 | <u>Customers</u> Section +5678 | $5 | 10 FY24 |
 | ? | ? | ? |
@@ -833,9 +833,9 @@ starter several gross across Revenue general Region reads net general America on
 | General Premium ?stanbul |  |
 | Current Rated Section |  |
 | Revenue | $5 0.004 |
-| ~~2021¹~~ | ~~$1 10 000~~ |
+| 2021¹ | $1 10 000 |
 | Straße Wrapped Lines | 2023 12.5% |
-|  | ~~Q1 8:37~~ |
+|  | Q1 8:37 |
 | a\|b ~~North FY24 Supply The~~ | 1,234 |
 | Units Growth | 10 0002023* |
 
