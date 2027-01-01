@@ -269,3 +269,10 @@ test "a word parted at the end of a line is whole again in its cell" {
     assert keeps_hyphen("fish-", "market", known) && keeps_hyphen("self-", "employed", known)
     assert !keeps_hyphen("work-", "place", known) && !keeps_hyphen("mar-", "ket", known)
 }
+
+test "names of columns in the middle of their cells stay in one row" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 200.0], [["Share of the people in the\nState as of the third\nday", "Payment as a share of\nthe whole of what the\nState is to get"], ["below 95%", "15%"], ["below 96%", "13%"], ["below 97%", "11%"]])
+    page.items[2].x = 60.0
+    assert page.repaired()[0].len() == 4
+}

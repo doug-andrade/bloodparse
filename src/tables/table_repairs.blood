@@ -301,7 +301,15 @@ priv fn parted_row(row: Vec<Cell>, items: Vec<TextItem>, right: Vec<f32> = []) -
     let near = lines.fold(std.f32.INFINITY) { a, l => l.fold(a) { b, x => b.min(x.high) } } * 0.4
     if parted_at_numbers(row, lines, most, near, items) is .Some(rows) { return .Some(rows) }
     if parted_by_columns(row, lines, near, items) is .Some(rows) { return .Some(rows) }
+    // names of columns in the middle of their cells
+    if right.is_empty() && lines.any({ ls => is_centred(ls, items) }) { return .None }
     parted_at_names(row, lines, near, items, right)
+}
+
+/// Whether the lines of a cell start at different places, further from each other than an indent.
+priv fn is_centred(lines: Vec<PieceLine>, items: Vec<TextItem>) -> bool {
+    let left = lines.fold(std.f32.INFINITY) { a, l => a.min(left_of_pieces(l, items)) }
+    lines.any { l => left_of_pieces(l, items) - left > MOST_INDENT * l.high }
 }
 
 priv fn parted_at_numbers(row: Vec<Cell>, lines: Vec<Vec<PieceLine>>, most: u64, near: f32, items: Vec<TextItem>) -> Option<Vec<Vec<Cell>>> {
@@ -722,6 +730,7 @@ priv fn keeps_hyphen(a: str, b: str, known: std.BTreeSet<str>) -> bool {
     let (first, rest) = (bare_word(a.replace("-", " ").trim()), bare_word(b))
     match first {
         "non" | "self" | "twenty" | "thirty" | "forty" | "fifty" | "sixty" | "seventy" | "eighty" | "ninety" => return !known.contains("${first}${rest}")
+        "pre" => if rest == "tax" { return true }
         _ => {}
     }
     first.len() > 2 && rest.len() > 3 && known.contains(first) && known.contains(rest) && !known.contains("${first}${rest}")

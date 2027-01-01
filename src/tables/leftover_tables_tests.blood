@@ -566,3 +566,17 @@ test "a text beside lists of names is no column of theirs" {
     assert !runs_beside_lists(["oak", "ash", "elm", "fir", "yew", "box", "bay", "fig", "pear", "plum"])
     assert !runs_beside_lists(["1 in", "2 in", "3 in", "4 in", "5 in", "6 in", "7 in", "8 in", "9 in", "10 in"])
 }
+
+/// Rows with the same texts in each, in turns.
+priv fn rows_in_turns(n: u64, one: [str], other: [str]) -> Vec<Vec<Cell>> {
+    Vec.from_fn(n) { k => (if k % 2 == 0 { one.to_vec() } else { other.to_vec() }).map { t => Cell { text: t.clone() } } }
+}
+
+test "running text above a table in the same columns is told from its rows" {
+    let rows = rows_in_turns(10, ["time spent by the office", "we look at the likely"], ["doing all of the reviews", "savings in time for the"])
+    rows.append_move(rows_in_turns(12, ["ACA", "Affordable Care Act."], ["CDC", "Centers for Disease Control."]))
+    assert rows_of_text(rows) == 10 || rows_of_text(rows) == 11
+    assert rows_of_text(rows[10..].to_vec()) == 0
+    // values that start with a small letter aren't text that goes on
+    assert rows_of_text(rows_in_turns(12, ["Female", "n = 9 (90.0%)", "n = 23 (84.6%)"], ["Male", "n = 0 (0.0%)", "n = 2 (7.7%)"])) == 0
+}

@@ -421,6 +421,9 @@ priv fn goes_on_after(word: view str) -> bool {
     }
 }
 
+/// Whether three words or more have several letters, unlike in "n = 1 (10%)".
+priv fn is_phrase(words: Vec<str>) -> bool { words.count({ w => to_chars(w).count({ c => is_alphabetic(c) }) > 1 }) > 2 }
+
 /// Whether the first or last column of a table is a text that goes on from row to row, beside lists in the other ones.
 pub fn has_running_column(t: NumberTable) -> bool {
     let .Table { header, rows } = t.block.block else { return false }
@@ -434,7 +437,7 @@ pub fn has_running_column(t: NumberTable) -> bool {
                 let words = words_of(own[k])
                 let last = words[words.len() - 1]
                 // names and sizes, such as "12 in", are shorter
-                words.len() > 2 && (last.ends_with("-") || goes_on_after(last) || (starts_lowercase(own[k + 1]) && !(last.ends_with(".") || last.ends_with(";") || last.ends_with(":"))))
+                is_phrase(words) && (last.ends_with("-") || goes_on_after(last) || (starts_lowercase(own[k + 1]) && !(last.ends_with(".") || last.ends_with(";") || last.ends_with(":"))))
             }
             5 * flows >= 2 * own.len()
         }
@@ -449,7 +452,7 @@ priv fn rows_of_text(rows: Vec<Vec<Cell>>) -> u64 {
     for k in 0..rows.len() - 1 {
         let on = (Vec.from_fn(rows[k].len()) { c => c }).count { c =>
             let words = words_of(rows[k][c].text)
-            if words.len() < 3 { false } else {
+            if !is_phrase(words) { false } else {
                 let last = words[words.len() - 1]
                 starts_lowercase(rows[k + 1][c].text) && !(last.ends_with(".") || last.ends_with(";") || last.ends_with(":")) || goes_on_after(last) && !is_blank(rows[k + 1][c].text)
             }
