@@ -112,9 +112,10 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     // the text tells more than what is drawn there, if it gives as many rows and hides fewer
     for _ in 0..MOST_READINGS {
         if misleading.is_empty() { break }
-        // the drawings come from the copy
-        page.graphics = []
+        // without a copy of its drawings, which come from `graphics`. What follows still needs the page's own
+        let drawn = std.mem.take(mut page.graphics)
         let other = page.clone()
+        page.graphics = drawn
         other.projected_lines = lines.clone()
         other.graphics = graphics.clone()
         other.image_refs = pictures.clone()

@@ -310,6 +310,16 @@ has | 42°34.78′ N. lat., 124°46.56′ W. long.;
 has | 40°17.17′ N. lat., 124°32.21′ W. long.;
 notheading | 47°03.34′ N. lat.
 
+== cfr40v5-p583.pdf
+# Code of Federal Regulations 2022, title 40, volume 5, PDF page 583. A table with a line below each group of rows, whose titles stand in its middle
+row | Section 13 | Nonattainment new source review permit requirements. | 10/13/2015 | 7/5/2016 | 6/2/2016, 81 FR 35273.
+row | Section 14 | Incorporation by reference. | 2/5/2018 | 10/22/2018 | 83 FR 47565, 9/20/18.
+row | Section 02 | Sweetwater County particulate matter regulations. | 10/29/1999 | 8/27/2004 | 69 FR 44965, 7/28/04.
+row | Section 05 | Ozone nonattainment emission inventory rule. | 11/22/2013 | 10/24/2016. | 81 FR 58399, 8/25/16.
+! header | Rule No. | Rule title | State effective date | EPA Effective date | Final rule citation/date | Comments
+! row | Section 16 | Air Quality Division, State Implementation Plan. | 4/21/2016 | 5/25/2017 | 82 FR 18994, 4/25/2017 | CAA section 128 Requirements.
+order | Section 13 | Chapter 07. Monitoring Regulations. | Chapter 10. Smoke Management. | Section 16
+
 == cfr40v28-p89.pdf
 # Code of Federal Regulations 2021, title 40, volume 28, PDF page 89. A table with lines between the columns only, and text on its side in the margin
 header | Industry and EPA hazardous waste No. | Hazardous waste | Hazard code
