@@ -105,6 +105,9 @@ step of our own before that, for Markdown and `--extract-blocks`:
 - Lines of running text from another region of the page, such as the column of text beside a table, are left out of it, and stay text.
   That needs at least half of the rows beside them to have names of their own.
 - The page's number right below a table, such as "- 15 -", is no part of it and comes after it.
+- The name of the rows below it, such as "Unpaid obligations:", is a row of its own, and isn't joined to the label above it.
+- Names with a year over each column of numbers, such as "2023 actual", are the header also where they stand up to four lines above the
+  numbers, as where drawn lines and the title of the first rows come between.
 - Names of groups of rows left of the table, such as "MPT" beside its rows "7B" and "30B", get a column of their own.
 - Lines below the names that give sizes, such as "7.1B" and "6.9B", are rows of the table and no names.
 - Dots that lead from a label to its numbers make no rows, also where their boxes are only as high as the dots.
@@ -140,7 +143,8 @@ A second round, for Markdown and `--extract-blocks`:
   between them.
 - **Tables are repaired** before their headings are read (`table_repairs.blood`): a row whose cells hold several lines of numbers
   at the same heights becomes a row for each. Latitudes and longitudes, ranges such as 3.5-3.6, marks of notes between them and names of several
-  lines beside them count too, if two columns or more hold numbers. Numbers in one merged cell get the cells of the columns they stand in, and numbers
+  lines beside them count too, if two columns or more hold numbers. A row also becomes several where its names each start at the left
+  edge and go on in lines further in, or where entries beside one label start at the same heights. Numbers in one merged cell get the cells of the columns they stand in, and numbers
   cut at the spaces between their thousands are whole again, unless they may be two columns of three digits. Names or numbers
   right beside a table of numbers, a line for each row, become a column of it, or several. Labels and values
   at the top of a form, such as "State: Texas Filing Company:", are lines of text, but not where two parties sign beside each
@@ -162,6 +166,9 @@ A second round, for Markdown and `--extract-blocks`:
   middle, or such numbers below the chart. Each axis is written on a line of its own, and the other numbers and names of the
   chart as lines of text, the values of a bar behind its name ("Spring: 37 3"). Before, they became tables, titles and rules. A chart whose text reads as a table, with values beside
   six names or more, or that has a table in it, is left to the finders of tables. `--old-tables` turns this off.
+- **Words parted at the end of a line** are whole again in cells and names of columns, "re-sponse" as "response", as they are in paragraphs. The hyphen
+  stays after "non" and "self", after tens such as "twenty", and where the page has both parts as words of their own, unless the page also
+  has the word without it. LiteParse keeps all hyphens in cells. `--old-tables` does too.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
   the layout blocks, cells are plain text still.
 - **Yearly reports** with a link to their contents on every page aren't taken for a table of contents.
@@ -218,8 +225,13 @@ without, and each reads the page region by region. Those two no longer run first
    These few lines give way to a larger table that goes on with them, and columns of text of the page are no such text. Lines that part a word at
    their end, while the next one goes on with it at the left and below the space between two parts, are running text, so no small table is made of
    them, and a larger one is cut there.
+   Text in columns is refused also where many rows end with a part of a word that goes on at the left of the next one, where a column has the
+   same word with a comma in nearly all rows, and where the first or last column is a text that runs on beside lists of names. Such text right above a table is cut off it.
+   Dots that lead from the cells of one column to those of the next tell a table. Where lines drawn between groups of rows make no table, the lines of text are read once more without them.
    Names of columns that are set sideways go above their columns (`turned_headers.blood`). Two halves side by side whose rows stand at the same heights are one table.
    A row below at the same edges is the table's last, and so is a line that goes on with a sentence of its last row (`table_ends.blood`).
+   On a page with text turned in its margin, drawn lines are looked for where its level text is: layout moves that text down below the turned one,
+   and LiteParse leaves the lines where they were, so that it finds no drawn table there.
 3. A drawn grid with lines between its columns takes the place of tables that lack a tenth of its text, such as a column of long descriptions.
 4. The columns of white space (`aligned_tables.blood`) in what is still left, and then LiteParse's drawn grids, for more than two columns or three rows.
 

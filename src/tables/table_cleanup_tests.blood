@@ -163,3 +163,9 @@ test "the cell of a slot is told by its place only where no cell spans several" 
         } }
     }
 }
+
+/// A test of our own: LiteParse joins such a name to the label above it.
+test "the name of the rows below isn't joined to the label above" {
+    assert cleaned(merged_with(["Code|Name|2024", "0109|Costs of land|193", "|Credit programs:|", "0741|Savings|215", "|of any kind|", "0900|Total|408"], 1))
+        == ["Code|Name|2024", "0109|Costs of land|193", "|Credit programs:|", "0741|Savings of any kind|215", "0900|Total|408"]
+}

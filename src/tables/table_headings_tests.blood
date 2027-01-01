@@ -83,6 +83,26 @@ test "words go from a text into the heading below it, and none is lost" {
     assert text_without("Repaid Due", "paid").is_none()
     assert text_without("**Paid Due**", "Due").is_none()
     assert text_without("Paid", "").is_none()
+    // a word that was parted by a hyphen, its end first
+    assert text_without("Sound slow response", "${REST_OF_WORD}sponse", true) == .Some("Sound slow re")
+    assert text_without("Sound slow re", "slow re-", true) == .Some("Sound")
+    assert text_without("Sound slow response", "slow re-", true) == .Some("Sound sponse")
+    assert text_without("Sound slow response", "slow re-").is_none()
+    assert text_without("Sound slow response", "${REST_OF_WORD}slow", true).is_none()
+}
+
+test "a name whose word is parted between two lines stands over its column" {
+    let lines = [
+        pieces_line(100.0, [("Sound", 300.0)])
+        pieces_line(112.0, [("Hours a day", 72.0), ("slow re-", 296.0)])
+        pieces_line(124.0, [("sponse", 300.0)])
+        pieces_line(142.0, [("8", 72.0), ("90", 310.0)])
+        pieces_line(156.0, [("6", 72.0), ("92", 310.0)])
+        pieces_line(170.0, [("4", 72.0), ("95", 310.0)])
+        pieces_line(184.0, [("3", 72.0), ("97", 310.0)])
+    ]
+    let read = read_page(lines, [])
+    assert read[read.len() - 1][..2].to_vec() == ["Hours a day | Sound slow re-sponse", "8 | 90"]
 }
 
 test "a title and a text that runs past the table are no heading" {

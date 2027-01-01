@@ -220,3 +220,52 @@ test "one piece of text makes one line, as it does with another twice" {
     assert one[0].mid == twice[0].mid && one[0].high == twice[0].high
     assert lines_of_pieces([blank], p.items).is_empty() && lines_of_pieces([9], p.items).is_empty() && lines_of_pieces([], p.items).is_empty()
 }
+
+/// Adds a table whose cells have lines further in where a line of theirs starts with ">".
+priv fn RepairPage.hanging(mut p: RepairPage, xs: [f32], rows: [[str]]) {
+    p.table(100.0, xs, rows)
+    for i in mut p.items { if i.text.starts_with(">") {
+        i.text = i.text.replace(">", "")
+        i.x += 8.0
+    } }
+    p.blocks[0].block = table_of(rows_without(p.blocks[0].block, ">", ""), true)
+}
+
+/// The rows of a table with a sign in its cells replaced.
+priv fn rows_without(block: Block, sign: str, by: str) -> Vec<Vec<Cell>> {
+    (plain_rows(block) ?? []).map { r => r.map { c =>
+        let cell = c.clone()
+        cell.text = c.text.replace(sign, by)
+        cell
+    } }
+}
+
+test "names with their further lines indented each start a row" {
+    let page = RepairPage {}
+    page.hanging([0.0, 200.0, 340.0], [["Use", "Limit", "See"], ["To clear wine and\n>keep it so\nTo remove smells\nTo sweeten juice\n>before it stands", "30 pounds for each\n>1000 gallons\nnone\n5 pounds", "Part 184\n\nPart 185\nPart 186"]])
+    assert page.repaired()[0][1..] == ["To clear wine and keep it so | 30 pounds for each 1000 gallons | Part 184", "To remove smells | none | Part 185", "To sweeten juice before it stands | 5 pounds | Part 186"]
+    // the lines of one text are no rows
+    let text = RepairPage {}
+    text.hanging([0.0, 200.0, 340.0], [["Use", "Limit", "See"], ["To clear wine and\nkeep it so for all\nof the next year", "30 pounds for each\n1000 gallons that\nare made there", "Part 184"]])
+    assert text.repaired()[0].len() == 2
+}
+
+test "entries at the same heights beside one label each have a row" {
+    let page = RepairPage {}
+    page.hanging([0.0, 200.0, 340.0], [["Use", "Made from", "See"], ["To turn starch\n>into sugar\n>in juice\n", "the black mold or\n>barley malt\nthe bread mold\nthe hay germ", "Opinion of the\n>agency\nPart 173\nPart 184"]])
+    let cells: Vec<Cell> = (plain_rows(page.blocks[0].block) ?? [])[1].clone()
+    assert (parted_at_entries(cells, page.items) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["To turn starch into sugar in juice | the black mold or barley malt | Opinion of the agency", " | the bread mold | Part 173", " | the hay germ | Part 184"]
+}
+
+test "a word parted at the end of a line is whole again in its cell" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 200.0], [["Sound re-\nsponse", "Level"], ["well-\nKnown", "a-\nb"], ["north-south", "left over-\nnight"]])
+    page.blocks[0].block = table_of(rows_without(page.blocks[0].block, "- ", "-"), true)
+    let whole = with_whole_words(page.blocks.clone(), page.items)
+    assert (plain_rows(whole[0].block) ?? []).map({ r => std.text.join(row_of_texts(r), " | ") }) == ["Sound response | Level", "well-Known | a-b", "north-south | left overnight"]
+    // words of their own keep their hyphen
+    let known: std.BTreeSet<str> = std.BTreeSet.new()
+    for w in ["fish", "market", "work", "place", "workplace"] { known.insert(w.clone()) }
+    assert keeps_hyphen("fish-", "market", known) && keeps_hyphen("self-", "employed", known)
+    assert !keeps_hyphen("work-", "place", known) && !keeps_hyphen("mar-", "ket", known)
+}
