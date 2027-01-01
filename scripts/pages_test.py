@@ -110,6 +110,7 @@ class Facts(unittest.TestCase):
             self.assertFalse(check("one", "one", "one", "one"))
             self.assertIn("fails on every page", check("one", "one", None, None))
             self.assertIn("fails on every page", check(None, None, "one", "one"))
+            self.assertIn("prints nothing", check("one", "one", "", "\n"))
             self.assertEqual(check("one", None, "one", "one"), True)
             with self.assertRaises(SystemExit):
                 check_pages.read(folder / "missing", folder / "a.pdf", [])
@@ -212,7 +213,8 @@ class Judging(unittest.TestCase):
             for name in ("held", "open"):
                 (folder / name).mkdir()
                 (folder / name / "pages.tsv").write_text("name\tfile\tpage\tkind\nfirst\ta.pdf\t1\tweb\npage-b\tb.pdf\t1\tweb\n")
-            texts = {("old", "a.pdf"): "one", ("old", "b.pdf"): "two", ("new", "a.pdf"): "one", ("half", "a.pdf"): "one"}
+            texts = {("old", "a.pdf"): "one", ("old", "b.pdf"): "two", ("new", "a.pdf"): "one", ("half", "a.pdf"): "one",
+                     ("empty", "a.pdf"): "", ("empty", "b.pdf"): "\n"}
             with mock.patch.object(judge_pages, "run", lambda program, file, *options: texts.get((program, file.name))), mock.patch.object(judge_pages, "picture"):
                 for name in ("held", "open"):
                     with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -221,8 +223,9 @@ class Judging(unittest.TestCase):
                     self.assertIn("can't read 1 pages", said.getvalue())
                     self.assertEqual("page-b" in said.getvalue(), name == "open")
                     self.assertEqual(len(json.loads((folder / name / "out/key.json").read_text())), 1, "an empty output isn't to be judged")
-                    with self.assertRaises(SystemExit):
-                        judge_pages.score(argparse.Namespace(folder=folder / name, programs=["old", "broken"]))
+                    for silent in ("broken", "empty"):
+                        with self.assertRaises(SystemExit):
+                            judge_pages.score(argparse.Namespace(folder=folder / name, programs=["old", silent]))
                 files = [folder / "a.pdf", folder / "b.pdf"]
                 change = lambda old, new, out: judge_pages.changed(argparse.Namespace(old=old, new=new, out=folder / out, files=files, ocr=False, pick=4, seed=1))
                 with mock.patch.object(judge_pages.concurrent.futures, "ProcessPoolExecutor", judge_pages.concurrent.futures.ThreadPoolExecutor), \
@@ -230,7 +233,7 @@ class Judging(unittest.TestCase):
                     self.assertTrue(change("old", "half", "1"))
                     self.assertIn("b.pdf: FAIL the new program can't read it", said.getvalue())
                     self.assertFalse(change("half", "old", "2"))
-                    for pair in (("old", "broken"), ("broken", "old")):
+                    for pair in (("old", "broken"), ("broken", "old"), ("empty", "old")):
                         with self.assertRaises(SystemExit):
                             change(*pair, "3")
 

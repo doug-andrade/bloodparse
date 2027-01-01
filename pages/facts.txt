@@ -169,7 +169,6 @@ has | tained by your spouse’s employer from September 30 through December 31, 
 ! break | in the Instructions for Form 1040). | One of the following statements must
 break | on Form 1040 or 1040-SR, line 1a. | But if you were also eligible
 ! break | as guaranteed payments. | If you are a more-than-2% shareholder
-! break | to figure the deduction. | A qualified small employer
 break | health plan maintained by an employer. | Example. If you were eligible
 notheading | If you are a partner, the policy
 notheading | You were a partner with net earnings

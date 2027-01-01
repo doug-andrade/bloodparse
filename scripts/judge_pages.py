@@ -51,6 +51,12 @@ def run(program, file, *options):
     return done.stdout.decode(errors="replace") if done.returncode == 0 else None
 
 
+def stop_if_silent(program, texts):
+    """A program that reads nothing at all can't be compared."""
+    if not any((text or "").strip() for text in texts):
+        sys.exit(f"{program} fails on every file or prints nothing: it can't be compared")
+
+
 def picture(file, page, out):
     if pathlib.Path(file).suffix.lower() == ".pdf":
         subprocess.run(["pdftoppm", "-f", str(page), "-l", str(page), "-scale-to", "1450", "-png", "-singlefile", file, out.with_suffix("")],
@@ -94,9 +100,13 @@ def signs(old, new):
 
 
 def changed(args):
+    spoke = [False, False]
+
     def both(file):
         options = ["--max-pages", "5000", "--num-workers", "1"] + ([] if args.ocr else ["--no-ocr"])
         found = [run(program, file, *options) for program in (args.old, args.new)]
+        for side, text in enumerate(found):
+            spoke[side] |= bool((text or "").strip())
         if None in found:
             return file, [text is None for text in found], []
         pages = [text.rstrip("\n").split("\n\n-----\n\n") for text in found]
@@ -107,8 +117,7 @@ def changed(args):
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         results = list(pool.map(both, args.files))
     for side, program in enumerate((args.old, args.new)):
-        if all(isinstance(count, list) and count[side] for _, count, _ in results):
-            sys.exit(f"{program} fails on every file: it can't be compared")
+        stop_if_silent(program, ["text" if spoke[side] else ""])
     says = {(True, True): "neither program can read it", (True, False): "only the new program can read it", (False, True): "FAIL the new program can't read it"}
     for file, count, _ in results:
         if not isinstance(count, int):
@@ -186,8 +195,7 @@ def outputs(folder, pages, program):
     with concurrent.futures.ThreadPoolExecutor(max(1, os.cpu_count() // 2)) as pool:
         texts = list(pool.map(lambda p: run(program, folder / p[1], *(["--target-pages", p[2]] if p[2] != "0" else [])), pages))
     failed = [page[0] for page, text in zip(pages, texts) if text is None]
-    if len(failed) == len(pages):
-        sys.exit(f"{program} fails on every page of {folder}" if pages else f"{folder} has no pages")
+    stop_if_silent(program, texts)
     if failed:
         print(f"FAIL {program} can't read {len(failed)} pages" + ("" if is_held(folder) else ": " + ", ".join(failed)))
     return texts

@@ -208,8 +208,8 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         read_pages = [[pool.submit(read, program, file, options) for program in programs] for file, options, _ in pages]
     for program, answers in zip(programs, zip(*read_pages)):
-        if all(job.result() is None for job in answers):
-            sys.exit(f"{program} fails on every page: it can't be compared")
+        if not any((job.result() or "").strip() for job in answers):
+            sys.exit(f"{program} fails on every page or prints nothing: it can't be compared")
     good = right_pages = total = bad = better = mended = 0
     for (file, _, facts), jobs in zip(pages, read_pages):
         got = [job.result() for job in jobs]
