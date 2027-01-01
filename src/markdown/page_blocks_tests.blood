@@ -660,3 +660,14 @@ test "what is drawn moves down with the text where text in the margin moved it" 
     move_drawings(mut page, 750.0)
     assert page.graphics[0].bbox().y > 840.0 && page.graphics[1].bbox().y == 850.0
 }
+
+test "a page keeps its drawings and pictures where its blocks were read" {
+    let page = page_of([pieces_line(850.0, [("Paid", 72.0)])])
+    page.text_items = [TextItem { text: "Paid", x: 72.0, y: 100.0, width: 20.0, height: 10.0 }]
+    let box = Rect { x: 72.0, y: 100.0, width: 20.0, height: 10.0 }
+    page.projected_item_frames = [ItemFrame { projected: Rect { x: 72.0, y: 850.0, width: 20.0, height: 10.0 }, original: box }]
+    page.graphics = [.Rect { bbox: box, fill: .None, stroke: .None }]
+    page.image_refs = [ImageRef { id: "1", bbox: box, obj_index: 0, format: "png", pixel_width: 9, pixel_height: 9, rotation: 0.0, bits_per_pixel: 8, colorspace: 0 }]
+    assert page_blocks(mut page, BlockOptions {}) is .Some(_)
+    assert page.graphics[0].bbox().y == 100.0 && page.image_refs[0].bbox.y == 100.0
+}

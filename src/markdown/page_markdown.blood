@@ -98,6 +98,8 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
     // the headings of tables need the words of all lines, which `classify_page` takes
     let words = words_by_line(page.projected_lines)
     let foot = page_label(page.projected_lines, page.page_width)
+    // finding tables moves and drops some of what is drawn, which JSON and the library give as the page has it
+    let (graphics, pictures) = (page.graphics.clone(), page.image_refs.clone())
     let blocks = classify_page(mut page, options, words)
     if (blocks.all { b => b.block is .HorizontalRule || b.block is .Figure { .. } }) {
         // rules alone would stay when all text was running headers
@@ -110,6 +112,8 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         merged = read_tables_whole(with_headings(merged, page, settled.clone(), !options.old_paragraphs), page, settled, options.old_tables)
     }
     if !options.old_tables { merged = with_whole_words(merged, page.text_items) }
+    page.graphics = graphics
+    page.image_refs = pictures
     .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
 }
 
