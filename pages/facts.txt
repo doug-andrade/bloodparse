@@ -43,7 +43,7 @@ notheading | The sampling strategy shall be
 == cfr33-p1042.pdf
 # Title 33, volume 2, PDF page 1042. Ten small framed tables between the paragraphs
 row | 39°45.70′ N | 73°37.70′ W
-! row | 40°21.25′ N | 73°45.85′ W
+row | 40°21.25′ N | 73°45.85′ W
 row | 40°20.53′ N | 73°49.65′ W
 row | 38°46.33′ N | 74°55.75′ W
 row | 38°49.80′ N | 74°34.60′ W
@@ -55,10 +55,10 @@ row | 38°42.80′ N | 74°58.90′ W
 row | 38°48.32′ N | 74°55.30′ W
 row | 39°00.00′ N | 74°40.23′ W
 header | Latitude | Longitude
-! notintable | A traffic lane for southbound traffic
+notintable | A traffic lane for southbound traffic
 notintable | A traffic lane for westbound traffic
 notintable | The Two-Way Traffic Route is recommended
-! has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
+has | [CGD 84–004, 52 FR 33589, Sept. 4, 1987, as amended by USCG–2010–0351, 75 FR 36287, June 25, 2010]
 heading | § 167.172 Off Delaware Bay: Southeastern approach.
 order | § 167.170 Off Delaware Bay | § 167.171 | § 167.172 | § 167.173
 ! break | are described in §§ 167.171 through 167.174. | [CGD 97–004, 65 FR 12945, Mar. 10, 2000]

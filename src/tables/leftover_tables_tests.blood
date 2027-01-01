@@ -481,6 +481,24 @@ test "a few even lines close to the text around them are tried alone" {
     ]) == []
 }
 
+/// Three even lines below running text, with one line below them.
+priv fn even_places_above(end: str) -> Vec<(u64, u64)> {
+    even_places([
+        (100.0, [("the area is closed by", 72.0), ("lines that join the points", 190.0)])
+        (111.0, [("and by no other line, as is shown", 72.0), ("upon all of them", 247.0)])
+        (122.0, [("Part", 100.0), ("Place", 280.0)])
+        (133.0, [("Bow", 100.0), ("Front", 280.0)])
+        (144.0, [("Keel", 100.0), ("Below", 280.0)])
+        (155.0, [(end.clone(), 72.0)])
+    ])
+}
+
+test "a note in brackets with many numbers stands below a table as text does" {
+    assert even_places_above("[HBR-2011-40812, 81 HR 50713, Mar. 21, 2014, 9]") == [(2u64, 5u64)]
+    // numbers without brackets may be a row
+    assert even_places_above("HBR-2011-40812, 81 HR 50713, Mar. 21, 2014, 999") == []
+}
+
 test "text in several columns above and below a few even lines is no text around a table" {
     // three columns of text, with a list in the first two
     let rows: Vec<(f32, Vec<(str, f32)>)> = [

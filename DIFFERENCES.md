@@ -205,6 +205,7 @@ without, and each reads the page region by region. Those two no longer run first
    Justified lines, whose spaces are stretched to one width in each line, are no table where words happen to stand below each other. A table between
    drawn lines that all end with its column of the page doesn't take in a figure beside it. Where a table is close to the text
    above and below it and both were read as one, its lines are tried alone if they have as many parts each, with wide spaces between them.
+   A note in brackets, such as where a rule was published, counts as text although most of it is numbers.
    These few lines give way to a larger table that goes on with them, and columns of text of the page are no such text. Lines that part a word at
    their end, while the next one goes on with it at the left and below the space between two parts, are running text, so no small table is made of
    them, and a larger one is cut there.
