@@ -542,7 +542,14 @@ priv fn gutter_of(words: Vec<PageWord>, rows: Vec<Vec<PagePiece>>, width: f32) -
 /// Whether a word is the letters behind a number that tell which numbers differ, as "ab".
 priv fn is_mark_word(cs: Vec<u32>) -> bool { cs.len() <= 3 && !cs.is_empty() && (cs.all { c => c >= 'a' && c <= 'f' || c == '*' }) }
 
-priv fn is_time_unit(text: str) -> bool { text == "years" || text == "year" || text == "months" || text == "days" }
+/// Whether a word is a unit of time, also with the number of a note behind it.
+priv fn is_time_unit(text: str) -> bool {
+    match text {
+        "years" | "year" | "months" | "days" => true
+        "years1" | "years2" | "years3" | "years4" | "year1" | "months1" | "months2" | "days1" | "days2" => true
+        _ => false
+    }
+}
 
 /// The pieces of a row: numbers on their own, with the signs beside them, and words that stand a space apart.
 priv fn pieces_of_row(words: Vec<PageWord>, row: Vec<u64>) -> Vec<PagePiece> {

@@ -107,6 +107,7 @@ pub fn page_blocks(mut page: ParsedPage, options: BlockOptions) -> Option<Vec<Po
         let settled = settled_words(words, foot)
         merged = read_tables_whole(with_headings(merged, page, settled.clone()), page, settled, options.old_tables)
     }
+    if !options.old_tables { merged = with_whole_words(merged, page.text_items) }
     .Some(splice_soft_hyphens(rejoin_paragraphs_around_figures(unwrap_numbered_list_tables(merged))))
 }
 

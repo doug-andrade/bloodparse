@@ -4,9 +4,9 @@
 /// LiteParse has no such step.
 namespace bloodparse;
 
-/// The longest text that can be in a column beside a table, and the least rows such a table has.
 /// How many lines of numbers tell that each is a row, where texts beside them have more lines.
 const LEAST_WRAPPED_ROWS: u64 = 3
+/// The longest text that can be in a column beside a table, and the least rows such a table has.
 const MOST_SIDE_TEXT: u64 = 45
 const LEAST_SIDE_ROWS: u64 = 5
 /// The most rows of labels and values that are a form and no table.
@@ -614,4 +614,62 @@ pub fn repair_tables(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) ->
         }
     }
     out.filter { b => !is_empty_block(b.block) }
+}
+
+/// The tables with the words whole that were parted by a hyphen at the end of a line, as `dehyphenate_join` makes them in paragraphs.
+/// LiteParse keeps these hyphens in cells.
+pub fn with_whole_words(move blocks: Vec<PositionedBlock>, items: Vec<TextItem>) -> Vec<PositionedBlock> {
+    let out: Vec<PositionedBlock> = []
+    for b in move blocks {
+        if block_with_whole_words(b.block, items) is .Some(block) { b.block = block.clone() }
+        out.push(b)
+    }
+    out
+}
+
+priv fn block_with_whole_words(block: Block, items: Vec<TextItem>) -> Option<Block> {
+    match block {
+        .Table { header, rows } => {
+            let in_header = header is .Some(h) && h.any { c => may_have_parted_word(c.text, c.text_item_indices) }
+            if !in_header && !(rows.any { r => r.any { c => may_have_parted_word(c.text, c.text_item_indices) } }) { return .None }
+            let head: Option<Vec<Cell>> = if header is .Some(h) { .Some(h.map { c => with_whole_words_in(c.clone(), items) }) } else { .None }
+            .Some(.Table { header: head, rows: rows.map { r => r.map { c => with_whole_words_in(c.clone(), items) } } })
+        }
+        .MergedTable { rows, header_rows } => {
+            if !(rows.any { r => r.any { c => may_have_parted_word(c.text, c.text_item_indices) } }) { return .None }
+            let body = rows.map { r => r.map { c =>
+                let whole = c.clone()
+                whole.text = whole_words(c.text, c.text_item_indices, items)
+                whole
+            } }
+            .Some(.MergedTable { rows: body, header_rows })
+        }
+        _ => .None
+    }
+}
+
+priv fn may_have_parted_word(text: str, own: Vec<u64>) -> bool { own.len() > 1 && text.contains("-") }
+
+priv fn with_whole_words_in(move c: Cell, items: Vec<TextItem>) -> Cell {
+    if may_have_parted_word(c.text, c.text_item_indices) { c.text = whole_words(c.text, c.text_item_indices, items) }
+    c
+}
+
+/// The text of a cell without the hyphens at the ends of its lines that part a word.
+priv fn whole_words(text: str, own: Vec<u64>, items: Vec<TextItem>) -> str {
+    let out = text.clone()
+    let lines = lines_of_pieces(own, items)
+    for k in 1..lines.len() {
+        let (above, below) = (words_of(text_of_pieces(lines[k - 1], items)), words_of(text_of_pieces(lines[k], items)))
+        if above.is_empty() || below.is_empty() { continue }
+        let (a, b) = (above[above.len() - 1].clone(), below[0].clone())
+        if a.len() < 3 || !is_soft_hyphen_break(a, b) { continue }
+        for between in ["", " "] {
+            let parts = out.split("${a}${between}${b}")
+            if parts.len() != 2 { continue }
+            out = "${parts[0]}${a[..a.len() - 1]}${b}${parts[1]}"
+            break
+        }
+    }
+    out
 }
