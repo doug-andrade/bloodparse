@@ -4,14 +4,17 @@
 Draws a page of text in each of several languages, has ./bp read it without saying which it is, and counts the words that come out right.
 Then does the same without a connection, where a warning has to name the language, and with --ocr-language, which always wins.
 Also reads pages after a Japanese one, which mustn't change them (tesseract_languages.patch).
-FOLDER keeps the language data, about 150 MB, which ./bp downloads there; ~/.tesseract-rs/tessdata if not given.
-Needs Pillow, and fonts for these languages, which fc-match finds. A language without a font is left out, and said so."""
-import concurrent.futures, json, os, pathlib, random, re, subprocess, sys, tempfile
+FOLDER keeps the language data, about 150 MB, which ./bp downloads there; the folder that ./bp uses itself if not given.
+Needs Pillow, and fonts for these languages, which fc-match finds, so don't run it with without_mac_fonts.sh. A language without a font is
+left out, and said so. Without a font for any it fails."""
+import concurrent.futures, json, os, pathlib, random, re, shutil, subprocess, sys, tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 lib = str(ROOT / "vendor/lib")
+IS_MAC = sys.platform == "darwin"
+OWN_FOLDER = "~/Library/Application Support/tesseract-rs/tessdata" if IS_MAC else "~/.tesseract-rs/tessdata"
 env = os.environ | {"LD_LIBRARY_PATH": lib, "DYLD_LIBRARY_PATH": lib}
 # What ./bp has to call it, the language for the font, and the text
 PAGES = [
@@ -68,6 +71,12 @@ def read(file, *options):
     return p.stdout, p.stderr
 
 
+def without_connection():
+    """What to put before a command so that it reaches no network, or None if that can't be had here."""
+    way = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"] if IS_MAC else ["unshare", "-rn"]
+    return way if shutil.which(way[0]) and subprocess.run([*way, "true"], capture_output=True).returncode == 0 else None
+
+
 def share_right(text, got):
     """Of the words of `text`, or of its letters where it has no spaces, those in `got`."""
     own = re.findall(r"\w+", text) if text.count(" ") > 3 else [c for c in text if c.isalpha()]
@@ -76,8 +85,8 @@ def share_right(text, got):
 
 
 def main():
-    data = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "~/.tesseract-rs/tessdata").expanduser()
-    bad = []
+    data = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else OWN_FOLDER).expanduser()
+    bad, read_well = [], 0
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
         folder = pathlib.Path(folder)
 
@@ -94,6 +103,7 @@ def main():
             return f"{name}: read as {found[0]}, {right:.0%} right", found == [name] and right >= 0.9
         for line, is_good in pool.map(check, PAGES):
             print(line)
+            read_well += is_good is True
             if is_good is False:
                 bad.append(line)
 
@@ -114,7 +124,7 @@ def main():
         for name in ("eng", "osd"):
             (folder / "few" / f"{name}.traineddata").symlink_to(data / f"{name}.traineddata")
         env.update(dict.fromkeys(("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"), "http://127.0.0.1:9"))
-        offline = ["unshare", "-rn"] if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode == 0 else None
+        offline = without_connection()
         for name, language in (("deu", "German"), ("rus", "Russian")):
             if offline is None or not (folder / f"{name}.png").exists():
                 print(f"{name} without a connection: left out")
@@ -128,6 +138,9 @@ def main():
         said = read(folder / "deu.png", "--tessdata-path", data, "--ocr-language", "eng")[1] if (folder / "deu.png").exists() else ""
         if " as German" in said:
             bad.append("--ocr-language eng doesn't win")
+    if not read_well and not bad:
+        print("nothing was tested, as there is no font for any of the languages")
+        return True
     print(f"{len(bad)} faults" if bad else "all as they should be")
     return bool(bad)
 

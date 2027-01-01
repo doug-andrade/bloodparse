@@ -47,7 +47,8 @@ two files have the same name, and this page names them without their folder.
    which `nothing_to_read.blood` leaves out. Pages with the same picture, byte for byte, are read once (`same_pictures.blood`). Where text of the page stays in the picture, Tesseract leaves out the lines whose
    words the merge would drop for it (`staying_text`). `ocr_merge.blood` puts the results among the page's own text.
    `find_language.blood`, which isn't from LiteParse, finds the language of a page that Tesseract reads, with the common words of
-   `language_words.blood`, and has it read again with the right data. Downloads of that data are given up soon, and
+   `language_words.blood`, and has it read again with the right data. Before, `quick_looks.blood`
+   tries a guess about the script on a part of the page. Downloads of that data are given up soon, and
    `LanguageDownloads` keeps a failure in mind for the whole run.
    `hidden_text.blood` keeps the hidden text of a scan if it is as good and none of it is covered, and `ocr_lines.blood`
    joins words to lines. `clear_hidden_text.blood` is the quick way for hidden text that is clearly good: OCR reads only five

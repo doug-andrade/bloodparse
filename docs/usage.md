@@ -126,7 +126,7 @@ the page instead. `--no-ocr` doesn't look at the picture, so with it blacked-out
 
 Tesseract needs a file for each language, which is downloaded the first time it is used: 15 MB for English, 2 to 101 MB
 for others. If several programs need it at the same time, one downloads it and the others wait. The files are kept in
-`~/.tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
+`~/.tesseract-rs/tessdata`, on a Mac in `~/Library/Application Support/tesseract-rs/tessdata`, which LiteParse uses too, or in the folder that `--tessdata-path` or the variable
 `TESSDATA_PREFIX` names. They come from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best), and one whose hash
 isn't the expected one is refused. Without a direct connection, for example behind a proxy, save the file there yourself.
 

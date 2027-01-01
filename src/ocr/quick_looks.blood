@@ -1,0 +1,80 @@
+/// Parts and small copies of a page's picture, with which a guess about its language is tried before all of the page is read again.
+/// LiteParse has nothing like it.
+namespace bloodparse;
+
+/// As high, in pixels, as the words of a page have to be for the data for scripts to know them. Larger ones only take longer.
+priv const ENOUGH_HEIGHT: f32 = 24.0
+/// The same for the shorter edge of a page on which no words were found.
+priv const ENOUGH_EDGE: u32 = 1200
+/// A part is so many times as high as the words of the page. Half a word above and below it is margin.
+priv const PART_HEIGHT: f32 = 9.0
+
+/// The middle one of the heights of the words, or 0.
+priv fn height_of_words(words: [OcrResult]) -> f32 {
+    let heights: Vec<f32> = []
+    for w in words { heights.push(w.bbox[3] - w.bbox[1]) }
+    if heights.is_empty() { return 0.0 }
+    heights.sort_by { a, b => total_cmp(a, b) }
+    heights[heights.len() / 2]
+}
+
+/// How many times smaller the picture of a page can be for its script to be told. `words` are those that were read.
+fn script_step(image: OcrPixels, words: [OcrResult]) -> u32 {
+    let by_page = std.num.max(std.num.min(image.width, image.height) / ENOUGH_EDGE, 1u32)
+    if words.is_empty() { return by_page }
+    std.num.min(std.num.max((height_of_words(words) / ENOUGH_HEIGHT).to_u32(), 1u32), by_page)
+}
+
+/// A copy of the picture, `step` times smaller.
+fn smaller_copy(image: OcrPixels, step: u32) -> OcrPixels {
+    let (by, channels) = (step.to_u64(), if image.grayscale { 1u64 } else { 3u64 })
+    let (width, height, row) = (image.width.to_u64() / by, image.height.to_u64() / by, image.width.to_u64() * channels)
+    let data = Vec.with_capacity(width * height * channels)
+    let sums = Vec.filled(width * channels, 0u32)
+    for y in 0..height {
+        for i in 0..sums.len() { sums[i] = 0 }
+        for dy in 0..by {
+            let from = image.data[(y * by + dy) * row..(y * by + dy + 1) * row]
+            if channels == 1 {
+                for x in 0..width { for dx in 0..by { sums[x] += from[x * by + dx].to_u32() } }
+            } else {
+                for x in 0..width { for dx in 0..by { for c in 0..3u64 { sums[x * 3 + c] += from[(x * by + dx) * 3 + c].to_u32() } } }
+            }
+        }
+        for s in sums { data.push((s / (step * step)).to_u8()) }
+    }
+    OcrPixels { data, width: width.to_u32(), height: height.to_u32(), grayscale: image.grayscale, dpi: image.dpi / step.to_f32() }
+}
+
+/// The part of a page, as wide as all of it, in which most letters were read, if that is less than half of the page.
+/// Gives the first and the last row.
+fn fullest_part(image: OcrPixels, words: [OcrResult]) -> Option<(u64, u64)> {
+    let all = image.height.to_f32()
+    let high = height_of_words(words) * PART_HEIGHT
+    if high <= 0.0 || high * 2.0 > all { return .None }
+    // the letters by where their words begin, in steps of a word's height
+    let step = high / PART_HEIGHT
+    let counts = Vec.filled((all / step).to_u64() + 1, 0u64)
+    for w in words {
+        let at = (w.bbox[1].max(0.0) / step).to_u64()
+        if at < counts.len() && w.bbox[3] - w.bbox[1] < high / 2.0 { counts[at] += letters_in(w.text) }
+    }
+    let (best, most) = (0u64, 0u64)
+    let rows = PART_HEIGHT.to_u64() - 2
+    for i in 0..counts.len() {
+        let sum: u64 = 0
+        for n in counts[i..std.num.min(i + rows, counts.len())] { sum += n }
+        if sum > most {
+            best = i
+            most = sum
+        }
+    }
+    let top = std.num.max(best.to_f32() * step - step / 2.0, 0.0).to_u64()
+    .Some((top, std.num.min(top + high.to_u64(), image.height.to_u64())))
+}
+
+/// A copy of the rows from `top` up to `bottom`.
+fn part_of_picture(image: OcrPixels, top: u64, bottom: u64) -> OcrPixels {
+    let row = image.width.to_u64() * (if image.grayscale { 1u64 } else { 3u64 })
+    OcrPixels { data: image.data.slice(top * row, bottom * row), width: image.width, height: (bottom - top).to_u32(), grayscale: image.grayscale, dpi: image.dpi }
+}

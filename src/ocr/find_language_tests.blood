@@ -12,7 +12,7 @@ const AS_LATIN: str = "Coset pewnn Ha 3acenannn BNOHENENbHNK yTo paGotbl WKONe H
 priv struct Speech { language: str, text: str, sure: f32 }
 
 /// Reads what `speeches` has for the language, or has no data for it. `script` is empty where the data for that is missing, and
-/// followed by "perhaps" or "hardly" if the engine isn't sure.
+/// followed by "perhaps" or "hardly" if the engine isn't sure, and by "surely" if it is very sure.
 /// `asked` gets the languages in the order they are asked for. The shade of the picture says which speeches are for it: those at
 /// that place and after it, up to one in English.
 layer OcrEngine.Speaking(move speeches: Vec<Speech>, move script: str, asked: std.sync.Channel<str>): OcrEngine {
@@ -30,7 +30,7 @@ layer OcrEngine.Speaking(move speeches: Vec<Speech>, move script: str, asked: st
         let _ = asked.send("osd")
         if script.is_empty() { fail OcrFailure { message: "no osd" } }
         let parts = script.split(" ")
-        .Some(FoundScript { name: parts[0].clone(), sure_of_turn: if script.ends_with(" perhaps") { 2.0 } else if script.ends_with(" hardly") { 0.3 } else { 9.0 } })
+        .Some(FoundScript { name: parts[0].clone(), sure_of_turn: if script.ends_with(" surely") { 12.0 } else if script.ends_with(" perhaps") { 2.0 } else if script.ends_with(" hardly") { 0.3 } else { 9.0 } })
     }
 }
 
@@ -336,6 +336,28 @@ test "after the first pages, a document is read in its language at once" {
         // one page in English is enough for all to begin with that
         let mixed: Vec<u8> = [0, 2, 0, 0, 0, 0, 0, 0, 0, 3]
         assert read_spoken_pages(speeches, "", mixed, 1)?.0[9].found_language.is_none()
+    }
+}
+
+test "a part of a page tells whether it is worth reading in another script" {
+    // in the last one it is so sure which way up the page is that all of it is read at once
+    for (sure, script, expected) in [(0.5f32, "Cyrillic", "eng osd rus"), (0.0, "Cyrillic", "eng osd rus"), (0.88, "Cyrillic", "eng osd rus rus"), (0.5, "Cyrillic surely", "eng osd rus")] {
+        let asked: std.sync.Channel<str> = std.sync.Channel.unbounded<str>()
+        defer { asked.release() }
+        let is_sent = false
+        let speeches: Vec<Speech> = [Speech { language: "rus", text: IN_RUSSIAN, sure }, Speech { language: "eng", text: AS_LATIN, sure: 0.55 }]
+        provide { std.sys.Host, std.tasks.PoolTasks, OcrEngine.Speaking(move speeches, script.clone(), asked) } {
+            let outcomes = run_ocr(1, 0, false, { can_send =>
+                if !can_send || is_sent { .Ok(.None) } else {
+                    is_sent = true
+                    .Ok(.Some(OcrPage { image: OcrPixels { data: Vec.filled(600 * 400, 0u8), width: 600, height: 400, grayscale: true, dpi: 72.0 }, ..page_in(0, 0) }))
+                }
+            })?
+            let all: Vec<str> = []
+            while asked.try_recv() is .Ok(l) { all.push(l) }
+            assert std.text.join(all, " ") == expected
+            assert outcomes[0].found_language == (if sure > 0.8 { .Some("rus") } else { .None })
+        }
     }
 }
 
