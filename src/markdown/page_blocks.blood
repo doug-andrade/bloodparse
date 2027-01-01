@@ -415,6 +415,12 @@ priv fn page_interruptions(page: ParsedPage, drawn: Vec<Rect>, image_mode: Image
     out
 }
 
+/// Whether the middle of `r` is in `b`, and it is hardly larger.
+priv fn is_mostly_in(r: Rect, b: Rect) -> bool {
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    x > b.x - 3.0 && x < b.x + b.width + 3.0 && y > b.y - 3.0 && y < b.y + b.height + 3.0 && r.width < 1.2 * b.width + 6.0 && r.height < 1.2 * b.height + 6.0
+}
+
 priv fn is_foot(line: ProjectedLine) -> bool { line.region_path.len() == 1 && line.region_path[0] == FOOTER_PATH }
 
 /// The blocks of a page, in reading order. Takes the lines out of the page, as copying them costs more than most of
@@ -455,6 +461,18 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
     let words = if learned.used.is_empty() { settled_words(words_of_lines(all_words, kept), page_label(lines, page.page_width)) } else { page_words(lines, page.page_width) }
     let seen: Vec<SeenRegion> = []
     let parts = pages_of_words(words, page.page_width)
+    // the numbers and lines of a chart would make tables, titles and rules
+    let charts = if rules.new_tables { charts_of(parts[0].words, rules.segs, page.graphics) } else { [] }
+    if !charts.is_empty() {
+        lines = lines_without_numbers(lines, parts[0].words, charts)
+        // a table across the page stays whole, even if the rest of the page has two columns without the chart
+        let left = pages_of_words(page_words(lines, page.page_width), page.page_width)
+        parts = if parts.len() == 1 && left.len() > 1 { [whole_page(left[0])] } else { left }
+        let boxes = charts.map { c => c.block.bbox ?? Rect {} }
+        page.graphics.retain { g => !(boxes.any { b => is_mostly_in(g.bbox(), b) }) }
+        rules.segs = extract_rule_segments(page.graphics)
+        rules.drawn.retain { r => !(boxes.any { b => is_mostly_in(r, b) }) }
+    }
     if options.old_tables { for p in mut parts { p.is_old = true } }
     let gutter = parts[0].gutter
     let (found, before) = number_tables_of(page, lines, parts, rules, options.image_mode, mut seen)
@@ -478,6 +496,10 @@ pub fn classify_page(mut page: ParsedPage, options: BlockOptions, all_words: Vec
         learned.found.append_move(take_better_grids(mut found, lines, page, rules, parts[0].words, gutter))
     }
     let tables = std.mem.take(mut learned.found)
+    for c in charts {
+        let in_column = c.block.bbox is .Some(b) && b.width < 0.55 * page.page_width
+        tables.push(Interruption { y: c.top, is_table: false, block: c.block.clone(), in_column, column_first: gutter is .Some(g) && g.is_twin })
+    }
     let known_footers = footers.len()
     if !found.is_empty() {
         if !rules.is_turned {

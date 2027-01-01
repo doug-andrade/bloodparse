@@ -223,6 +223,7 @@ None of this needs PDFium, files or other services: it goes from bytes to text.
 | What OCR read | `ocr_results.blood`, `ocr_deskew.blood`, `ocr_json.blood`, `ocr_cache.blood`, ours: the folder of `--ocr-cache` |
 | Markdown text | `inline.blood`, `paragraphs.blood`, `headings.blood`, `lists.blood`, `running_lines.blood`, `horizontal_rules.blood`, `code_*.blood`, `typewritten.blood` |
 | Blocks of a page | `block_types.blood`, `block_passes.blood` |
+| Charts, before any table | `charts.blood`, ours: numbers in even steps with a grid line or mark at each are an axis. The words of the chart become lines of text, and its lines and words are taken off the page for all later steps |
 | Tables without drawn lines | `text_tables.blood`, `table_cells.blood`, `table_tracks.blood`, `table_merge.blood`, `table_runs.blood`, `description_lists.blood`, `cross_region.blood` |
 | Tables of numbers, on the whole page | `number_tables.blood`, which isn't from LiteParse. `page_blocks.blood` runs it before the rules for the other two |
 | Tables of text, by the space between columns | `aligned_tables.blood`, ours too, after the tables of numbers |

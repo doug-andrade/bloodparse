@@ -25,6 +25,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - Code in a font that joins signs, such as JetBrains Mono, Fira Code or Cascadia Code, keeps all its characters. Before, "!=" could read "=",
   and "--all" read "-all", in PDFs from Chrome, LibreOffice and Typst
+- The numbers and names of a drawn chart are written as a few lines of text in Markdown and layout blocks. Before, they often became tables,
+  titles and rules, and could take in the text beside the chart
+- Numbers below each other in the middle of a page, such as in a chart, are no longer dropped from Markdown and JSON as if they numbered lines
 - The grid lines and axes of a chart no longer strike through the numbers and names that they cross, such as "~~40~~"
 - Python reports the directory name when given a folder instead of a document, before starting a parser process
 - ":" and ">" between small letters in a font for code are no longer read as "ti" and "ft", as in "servercoretilatest" for

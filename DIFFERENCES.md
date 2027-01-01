@@ -19,6 +19,7 @@ in them too: their kinds and text, and which items belong to them.
 | Takes two columns of ragged lines for a table, and reads across them | A third, sparse column, such as equation numbers or a chart's labels, was dropped: the numbers of the wrong columns are looked at after that | The numbers of the columns that are left are used |
 | Leaves a wide fraction in pieces | Papers and slides set by TeX on pages much wider than US Letter, as every page is taken to be 612 points wide | The page's own width counts if it is wider |
 | Gives a heading the box of a line that isn't part of it, and a long note in larger type the box of only one of its lines | Headings of several lines that reach the limit of 140 characters. The layout blocks (`--extract-blocks`) show the box, and it steers which blocks belong together | The box is the one around its lines |
+| Loses numbers in the middle of the page (all formats; the text output keeps them) | Three or more short numbers below each other there, such as in a chart: they are taken for the numbers of lines between two columns | They go only if they count up by even steps |
 | Writes screenshots to the root directory | `screenshot -o ""` | They go to the current directory, which LiteParse prepares for them too |
 | Can leave LibreOffice running, and leaves temporary files | It is ended while an Office file is converted, by Ctrl-C, a signal or a closed terminal. LibreOffice's own files also stay after the time limit | LibreOffice is stopped and the directories are removed, also after `kill -9`. An empty socket of LibreOffice can stay in `/tmp` |
 | Fails to convert an Office file whose name starts with `-` | The path is relative, such as `-- -x.docx`: LibreOffice takes it for an option | The path gets `./` in front |
@@ -157,6 +158,10 @@ A second round, for Markdown and `--extract-blocks`:
 - **Charts** whose axis was read as a table, such as "80% | 60% | 40%" below each other, are written as lines of text.
 - **The grid lines of a chart** no longer strike through the numbers and names that they cross (`decorations.blood`, `strike` in JSON
   too). A line strikes through text only if the texts at its height cover at least 30% of it.
+- **Drawn charts** are found before tables (`charts.blood`), by numbers that go down by even steps and have a grid line or a mark at their
+  middle, or such numbers below the chart. Each axis is written on a line of its own, and the other numbers and names of the
+  chart as lines of text, the values of a bar behind its name ("Spring: 37 3"). Before, they became tables, titles and rules. A chart whose text reads as a table, with values beside
+  six names or more, or that has a table in it, is left to the finders of tables. `--old-tables` turns this off.
 - **Links in cells** are written in Markdown, and as `<a>` in tables written as HTML (`cell_links.blood`). LiteParse drops them. In
   the layout blocks, cells are plain text still.
 - **Yearly reports** with a link to their contents on every page aren't taken for a table of contents.
