@@ -278,7 +278,8 @@ priv fn has_names_above(words: Vec<PageWord>, down: Vec<Rule>, left: f32, right:
 
 /// Whether nothing stands between two lines across, the second at `bottom`, and no line closes this space at its sides.
 priv fn is_open_space(top: f32, bottom: f32, left: f32, right: f32, own: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> bool {
-    (own.any { h => (h.at - bottom).abs() < 2.0 }) && !(down.any { v => v.from < top + 2.0 && v.to > bottom - 2.0 && ((v.at - left).abs() < 3.0 || (v.at - right).abs() < 3.0) }) && words_between(words, left, right, top, bottom).is_empty()
+    // the two lines of a double line have no space between them
+    bottom - top > 8.0 && (own.any { h => (h.at - bottom).abs() < 2.0 }) && !(down.any { v => v.from < top + 2.0 && v.to > bottom - 2.0 && ((v.at - left).abs() < 3.0 || (v.at - right).abs() < 3.0) }) && words_between(words, left, right, top, bottom).is_empty()
 }
 
 /// The sides of a frame and the places of the lines down in it, from the left.
@@ -368,6 +369,16 @@ priv fn stepped_frames(hs: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> 
             }
             if top < bands_top { gaps.push((top, bands_top)) }
             if bottom > bands_foot { gaps.push((bands_foot, bottom)) }
+            // the names of the columns, between two lines across with none down. A title may have a space at such a line too, but no wide one
+            if open > 0 {
+                let bar = top
+                for h in own { if h.at > top - MOST_BAR_PT && h.at < top - MOST_RULE_GAP_PT && (bar == top || h.at > bar) { bar = h.at } }
+                let is_free = !(bands.any { b => b.top < top - 2.0 && b.bottom > bar - MOST_RULE_GAP_PT })
+                if bar < top && (own.any { h => h.at == top }) && is_free && strip_text(words, bands[i - 1].at, left, right, bar, top) == .Columns && (box_lines(words_between(words, left, right, bar, top), words).any { l => line_has_parts(l, words) }) {
+                    gaps.push((bar, top))
+                    top = bar
+                }
+            }
             let open_gaps = std.mem.take(mut gaps)
             // one above it may close the table before
             let (is_ruled, rows): (bool, u64) = (false, 0)

@@ -72,17 +72,27 @@ pub fn extract_rule_segments(graphics: Vec<GraphicPrimitive>) -> RuleSegments {
 pub fn without_cell_shading(segs: RuleSegments) -> (Vec<Rule>, Vec<Rule>) {
     let (across, down) = (segs.raw_hs.clone(), segs.raw_vs.clone())
     if segs.shaded.len() * (across.len() + down.len()) > MOST_SHADING_LOOKS { return (across, down) }
-    let boxes: Vec<Rect> = []
-    for s in segs.shaded { if s.bbox.width >= 10.0 && s.bbox.height >= 5.0 { boxes.push(s.bbox) } }
+    let (boxes, fills): (Vec<Rect>, Vec<str>) = ([], [])
+    for s in segs.shaded { if s.bbox.width >= 10.0 && s.bbox.height >= 5.0 {
+        boxes.push(s.bbox)
+        fills.push(s.fill.clone())
+    } }
     // the lines that are drawn for themselves, and not the sides of a box
     let lines = down.filter { v => !(boxes.any { b => is_same_edge(v.from, b.y) && (is_same_edge(v.at, b.x) || is_same_edge(v.at, b.x + b.width)) }) }
     for s in segs.shaded { if s.bbox.width < 2.0 && s.bbox.height >= 5.0 { lines.push(Rule { at: s.bbox.x + s.bbox.width / 2.0, from: s.bbox.y, to: s.bbox.y + s.bbox.height }) } }
     let inner: Vec<Rect> = []
-    for b in boxes {
+    for i in 0..boxes.len() {
+        let b = boxes[i]
         let (x, right, y) = (b.x, b.x + b.width, b.y + b.height / 2.0)
         let has_left = lines.any { v => x - v.at > LEAST_CELL_MARGIN_PT && x - v.at < MOST_CELL_MARGIN_PT && v.from < y && v.to > y }
         let has_right = has_left && lines.any { v => v.at - right > LEAST_CELL_MARGIN_PT && v.at - right < MOST_CELL_MARGIN_PT && v.from < y && v.to > y }
-        if has_right { inner.push(b) }
+        // a cell in one color has no line to the next such cell, and holds one paragraph
+        let is_in_cell = !has_right && (Vec.from_fn(boxes.len()) { k => k }).any { k =>
+            let c = boxes[k]
+            let (to_left, to_right) = (x - c.x, c.x + c.width - right)
+            to_left > LEAST_CELL_MARGIN_PT && to_left < MOST_CELL_MARGIN_PT && to_right > LEAST_CELL_MARGIN_PT && to_right < MOST_CELL_MARGIN_PT && b.y - c.y > -1.0 && b.y - c.y < MOST_CELL_MARGIN_PT && c.y + c.height - b.y - b.height > -1.0 && c.y + c.height - b.y - b.height < MOST_CELL_MARGIN_PT && fills[k] == fills[i]
+        }
+        if has_right || is_in_cell { inner.push(b) }
     }
     if inner.is_empty() { return (across, down) }
     across.retain { h => !(inner.any { b => is_same_edge(h.from, b.x) && is_same_edge(h.to, b.x + b.width) && (is_same_edge(h.at, b.y) || is_same_edge(h.at, b.y + b.height)) }) }

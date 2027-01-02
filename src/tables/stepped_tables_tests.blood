@@ -445,3 +445,38 @@ test "numbered lines of code with a shaded strip behind the numbers are no table
     let others = (Vec.from_fn(code.len()) { i => i }).map { i => texts_at(101.0 + 12.0 * i.to_f32(), ["${62 + 2 * i}", code[i].clone()]) }
     assert stepped_rows(others, drawn).len() == 1
 }
+
+test "names between two lines across with no line down between them belong to the table below" {
+    let lines = [
+        texts_at(104.0, ["Part", "Used for", "Kept in"])
+        texts_at(124.0, ["Blue valve", "Pipes", "Shed"])
+        texts_at(138.0, ["Red pump", "Tanks", "Hall"])
+        texts_at(152.0, ["Old pump", "Wells", "Hall"])
+    ].to_vec()
+    let drawn = stepped_lines([100.0, 120.0, 164.0], [120.0, 136.0, 150.0, 164.0])
+    let rows = ["Part | Used for | Kept in", "Blue valve | Pipes | Shed", "Red pump | Tanks | Hall", "Old pump | Wells | Hall"].to_vec()
+    assert stepped_rows(lines, drawn) == [rows]
+    // a title with a space where a line down stands is none of them
+    lines[0] = styled_line([("Parts sold together in the", 75.0, "Arial"), ("year and where they are", 209.0, "Arial")], 104.0, 10.0)
+    let tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0].len() == 3
+}
+
+test "a column without a line in the middle has its names parted too, above the first line down" {
+    let lines: Vec<ProjectedLine> = [styled_line([("Language", 75.0, "Arial"), ("Percent", 155.0, "Arial"), ("Language", 227.0, "Arial"), ("Percent", 305.0, "Arial")], 104.0, 10.0)].to_vec()
+    let texts = [["en", "89.70%", "uk", "0.07%"], ["de", "0.17%", "ca", "0.04%"], ["fr", "0.16%", "sr", "0.04%"], ["sv", "0.15%", "id", "0.03%"]]
+    let drawn: Vec<GraphicPrimitive> = [rule(72.0, 100.0, 372.0, 100.0), rule(72.0, 120.0, 372.0, 120.0), rule(72.0, 176.0, 372.0, 176.0)].to_vec()
+    for i in 0..4 {
+        let y = 120.0 + 14.0 * i.to_f32()
+        lines.push(styled_line([(texts[i][0].clone(), 75.0, "Arial"), (texts[i][1].clone(), 155.0, "Arial"), (texts[i][2].clone(), 227.0, "Arial"), (texts[i][3].clone(), 305.0, "Arial")], y + 2.0, 10.0))
+        drawn.push(rule(222.0, y, 222.0, y + 14.0))
+    }
+    assert stepped_rows(lines, drawn) == [["Language | Percent | Language | Percent", "en | 89.70% | uk | 0.07%", "de | 0.17% | ca | 0.04%", "fr | 0.16% | sr | 0.04%", "sv | 0.15% | id | 0.03%"].to_vec()]
+}
+
+test "a double line starts no second table" {
+    // nothing is drawn beside the space between its two lines
+    let down = [Rule { at: 72.0, from: 100.0, to: 120.0 }, Rule { at: 72.0, from: 140.0, to: 160.0 }].to_vec()
+    assert !is_open_space(120.0, 123.5, 72.0, 372.0, [Rule { at: 120.0, from: 72.0, to: 372.0 }, Rule { at: 123.5, from: 72.0, to: 372.0 }].to_vec(), down, [])
+    assert is_open_space(120.0, 140.0, 72.0, 372.0, [Rule { at: 120.0, from: 72.0, to: 372.0 }, Rule { at: 140.0, from: 72.0, to: 372.0 }].to_vec(), down, [])
+}

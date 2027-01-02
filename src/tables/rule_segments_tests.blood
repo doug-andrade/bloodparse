@@ -127,3 +127,20 @@ test "a coloured box behind a paragraph in a cell has no lines" {
     let (across, down) = without_cell_shading(segs)
     assert across.len() == segs.raw_hs.len() && down.len() == segs.raw_vs.len() && across.len() > 2
 }
+
+test "a box behind the paragraph of a cell in the same color has no lines" {
+    // cells in black have no lines between them, and the paragraph's box lies inside each
+    let drawn: Vec<GraphicPrimitive> = []
+    for x in [100.0f32, 150.0] {
+        drawn.push(plain_box(x, 100.0, 50.0, 13.0, "#000000"))
+        drawn.push(plain_box(x + 6.0, 101.2, 39.0, 11.5, "#000000"))
+    }
+    let (across, down) = without_cell_shading(extract_rule_segments(drawn))
+    assert down.len() == 4 && down.all { v => v.at == 100.0 || v.at == 150.0 || v.at == 200.0 }
+    assert across.len() == 4
+    // another color shows, and so does one part of a cell with more in it
+    let segs = extract_rule_segments([plain_box(100.0, 100.0, 50.0, 13.0, "#000000"), plain_box(106.0, 101.2, 39.0, 11.5, "#C1C1C1")])
+    assert without_cell_shading(segs).1.len() == segs.raw_vs.len()
+    let tall = extract_rule_segments([plain_box(100.0, 100.0, 50.0, 40.0, "#000000"), plain_box(106.0, 101.2, 39.0, 11.5, "#000000")])
+    assert without_cell_shading(tall).1.len() == tall.raw_vs.len()
+}

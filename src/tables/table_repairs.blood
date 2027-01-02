@@ -134,7 +134,8 @@ priv fn cell_of_parts(cell: Cell, own: Vec<Vec<u64>>, items: Vec<TextItem>, goes
             if seen != wanted { return .None }
         }
         let text = std.text.join(words[from..next].to_vec(), " ")
-        let is_marked = !wanted.is_empty() && (text.contains("<") || text.contains("*") || text.contains("~~"))
+        // stars that the page shows, as in "[**]", are no marks
+        let is_marked = !wanted.is_empty() && text != std.text.join(words_of(whole), " ") && (text.contains("<") || text.contains("*") || text.contains("~~"))
         // a mark around the whole cell would be cut
         out[k] = Cell { text: if is_marked { without_marks_around(text) } else { text }, text_item_indices: own[k].clone(), header: cell.header }
     }

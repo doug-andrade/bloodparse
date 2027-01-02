@@ -224,6 +224,7 @@ in pieces, one for each row, and nothing across between rows. `stepped_tables.bl
 height, if they do so twice or more with no line across there. So a row keeps all lines of its cells, and the names above the first line
 across are its header. Many papers made with LaTeX draw their tables the same way, often with a little space beside each line across.
 
+- Names between two lines across stand in the header also where no line down parts them, if they have wide spaces between them.
 - The title of a group of rows, between two lines across, is a row of its own. Where more text stands there and the names of columns
   come again, a new table starts.
 - A column whose first row has two names, with a clear space between them through all rows, is two. Many papers part some columns only so.
@@ -245,7 +246,7 @@ across are its header. Many papers made with LaTeX draw their tables the same wa
 - White space through all of a drawn row parts it where a label and text beside it stand below each time.
 - Text set sideways in an empty cell of a drawn grid is the text of that cell.
 - The coloured boxes that Word draws behind each paragraph of a cell are no lines of the table (`rule_segments.blood`). Before, each line of
-  text in such cells was a row.
+  text in such cells was a row. The same goes for a box behind the one paragraph of a cell that has the same color.
 - Where the lines break after every line of text, where a column still holds two, rows stand in one box or cells hold matrices, the
   other rules read the table.
 - So is code with a shaded strip behind the numbers of its lines: lines of text, as before.

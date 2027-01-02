@@ -57,6 +57,13 @@ test "rows of numbers in one row get a row each" {
     assert page.repaired() == [["Name | 2024 | 2023", "Lowest fifth | 3.0 | 2.9", "Second fifth | 8.2 | 8.0", "Third fifth | 14.0 | 13.9", "Highest fifth | 52.2 | 52.7"]]
 }
 
+test "stars that a page shows stay when a row is parted" {
+    let page = RepairPage {}
+    page.table(100.0, [0.0, 200.0, 260.0], [["Name", "2024", "2023"], ["[**] fifth\nSecond [***]\nThird fifth", "3.0\n8.2\n14.0", "2.9\n8.0\n13.9"], ["Highest fifth", "52.2", "52.7"]])
+    let rows = page.repaired()
+    assert rows[0].len() == 5 && rows[0][1].starts_with("[**] fifth |") && rows[0][2].starts_with("Second [***] |")
+}
+
 test "rows of coordinates in one row get a row each, with the notes among them" {
     let page = RepairPage {}
     page.table(100.0, [0.0, 100.0, 200.0], [["Point", "North", "West"], ["A1\nA2\nA3\nA4", "42°10'\n41/40'\n40°32'20\" N\n(1)", "67°40'\n(2)\n66° 50.1' W\n66°24'"]])
