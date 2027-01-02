@@ -47,7 +47,7 @@ row | 40°21.25′ N | 73°45.85′ W
 row | 40°20.53′ N | 73°49.65′ W
 row | 38°46.33′ N | 74°55.75′ W
 row | 38°49.80′ N | 74°34.60′ W
-! row | 38°45.45′ N | 74°56.20′ W
+row | 38°45.45′ N | 74°56.20′ W
 ! row | 38°44.45′ N | 74°34.35′ W
 row | 38°43.40′ N | 74°58.00′ W
 row | 38°45.10′ N | 74°56.60′ W
@@ -316,8 +316,8 @@ row | Section 13 | Nonattainment new source review permit requirements. | 10/13/
 row | Section 14 | Incorporation by reference. | 2/5/2018 | 10/22/2018 | 83 FR 47565, 9/20/18.
 row | Section 02 | Sweetwater County particulate matter regulations. | 10/29/1999 | 8/27/2004 | 69 FR 44965, 7/28/04.
 row | Section 05 | Ozone nonattainment emission inventory rule. | 11/22/2013 | 10/24/2016. | 81 FR 58399, 8/25/16.
-! header | Rule No. | Rule title | State effective date | EPA Effective date | Final rule citation/date | Comments
-! row | Section 16 | Air Quality Division, State Implementation Plan. | 4/21/2016 | 5/25/2017 | 82 FR 18994, 4/25/2017 | CAA section 128 Requirements.
+header | Rule No. | Rule title | State effective date | EPA Effective date | Final rule citation/date | Comments
+row | Section 16 | Air Quality Division, State Implementation Plan. | 4/21/2016 | 5/25/2017 | 82 FR 18994, 4/25/2017 | CAA section 128 Requirements.
 order | Section 13 | Chapter 07. Monitoring Regulations. | Chapter 10. Smoke Management. | Section 16
 
 == cfr40v28-p89.pdf

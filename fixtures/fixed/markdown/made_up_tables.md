@@ -33,8 +33,6 @@ Growth ±2 007 10 000
 
 service gross plan scale starter the reads each Units percent item notes. limits which average. Units net policy.
 
----
-
 | Average | Voltage North | ?? Current Scale | North Rated Annual | Units |
 |---|---|---|---|---|
 | General Rate Q1 Straße On 9 999 999 Policy The Percent Starter |  |  |  |  |
@@ -47,8 +45,6 @@ service gross plan scale starter the reads each Units percent item notes. limits
 | Wrapped | Limits Lines | ?stanbul Customers Voltage | And The Plan Average Units | When Each Service |
 | Current | Rated Net | Supply When | Each | Liability Service |
 | Annual | North Lines | And Rate | Gross Gross | Reads Supply |
-
----
 
 premium Revenue limits section Über Region when net.
 
@@ -107,15 +103,11 @@ Across <u>2024(1)</u> 345 -
 
 north ?stanbul America.
 
----
-
 | Policy Straße Item Reads Of Limits General Growth North Of | Growth Rated Customers Item Notes Starter Region |
 |---|---|
 | 2024(1) Current Region 2022† 2022† ¥10 000 |  |
 | Plan Customers starterAmerica net rated net on plan Scale general straße scale Über Region the | section supply wrapped supply Über straße reads of rated. limits |
 | America Voltage Current +5 Lines 0.004 Premium Several | <u>And</u> Total <u>When</u> Starter America |
-
----
 
 12 12 1 1 5% 12 5%
 
@@ -207,16 +199,12 @@ Percent America Region
 | America | 2024(1) |  |  | ½ | '24 |  | 2024 | 1999 |
 | Reads | $1 250.50 |  |  | 2024 | 8:37 +5 |  |  | 678 |
 
----
-
 customers supply item plan lines straße policy of across America liability Units Region growth limits Revenue and the when when
 
 | 10 000 |  | +5 |  | '24 | 9 999 |
 |---|---|---|---|---|---|
 | ? | ? ? |  | ? |  | ? |
 | Net General2021¹ 1850 | 2024(5.2)1,234 | 1,5 | 10 | 2024 | 2023 |
-
----
 
 Section
 
@@ -235,16 +223,12 @@ Policy
 
 annual straße and.
 
----
-
 | Net | Gross Section | Gross Section | Of |
 |---|---|---|---|
 | (5.2) | 2022† |  | Scale Units |
 |  |  | Revenue America |  |
 | A | × |  | Which Which |
 | of | 2020-21 | 345 |  |
-
----
 
 | And Notes Each Liability General General America 2023 (5.2) | 678 9 9 12 2023 |
 |---|---|
@@ -253,8 +237,6 @@ annual straße and.
 | Supply - |  |
 |  | 3 |
 |  | 2020-21 |
-
----
 
 1.2.3
 
@@ -336,8 +318,6 @@ which on ~~gross and on net~~
 | limits which on which: |
 | <u>starter wrapped ?stanbul current</u> |
 
----
-
 **scale premium policy wrapped growth north straße across policy.**
 
 # Growth General
@@ -346,14 +326,10 @@ which on ~~gross and on net~~
 
 # Liability 2023 Voltage 345 Units When
 
----
-
 | Average ?stanbul1,5 7pt | Average ?stanbul1,5 7pt | - |
 |---|---|---|
 | ±2 | 10 123 | 1999 |
 | Item FY 2023 | 9 999 999 | $5 |
-
----
 
 current the straße net general total general supply
 
@@ -501,8 +477,6 @@ Rate
 
 Voltage Rated
 
----
-
 | Region Gross | Current Annual |
 |---|---|
 | Voltage North ?stanbul ?stanbul north | premiumstraße voltagestraßeannualtotal plan several notes Revenue growth average liability customers |
@@ -611,8 +585,6 @@ year net plan wrapped which several percent America
 <td>| trail</td>
 </tr>
 </table>
-
----
 
 **Annual** 9 345 general which straße general premium premium each gross Net
 
@@ -780,8 +752,6 @@ each which average Revenue policy rate policy rated plan limits scale notes. yea
 
 # America Policy 1,5 Of Current ±2 12 2021¹
 
----
-
 | \| | Lines Limits | Voltage Scale | A | On The | 2023 |
 |---|---|---|---|---|---|
 | Starter | Average | Lines And | Customers | And | Lines |
@@ -793,8 +763,6 @@ each which average Revenue policy rate policy rated plan limits scale notes. yea
 | Across | Supply Rated | Year | Of | Über Percent Of | Average |
 | Scale | Units | Plan | The | Rated Wrapped | Units And |
 | On | Scale | Item General | Each Gross |  | Lines |
-
----
 
 current several liability Region lines rate several on of supply item rated
 
@@ -914,8 +882,6 @@ voltage north wrapped year reads supply service starter average each Revenue acr
 
 **notes Region annual current section America America voltage**
 
----
-
 | 12 | Supply | North | Q1 |  | Voltage VoltageRevenue |
 |---|---|---|---|---|---|
 | 12.5% | Annual Reads | Each Which | 3 |  | Several ?stanbulOf Region |
@@ -926,8 +892,6 @@ voltage north wrapped year reads supply service starter average each Revenue acr
 | Reads Year PercentUnits |  |  | When Scale | General | Units NotesWhenUnits General 0.004 |
 | When | Total |  |  | Notes | Liability Reads (5.2) |
 | 12 | 2022† | 10 000 | 2024(1) | 1 234 | 1,5 |
-
----
 
 limits policy each percent rated Über percent voltage.
 

@@ -149,6 +149,10 @@ A second round, for Markdown and `--extract-blocks`:
   right beside a table of numbers, a line for each row, become a column of it, or several. Labels and values
   at the top of a form, such as "State: Texas Filing Company:", are lines of text, but not where two parties sign beside each
   other. LiteParse's rules leave all of these as they found them.
+- **Two halves of one row** are joined, where a sheet sets some cells of a row at its top and others at its foot: two rows that share a
+  part of their height and no column are one. The bold or larger title of a group of rows that stood in one cell with the name below it
+  gets a row of its own.
+- **Names of columns set so tight** that no space parts them are still parted where each starts at the left edge of its column.
 - **Labels of several lines** beside values of one stay with them, in the last row too if two rows above show how far apart the
   lines of a label are. A note right below the last row stays out of its label if it starts with a capital where the other
   labels go on in lower case, or if its first word had room in the line above. A telephone number written with spaces, such as
@@ -212,6 +216,48 @@ other documents. Without OCR, the pages worked with went from 85.2 to 87.9 (Pars
 to 72.8 (olmOCR-bench), and those set aside, scored three times and not after the last fixes, from 79.3 to 82.1, 79.1 to 80.4 and 70.0 to 70.2. 357 pages from 264 other
 documents went from 85.0 to 90.6, where pdfblood has 87.0, but variants of the step for headings were compared on these. 101 of the 510
 contracts of CUAD give other Markdown. Reading contracts takes about 8% more processor time than before the round for tables of text.
+
+### Lines down that are drawn anew for each row
+
+The US Government's printer, whose books the Code of Federal Regulations and the Federal Register are, draws the lines between columns
+in pieces, one for each row, and nothing across between rows. `stepped_tables.blood` ends a row where all lines down break at one
+height, if they do so twice or more with no line across there. So a row keeps all lines of its cells, and the names above the first line
+across are its header. Many papers made with LaTeX draw their tables the same way, often with a little space beside each line across.
+
+- Names between two lines across stand in the header also where no line down parts them, if they have wide spaces between them.
+- The title of a group of rows, between two lines across, is a row of its own. Where more text stands there and the names of columns
+  come again, a new table starts.
+- A column whose first row has two names, with a clear space between them through all rows, is two. Many papers part some columns only so.
+  Numbers below as many names are parted too where the other rows have one text in the middle of all, which then goes over them (`colspan`).
+  Four columns or more of numbers, as many in each row as names, need no such text, such as the scores of 20 classes side by side.
+- Names that repeat on other pages, and numbers that look like the page's or a line's, stay in the table if they stand inside its lines.
+  Before, they were taken for running headers and left out, with an empty cell in their place.
+- Where three lines or more across are drawn over the columns on the right only, and the first column has one label between two lines over
+  all columns, that label stands for all of these rows (`rowspan`).
+- Columns that lie within a wider table, or below lines over groups of names, aren't a table of their own.
+- A short table with one such break counts if it starts at the height of another, as tables side by side do.
+- A drawn row that holds several entries is parted where all of its cells with more text end a sentence.
+- A table with a line across below each of its rows and lines down only inside is read the same way, so it needs no lines at its sides. One
+  title above the names belongs to it, and so does one between its rows. A row with several texts and no lines down, as where every other row is shaded, leaves it to the other rules.
+  Such a white row isn't taken for a title, also where its columns stand close together.
+- So is a table of one row below its names, unless that row may hold several: short texts of two lines or more in every column.
+- A line across after an empty strip starts a second table, also if its columns are the same. So does an empty strip with no line at its sides.
+- A grid that is mostly empty is a table if it has eight rows or more and two full columns, such as names and sums with few marks between.
+- White space through all of a drawn row parts it where a label and text beside it stand below each time.
+- Text set sideways in an empty cell of a drawn grid is the text of that cell.
+- The coloured boxes that Word draws behind each paragraph of a cell are no lines of the table (`rule_segments.blood`). Before, each line of
+  text in such cells was a row. The same goes for a box behind the one paragraph of a cell that has the same color.
+- Where the lines break after every line of text, where a column still holds two, rows stand in one box or cells hold matrices, the
+  other rules read the table.
+- So is code with a shaded strip behind the numbers of its lines: lines of text, as before.
+- Forms are left to the other rules too: their lines down end at lines across.
+- In all tables of boxes, raised and lowered words are marked as in the rest of the page (`<sup>`, `<sub>`), also in tables written as HTML.
+
+The first and last line across of a table, of any kind, isn't a dividing line (`---`) beside it any more.
+
+On 26,107 pages of 31 such books, about 2,100 change, and nearly all of those looked at are better. Some dotted lists beside such a table
+are lines of text now, where before they were a table by chance. The tests are in `stepped_tables_tests.blood`. `--old-tables` brings back
+LiteParse's way.
 
 ## All tables of a page, found in one way
 Since 0.2.0, for Markdown and `--extract-blocks`. LiteParse has one way to find tables with drawn lines and another for those

@@ -86,6 +86,7 @@ test "cells in HTML are escaped for HTML only" {
     let text = written([.MergedTable { rows: [[span_of("a|b *c* <d> &e", 1, 1), span_of("f", 2, 1)]], header_rows: 0 }])
     assert text.contains("<td>a|b *c* &lt;d&gt; &amp;e</td>")
     assert escape_html_cell("<u>a</u> ~~b~~ ~~c") == "<u>a</u> <s>b</s> ~~c"
+    assert escape_html_cell("10<sup>3</sup> H<sub>2</sub>O <super>") == "10<sup>3</sup> H<sub>2</sub>O &lt;super&gt;"
 }
 
 test "several header rows need HTML" {

@@ -126,8 +126,6 @@ per Share; cost South small growth of price ours AmountQuantity SDDate large the
 
 of in of
 
----
-
 | and; | Terms with 2.1 ward |
 |---|---|
 |  | value due Hospital Nameper F1 RevenueQuantity |
@@ -148,8 +146,6 @@ Assets Year value Mean small model
 
 Note. Bold é large Region Terms ENFERMARIA Amount 1 10
 
----
-
 | Total | due |  |  |
 |---|---|---|---|
 | Net | Qty | VAT | VAT |
@@ -167,8 +163,6 @@ growth 240 model unit,
 | Quantity price: | n/a | 1. | n/a Quarterly |
 | Assets Assets small growth city | 0.913 | ééé | - |
 | Item Revenue North large ward: | 12 |  |  |
-
----
 
 | Total Unit Price | due Amount | Total | Qty | VAT |
 |---|---|---|---|---|
@@ -789,8 +783,6 @@ Item Share in ItemcostShare cost
 ---
 
 DateAmountMean Assets baseline Share <u>unit Date Share Terms in Description unit and Rate AmountNet Accuracy capita cost price model</u>
-
----
 
 | VAT | Item | Item | Item | Item | Amount |
 |---|---|---|---|---|---|

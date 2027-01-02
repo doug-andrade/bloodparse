@@ -16,8 +16,12 @@ const MOST_GRID_STEPS: u64 = 20000
 /// How many grids are looked at on a page.
 const MOST_GRIDS: u64 = 60
 
+/// So much of a line's height may stand between a word and the raised number after it.
+const SCRIPT_GAP: f32 = 0.25
 /// A box with more lines of text is no cell. They are compared with those of the box beside it.
 const MOST_CELL_LINES: u64 = 200
+/// Tables that are mostly empty need this many rows.
+const FEWEST_SPARSE_ROWS: u64 = 8
 
 /// A box of the grid by its first row and column and those after its last, with its words.
 priv struct GridBox { top: u64, bottom: u64, left: u64, right: u64, words: Vec<u64> }
@@ -178,8 +182,11 @@ priv fn grid_step(edges: Vec<f32>, v: f32) -> Option<u64> {
     if k == 0 || k == edges.len() { .None } else { .Some(k - 1) }
 }
 
-/// The grid of a group of lines that cross, if every box is closed and has four corners.
-priv fn closed_grid(group: RuleGroup, words: Vec<PageWord>) -> Option<ClosedGrid> {
+/// The grid of a group of lines that cross, if every box is closed and has four corners. A title above the table isn't part of it.
+priv fn closed_grid(group: RuleGroup, words: Vec<PageWord>) -> Option<ClosedGrid> { .Some(without_captions(titled_grid(group, words)?, words)) }
+
+/// Such a grid with the title in its first row, if it has one.
+priv fn titled_grid(group: RuleGroup, words: Vec<PageWord>) -> Option<ClosedGrid> {
     let (x0, x1) = (group.hs.fold(std.f32.INFINITY) { m, h => m.min(h.from) }, group.hs.fold(-std.f32.INFINITY) { m, h => m.max(h.to) })
     let (y0, y1) = (group.vs.fold(std.f32.INFINITY) { m, v => m.min(v.from) }, group.vs.fold(-std.f32.INFINITY) { m, v => m.max(v.to) })
     // the middles of the words
@@ -281,7 +288,7 @@ priv fn closed_grid(group: RuleGroup, words: Vec<PageWord>) -> Option<ClosedGrid
         if w.x < grid.xs[grid.boxes[b].left] - 2.5 || w.right > grid.xs[grid.boxes[b].right] + 2.5 { crossing += 1 }
     }
     if inside < 4 || crossing * 20 > inside { return .None }
-    .Some(without_captions(without_strips(grid), words))
+    .Some(without_strips(grid))
 }
 
 /// The grid with boxes over several columns parted where their text stands as in the rows with a line between these columns. Forms with
@@ -431,17 +438,47 @@ priv fn is_cut_word(a: PageWord, b: PageWord) -> bool {
 /// Whether a word is a bullet and no dash.
 priv fn is_list_bullet(text: str) -> bool { text.char_count() == 1 && is_bullet(first_char(text)) && !is_dash(first_char(text)) }
 
+/// How word `k` of a line is set off in its cell. Small print beside larger text isn't. Nor is any part of a fraction, such as "45⁄64", although its digits are small.
+priv fn script_in_cell(own: Vec<u64>, k: u64, words: Vec<PageWord>) -> WordScript {
+    let text: view str = words[own[k]].text
+    let (top, bottom) = (words[own[k]].top, words[own[k]].bottom)
+    let is_off = own.any { w => bottom - top < 0.88 * (words[w].bottom - words[w].top) || (words[w].script == .None && (words[w].bottom - bottom).abs() > 0.1 * (bottom - top)) }
+    // some fonts give a note the height of its text, so without another height only a few marked words beside others are notes
+    let (from, to) = (k, k + 1)
+    while from > 0 && words[own[from - 1]].script != .None { from -= 1 }
+    while to < own.len() && words[own[to]].script != .None { to += 1 }
+    if !is_off && (to - from > 2 || to - from == own.len() || (k > 0 && text.len() > 3 && to_chars(text).all { c => is_lowercase(c) })) { return .None }
+    if text.contains("⁄") || (k + 1 < own.len() && words[own[k + 1]].text.starts_with("⁄")) { .None } else { words[own[k]].script }
+}
+
+/// The text of a cell, with its raised and lowered words marked as in the rest of the page.
 priv fn cell_box_text(lines: Vec<BoxTextLine>, words: Vec<PageWord>) -> str {
     let out = ""
     for l in lines {
         for k in 0..l.words.len() {
             let w: view PageWord = words[l.words[k]]
-            let is_near = if k == 0 { ends_joined(out) } else { is_cut_word(words[l.words[k - 1]], w) }
+            let script = script_in_cell(l.words, k, words)
+            let is_near = if k == 0 { ends_joined(out) } else {
+                let last: view PageWord = words[l.words[k - 1]]
+                // a whole number and its fraction are two
+                is_cut_word(last, w) && !(w.text.contains("⁄") && !w.text.starts_with("⁄") && is_digit_end(last.text))
+                    || (script_in_cell(l.words, k - 1, words) != script && w.x - last.right <= SCRIPT_GAP * (w.bottom - w.top).max(last.bottom - last.top))
+            }
             if !out.is_empty() && (!is_near || (k > 0 && is_list_bullet(words[l.words[k - 1]].text))) { out.push(" ") }
-            out.push(w.text)
+            match script {
+                .None => out.push(w.text)
+                .Raised => out.push("<sup>${w.text}</sup>")
+                .Lowered => out.push("<sub>${w.text}</sub>")
+            }
         }
     }
     out
+}
+
+/// Whether a text ends with a digit.
+priv fn is_digit_end(text: str) -> bool {
+    let chars = to_chars(text)
+    !chars.is_empty() && chars[chars.len() - 1] >= '0' && chars[chars.len() - 1] <= '9'
 }
 
 /// Whether a line is only the dash of a number that is missing.
@@ -622,11 +659,26 @@ priv fn has_running_text(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: 
     wide * 2 > used
 }
 
+/// Whether a grid is a table with few marks, such as points by race: nearly all boxes are as small as its rows and columns, and two
+/// columns or more have text in most rows.
+priv fn has_few_marks(grid: ClosedGrid) -> bool {
+    let (rows, cols) = (grid.ys.len() - 1, grid.xs.len() - 1)
+    let filled: Vec<u64> = Vec.filled(cols, 0)
+    let small: u64 = 0
+    for b in grid.boxes {
+        if b.bottom > b.top + 1 || b.right > b.left + 1 { continue }
+        small += 1
+        if !b.words.is_empty() { filled[b.left] += 1 }
+    }
+    rows >= FEWEST_SPARSE_ROWS && small * 10 >= grid.boxes.len() * 9 && filled.count({ n => n * 5 >= rows * 4 }) > 1
+}
+
 /// Whether a closed grid is a table, and no form, drawing or frame around the parts of a page.
 priv fn is_table_grid(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<PageWord>) -> bool {
     // the boxes and arrows of a drawing
     let columns = grid.xs.len() - 1
-    if columns > 20 && (grid.boxes.count { b => !b.words.is_empty() }) * 2 < columns * (grid.ys.len() - 1) { return false }
+    let is_sparse = has_few_marks(grid)
+    if columns > 20 && !is_sparse && (grid.boxes.count { b => !b.words.is_empty() }) * 2 < columns * (grid.ys.len() - 1) { return false }
     let (rows, cols) = (grid.ys.len() - 1, grid.xs.len() - 1)
     if rows < 2 || cols < 2 || (lines.any { l => l.len() > MOST_CELL_LINES }) { return false }
     let (used_rows, used_cols) = (Vec.filled(rows, false), Vec.filled(cols, false))
@@ -638,7 +690,7 @@ priv fn is_table_grid(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec
         used_rows[b.top] = true
         used_cols[b.left] = true
     }
-    if full < 4 || full * 10 < grid.boxes.len() * 4 { return false }
+    if full < 4 || (!is_sparse && full * 10 < grid.boxes.len() * 4) { return false }
     if (used_rows.count { r => r }) < 2 || (used_cols.count { c => c }) < 2 { return false }
     !has_running_text(grid, lines, words) && !has_stacked_rows(grid, lines, words) && !has_hidden_columns(grid, lines, words)
 }
@@ -674,6 +726,59 @@ priv fn grid_table(grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>, words: Vec<Pa
     NumberTable { block: PositionedBlock { block, bbox: .Some(bbox) }, top: bbox.y, words: used, items }
 }
 
+/// The heights of white space that parts a drawn row in several: below each stands a label in the first column, with text
+/// in most others beside it. A title may stand above the first of them.
+priv fn row_strips(own: Vec<u64>, grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>) -> Vec<f32> {
+    let all: Vec<(f32, f32, u64)> = []
+    for b in own { for l in lines[b] { all.push((l.top, l.bottom, grid.boxes[b].left)) } }
+    all.sort_by { x, y => total_cmp(x.0, y.0) }
+    let out: Vec<f32> = []
+    let parts: Vec<Set<u64>> = []
+    let bottom = -std.f32.INFINITY
+    for l in all {
+        if l.0 - bottom > 0.8 * (l.1 - l.0) {
+            if !parts.is_empty() { out.push((l.0 + bottom) / 2.0) }
+            parts.push(Set.new())
+        }
+        parts[parts.len() - 1].insert(l.2)
+        bottom = bottom.max(l.1)
+    }
+    let full = parts.count { p => p.contains(0) && p.len() > 1 && p.len() * 2 > own.len() }
+    let is_titled = parts.len() > 2 && parts[0].contains(0) && parts[0].len() == 1
+    if full > 1 && full + (if is_titled { 1u64 } else { 0u64 }) == parts.len() { out } else { [] }
+}
+
+/// The grid with each drawn row below the names parted where `row_strips` says so.
+priv fn with_rows_parted(move grid: ClosedGrid, lines: Vec<Vec<BoxTextLine>>) -> ClosedGrid {
+    let rows: Vec<Vec<u64>> = Vec.from_fn(grid.ys.len()) { _ => [] }
+    for b in 0..grid.boxes.len() { for r in grid.boxes[b].top..grid.boxes[b].bottom { rows[r].push(b) } }
+    // where each old row starts among the new ones
+    let (ys, starts): (Vec<f32>, Vec<u64>) = ([], [])
+    for r in 0..grid.ys.len() {
+        starts.push(ys.len())
+        ys.push(grid.ys[r])
+        let own: view Vec<u64> = rows[r]
+        if r == 0 || own.len() < 2 || own.any({ b => grid.boxes[b].bottom > grid.boxes[b].top + 1 || grid.boxes[b].right > grid.boxes[b].left + 1 }) { continue }
+        ys.append_move(row_strips(own, grid, lines))
+    }
+    if ys.len() == grid.ys.len() { return grid }
+    let boxes: Vec<GridBox> = []
+    for b in 0..grid.boxes.len() {
+        let box: view GridBox = grid.boxes[b]
+        let (top, bottom) = (starts[box.top], starts[box.bottom])
+        if box.bottom > box.top + 1 || bottom == top + 1 {
+            boxes.push(GridBox { top, bottom, left: box.left, right: box.right, words: box.words.clone() })
+            continue
+        }
+        for k in top..bottom {
+            let own: Vec<u64> = []
+            for l in lines[b] { if (l.top + l.bottom) / 2.0 > ys[k] && (l.top + l.bottom) / 2.0 < ys[k + 1] { own.append_cloned(l.words) } }
+            boxes.push(GridBox { top: k, bottom: k + 1, left: box.left, right: box.right, words: own })
+        }
+    }
+    ClosedGrid { xs: grid.xs.clone(), ys, boxes }
+}
+
 /// The tables in closed grids on a page of `width` and `height`.
 pub fn closed_grid_tables(across: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>, width: f32, height: f32) -> Vec<NumberTable> {
     if across.len() < 2 || down.len() < 2 { return [] }
@@ -691,7 +796,9 @@ pub fn closed_grid_tables(across: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWor
         if w >= TABLE_MAX_PAGE_COVERAGE * width && h >= TABLE_MAX_PAGE_COVERAGE * height { continue }
         let lines = grid.boxes.map { b => box_lines(b.words, words) }
         if !is_table_grid(grid, lines, words) { continue }
-        let parted = with_parted_boxes(grid, words)
+        let whole = with_rows_parted(grid, lines)
+        if whole.boxes.len() != lines.len() { lines = whole.boxes.map { b => box_lines(b.words, words) } }
+        let parted = with_parted_boxes(whole, words)
         out.push(grid_table(parted, if parted.boxes.len() == lines.len() { lines } else { parted.boxes.map { b => box_lines(b.words, words) } }, words))
     }
     apart(out)

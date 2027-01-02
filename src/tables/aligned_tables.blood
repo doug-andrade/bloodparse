@@ -932,7 +932,7 @@ pub fn find_aligned_tables(page: NumberPage, gone: Vec<bool>, may_have_text: boo
 pub fn aligned_tables_of(parts: Vec<NumberPage>) -> Vec<NumberTable> {
     let gone = Vec.filled(parts[0].words.len(), false)
     let out: Vec<NumberTable> = []
-    if parts.len() > 1 && !(parts[0].gutter is .Some(g) && g.is_twin) {
+    if parts.len() > 1 && !(parts[0].gutter is .Some(g) && (g.is_twin || g.is_sure)) {
         out = find_aligned_tables(whole_page(parts[0]), gone, false).filter { t => has_three_columns(t) }
         for t in out { for w in t.words { gone[w] = true } }
     }
