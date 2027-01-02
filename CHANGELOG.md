@@ -3,7 +3,7 @@
 What a user would notice, newest first. Before 1.0, names and options can still change. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.3.0 - 2026-12-31
 
 ### Added
 - `bloodparse mcp FOLDER...`, a [server for AI agents](docs/usage.md#for-ai-agents-an-mcp-server) by the Model Context Protocol. An agent can list,

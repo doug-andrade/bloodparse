@@ -214,7 +214,7 @@ documents went from 85.0 to 90.6, where pdfblood has 87.0, but variants of the s
 contracts of CUAD give other Markdown. Reading contracts takes about 8% more processor time than before the round for tables of text.
 
 ## All tables of a page, found in one way
-Since 0.2.0, for Markdown and `--extract-blocks`. LiteParse has one way to find tables with drawn lines and another for those
+Since 0.3.0, for Markdown and `--extract-blocks`. LiteParse has one way to find tables with drawn lines and another for those
 without, and each reads the page region by region. Those two no longer run first. The order is now:
 
 1. Tables of numbers, closed grids and ruled rows, as in the sections above.
