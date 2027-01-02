@@ -374,7 +374,10 @@ priv fn stepped_frames(hs: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> 
                 let bar = top
                 for h in own { if h.at > top - MOST_BAR_PT && h.at < top - MOST_RULE_GAP_PT && (bar == top || h.at > bar) { bar = h.at } }
                 let is_free = !(bands.any { b => b.top < top - 2.0 && b.bottom > bar - MOST_RULE_GAP_PT })
-                if bar < top && (own.any { h => h.at == top }) && is_free && strip_text(words, bands[i - 1].at, left, right, bar, top) == .Columns && (box_lines(words_between(words, left, right, bar, top), words).any { l => line_has_parts(l, words) }) {
+                let inside = if bar < top && is_free && own.any({ h => h.at == top }) { words_between(words, left, right, bar, top) } else { [] }
+                // two ranges of numbers there are no names
+                let is_named = inside.any { w => !has_digit(words[w].text) }
+                if is_named && strip_text(words, bands[i - 1].at, left, right, bar, top) == .Columns && (box_lines(inside, words).any { l => line_has_parts(l, words) }) {
                     gaps.push((bar, top))
                     top = bar
                 }
