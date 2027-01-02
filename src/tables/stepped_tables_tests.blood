@@ -460,6 +460,10 @@ test "names between two lines across with no line down between them belong to th
     lines[0] = styled_line([("Parts sold together in the", 75.0, "Arial"), ("year and where they are", 209.0, "Arial")], 104.0, 10.0)
     let tables = stepped_rows(lines, drawn)
     assert tables.len() == 1 && tables[0].len() == 3
+    // also with a wide space further on, as beside a raised sign in a formula
+    lines[0] = styled_line([("Loss = A/(1 + B x average", 75.0, "Arial"), ("power) where these are:", 220.0, "Arial")], 104.0, 10.0)
+    tables = stepped_rows(lines, drawn)
+    assert tables.len() == 1 && tables[0].len() == 3
     // nor are numbers
     lines[0] = texts_at(104.0, ["2130-2150", "", "2180-2200"])
     tables = stepped_rows(lines, drawn)

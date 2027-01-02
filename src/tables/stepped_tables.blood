@@ -282,6 +282,21 @@ priv fn is_open_space(top: f32, bottom: f32, left: f32, right: f32, own: Vec<Rul
     bottom - top > 8.0 && (own.any { h => (h.at - bottom).abs() < 2.0 }) && !(down.any { v => v.from < top + 2.0 && v.to > bottom - 2.0 && ((v.at - left).abs() < 3.0 || (v.at - right).abs() < 3.0) }) && words_between(words, left, right, top, bottom).is_empty()
 }
 
+/// Whether a line of text runs on over the place of the first line down, without a wide space there.
+priv fn runs_over_first(lines: Vec<BoxTextLine>, words: Vec<PageWord>, xs: Vec<f32>) -> bool {
+    if xs.is_empty() { return false }
+    let first = std.f32.INFINITY
+    for x in xs { first = first.min(x) }
+    for l in lines {
+        for k in 0..l.words.len() {
+            let w: view PageWord = words[l.words[k]]
+            if w.x < first - 1.0 && w.right > first + 1.0 { return true }
+            if k > 0 && words[l.words[k - 1]].right <= first + 1.0 && w.x >= first - 1.0 && w.x - words[l.words[k - 1]].right < 0.5 * (l.bottom - l.top) { return true }
+        }
+    }
+    false
+}
+
 /// The sides of a frame and the places of the lines down in it, from the left.
 priv fn frame_edges(f: SteppedFrame, down: Vec<Rule>) -> Vec<f32> {
     let edges: Vec<f32> = [f.left, f.right]
@@ -377,7 +392,8 @@ priv fn stepped_frames(hs: Vec<Rule>, down: Vec<Rule>, words: Vec<PageWord>) -> 
                 let inside = if bar < top && is_free && own.any({ h => h.at == top }) { words_between(words, left, right, bar, top) } else { [] }
                 // two ranges of numbers there are no names
                 let is_named = inside.any { w => !has_digit(words[w].text) }
-                if is_named && strip_text(words, bands[i - 1].at, left, right, bar, top) == .Columns && (box_lines(inside, words).any { l => line_has_parts(l, words) }) {
+                // a title that begins in the first column runs on over the first line down
+                if is_named && !(runs_over_first(box_lines(inside, words), words, bands[i - 1].at)) && strip_text(words, bands[i - 1].at, left, right, bar, top) == .Columns && (box_lines(inside, words).any { l => line_has_parts(l, words) }) {
                     gaps.push((bar, top))
                     top = bar
                 }
