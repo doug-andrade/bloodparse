@@ -27,6 +27,8 @@ pub struct ExtractedPage {
     /// Its form fields were made part of the page in the open document, which takes the form
     /// itself away from the pages after it.
     flattened: bool
+    /// See `TextNotes`.
+    has_unseen: bool = false
     /// Of the page as it was laid out, turned upright.
     geometry: PageGeometry
     images: Vec<ExtractedImage> = []
@@ -119,14 +121,14 @@ pub fn extract_page_with(doc: Doc, index: i32, options: PageOptions, form: Optio
     // those of the page itself, so before its fields are made part of it
     let rules: Option<Vec<TexRule>> = if options.graphics { .Some(paths.rules) } else if rects.is_empty() { .None } else { .Some(page_paths(listed, g, true).rules) }
     let items: Vec<TextItem> = []
-    let overhang: Vec<Rect> = []
+    let notes = TextNotes {}
     let flattened = false
     if rects.is_empty() {
-        items = read_items(doc, listed, g, rules, text, mut loaded, mut overhang)?
+        items = read_items(doc, listed, g, rules, text, mut loaded, mut notes)?
     } else {
         // PDFium keeps only one of two texts that start at the same point, so a field's value can
         // knock out the page's own text under it: read that first
-        let before = if text_lies_under(listed, g, rects) { read_items(doc, listed, g, rules, text, mut loaded, mut overhang)? } else { [] }
+        let before = if text_lies_under(listed, g, rects) { read_items(doc, listed, g, rules, text, mut loaded, mut notes)? } else { [] }
         close_loaded(mut loaded)
         flattened = flatten_widgets(page)
         Pdfium.close_page(page)
@@ -134,7 +136,7 @@ pub fn extract_page_with(doc: Doc, index: i32, options: PageOptions, form: Optio
         let .Some(flat) = Pdfium.load_page(doc, index) else { fail .Pdf(.PageNotFound) }
         page = flat
         open = true
-        items = read_items(doc, ListedPage.of(page), g, rules, text, mut loaded, mut overhang)?
+        items = read_items(doc, ListedPage.of(page), g, rules, text, mut loaded, mut notes)?
         restore_covered_text(mut items, before, rects)
     }
     close_loaded(mut loaded)
@@ -148,7 +150,7 @@ pub fn extract_page_with(doc: Doc, index: i32, options: PageOptions, form: Optio
         page_height: g.height
         content_bounds: extras.content_bounds
         text_items: items
-        formula_overhang: overhang
+        formula_overhang: notes.overhang
         graphics
         struct_nodes
         image_refs
@@ -161,7 +163,7 @@ pub fn extract_page_with(doc: Doc, index: i32, options: PageOptions, form: Optio
     // a form that is open may change how annotations look
     let complexity: Option<PageComplexity> = if options.complexity && form is .None { .Some(complexity_of(page, out)) } else { .None }
     ExtractedPage {
-        page: out, flattened, geometry: g, images: extras.images, image_errors: extras.image_errors
+        page: out, flattened, has_unseen: notes.has_unseen, geometry: g, images: extras.images, image_errors: extras.image_errors
         complexity, complexity_time: std.sys.Clock.now() - start
     }
 }
@@ -182,11 +184,11 @@ priv fn close_loaded(mut loaded: Option<TextH>) needs { Pdfium } {
 }
 
 /// `loaded` is the page's text if that is open already, and stays open for the caller to close.
-priv fn read_items(doc: Doc, page: ListedPage, g: PageGeometry, rules: Option<Vec<TexRule>>, options: ExtractOptions, mut loaded: Option<TextH>, mut overhang: Vec<Rect>) -> Vec<TextItem> needs { Pdfium, GlyphShapes } fails { ParseError } {
+priv fn read_items(doc: Doc, page: ListedPage, g: PageGeometry, rules: Option<Vec<TexRule>>, options: ExtractOptions, mut loaded: Option<TextH>, mut notes: TextNotes) -> Vec<TextItem> needs { Pdfium, GlyphShapes } fails { ParseError } {
     if loaded.is_none() { loaded = load_letters(page) }
     let .Some(text) = loaded else { fail .Pdf(.OperationFailed) }
     let right_to_left = reads_right_to_left(doc)
-    provide { PdfiumText.Live } { page_text_items(.Pdfium(page.clone(), text), g, right_to_left, rules, options, mut overhang) }
+    provide { PdfiumText.Live } { page_text_items(.Pdfium(page.clone(), text), g, right_to_left, rules, options, mut notes) }
 }
 
 /// Puts back the page's own text that a form field's value knocked out. Text that is still

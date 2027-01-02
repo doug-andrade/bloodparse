@@ -115,6 +115,43 @@ pub fn own_picture_covers_text(p: DrawnPage, view: PageView) -> bool {
     covered
 }
 
+/// `letter_pictures`. Refused where `own_page_paths` is, for a color that isn't known.
+pub fn own_letter_pictures(p: DrawnPage) -> LetterPictures fails { Refusal } {
+    let out = LetterPictures {}
+    p.add_letter_pictures(mut out, 0, Matrix {}, 0)?
+    out
+}
+
+/// Adds those of form `form`, whose content `parent` takes to the page: `add_letter_pictures` of unseen_text.blood.
+priv fn DrawnPage.add_letter_pictures(p: DrawnPage, mut out: LetterPictures, form: u32, parent: Matrix, depth: u64) fails { Refusal } {
+    let d: view DrawnPaths = p.paths
+    for part in p.forms[form.to_u64()].parts {
+        match part {
+            .Run(_) => continue
+            .Form(i) => {
+                let f: view DrawnForm = p.forms[i.to_u64()]
+                if depth < MAX_FORM_DEPTH && has_plain_clips(d.clip_paths(f.clip)) {
+                    p.add_letter_pictures(mut out, i, compose(parent, f.own_matrix), depth + 1)?
+                    continue
+                }
+            }
+            .Path(i) => {
+                let path: view DrawnPath = d.paths[i.to_u64()]
+                if path.fill_mode == 0 && !path.is_stroked { continue }
+                let has_pattern = false
+                if path.fill_mode != 0 {
+                    let .Rgba(v) = path.fill else { fail .Color }
+                    has_pattern = v >> 8 == PATTERN_GREY
+                }
+                let points = d.points.view_of()[path.first.to_u64()..path.first.to_u64() + path.count.to_u64()]
+                if !has_pattern && is_lines_and_boxes(points, compose(parent, path.matrix), path.fill_mode != 0 && !path.is_stroked, d.clip_paths(path.clip)) { continue }
+            }
+            _ => {}
+        }
+        out.add(page_box(parent, p.mark_of(part).1))
+    }
+}
+
 /// What shows under a clip on the page itself, `.None` if that isn't a rectangle or there is no clip.
 priv fn DrawnPaths.clip_box(d: DrawnPaths, clip: u32) -> Option<RectF> {
     if clip == 0 { return .None }

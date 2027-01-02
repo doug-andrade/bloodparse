@@ -556,7 +556,7 @@ export interface ParseResult {
   outline: OutlineTarget[];
   /** Page-level PDFium extraction failures when tolerance is enabled. */
   pageErrors: Array<{ pageNum: number; message: string }>;
-  /** What may be missing or wrong: the PDF is damaged, the document is longer than `maxPages`, or OCR read a page badly. Without `pageNum` for the whole document. */
+  /** What may be missing or wrong: the PDF is damaged, the document is longer than `maxPages`, invisible text was left out, or OCR read a page badly. Without `pageNum` for the whole document. */
   warnings: Array<{ pageNum?: number; message: string }>;
   text: string;
   /** Populated only when `extractImages` is true. */

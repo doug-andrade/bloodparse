@@ -39,6 +39,7 @@ two files have the same name, and this page names them without their folder.
    `segment.blood`, `dedup.blood`, `text_clip.blood`, `encoding_repair.blood` and `tex_math.blood` do parts of it, and
    `page_objects.blood` reads lines, images and links. `loose_accents.blood`, which isn't from LiteParse, joins accents to letters.
    Nor is `covered_glyphs.blood`: it has PDFium give the signs that a font for code draws as part of their neighbour, such as the "!" of "!=".
+   `unseen_text.blood`, which isn't from LiteParse either, finds invisible text that nothing on the page shows.
    What the program's output doesn't show, such as the colours of text, is left out (`details_unused` in `config.blood`); callers
    of the library get all of it.
    Beside that, `damage.blood` looks for damage (below).

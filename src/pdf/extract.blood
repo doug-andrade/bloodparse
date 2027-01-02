@@ -71,10 +71,19 @@ priv struct SpaceLog {
 /// glyph itself told what it is.
 priv struct ReadChar { c: u32, tail: Vec<u32>, recovered: bool }
 
+/// What `page_text_items` finds beside the items.
+@derive(Default)
+pub struct TextNotes {
+    /// The letters of formulas that reach out of their items' boxes.
+    overhang: Vec<Rect> = []
+    /// Invisible text was left out that a caller should know of, see unseen_text.blood.
+    has_unseen: bool = false
+}
+
 /// The text items of a page, in the order they are drawn, then its formulas. `rules` are the thin
-/// lines its paths draw, such as fraction bars; without them they are read if a formula may need them. `overhang` gets the
-/// letters of formulas that reach out of their items' boxes.
-pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to_left: bool, rules: Option<Vec<TexRule>>, options: ExtractOptions, mut overhang: Vec<Rect>) -> Vec<TextItem> needs { PdfiumText, GlyphShapes } {
+/// lines its paths draw, such as fraction bars; without them they are read if a formula may need them. `notes` gets what
+/// else is to be known of them.
+pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to_left: bool, rules: Option<Vec<TexRule>>, options: ExtractOptions, mut notes: TextNotes) -> Vec<TextItem> needs { PdfiumText, GlyphShapes } {
     let chars: Vec<RawChar> = []
     from = match move from {
         .Pdfium(page, text) => {
@@ -106,6 +115,7 @@ pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to
     }
     let clips = if options.keep_clipped_text { ObjectClips {} } else { from.clips() }
     let seen = seen_letters(chars)
+    notes.has_unseen = seen.may_be_unseen() && from.letter_pictures().show_none_of(chars, fonts, table)
     let source = PageSource {
         from: move from
         geometry
@@ -114,7 +124,7 @@ pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to
         hidden: hidden_chars(chars, clips)
         tracking: find_tracking(chars)
         accented: Map.new()
-        skip_invisible: seen.skips_invisible()
+        skip_invisible: seen.skips_invisible() || notes.has_unseen
         garbage: if odd { garbage_fonts(chars, fonts) } else { Set.new() }
         coded: if coded_needed { unicode_coded_fonts(chars, fonts.map { f => if has_composite_font(table, f) { f } else { Option<u64>.None } }) } else { Set.new() }
         icons: icon_fonts(chars, fonts, table)
@@ -127,7 +137,7 @@ pub fn page_text_items(move from: LetterSource, geometry: PageGeometry, right_to
         for i in f.chars {
             let _ = source.hidden.insert(i)
             let b = geometry.view.bounds(source.chars[i].ink())
-            if b.left < f.x0 || b.right > f.x1 || b.top < f.top || b.bottom > f.bottom { overhang.push(b.to_rect()) }
+            if b.left < f.x0 || b.right > f.x1 || b.top < f.top || b.bottom > f.bottom { notes.overhang.push(b.to_rect()) }
         }
     }
     attach_loose_accents(mut source, mut table)

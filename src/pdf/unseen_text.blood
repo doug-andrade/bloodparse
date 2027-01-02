@@ -1,0 +1,123 @@
+/// Invisible text (render mode 3) that no reader of the page can know of, as nothing is drawn where it stands. The text that text
+/// recognition puts over a scan is invisible too, but its letters show in the picture. LiteParse only leaves invisible text out where
+/// it is less than three tenths of a page's letters; see DIFFERENCES.md.
+///
+/// A page of which this leaves text out gets a warning.
+///
+/// Whatever is known to be able to show the letters counts as if it did, and the text stays then, as in LiteParse. Not noticed: lines and
+/// boxes painted through a soft mask, lines with a pattern, and boxes with one that has no colors of its own.
+namespace bloodparse;
+
+/// Boxes smaller than this both ways, in points, may be the dots of a picture.
+priv const PICTURE_DOT: f32 = 3.0
+/// A page with more drawings than this has them everywhere: each is compared with each invisible letter.
+priv const MOST_PICTURES: u64 = 1000
+priv const WHOLE_PAGE: RectF = RectF { left: std.f32.NEG_INFINITY, top: std.f32.INFINITY, right: std.f32.INFINITY, bottom: std.f32.NEG_INFINITY }
+/// The color that PDFium tells for a path filled with a pattern, which can be a picture.
+const PATTERN_GREY: u32 = 0xBFBFBF
+
+const LEFT_UNSEEN: str = "invisible text was left out, as nothing on the page shows it"
+
+/// Where a page draws what may show letters without being text, on the page as PDF has it: pictures, shadings, and every path that
+/// is more than lines and boxes.
+@derive(Default)
+pub struct LetterPictures { boxes: Vec<RectF> = [] }
+
+fn LetterPictures.add(mut p: LetterPictures, b: RectF) {
+    if p.boxes.len() < MOST_PICTURES { p.boxes.push(b) } else { p.boxes = [WHOLE_PAGE] }
+}
+
+/// Whether the page has to be asked for its pictures. Text of which nine tenths are invisible is a scan's, whatever else is there.
+fn SeenLetters.may_be_unseen(s: SeenLetters) -> bool { s.visible > 0 && s.invisible > 0 && !s.skips_invisible() && !s.is_scan_text() }
+
+/// Whether none of the invisible letters is where the page may show it. `fonts` holds each letter's font.
+fn LetterPictures.show_none_of(p: LetterPictures, chars: [RawChar], fonts: [Option<u64>], table: FontTable) -> bool {
+    let (visible, unknown) = (0u64, 0u64)
+    for i in 0..chars.len() {
+        let c: view RawChar = chars[i]
+        if c.is_generated() || is_space_code(c.unicode) { continue }
+        if c.render_mode != 3 {
+            visible += 1
+            if c.is_unmapped() || is_suspicious_unicode(c.unicode) { unknown += 1 }
+            continue
+        }
+        // a font of drawings shows its glyphs in any mode
+        let .Some(f) = fonts[i] else { return false }
+        if table.fonts[f].kind is .Type3 { return false }
+        let b = c.ink()
+        if (p.boxes.any { r => b.left <= r.right && b.right >= r.left && b.bottom <= r.top && b.top >= r.bottom }) { return false }
+    }
+    // the invisible text may say what glyphs without Unicode show
+    unknown * 10 < visible
+}
+
+/// Whether a path only draws lines and boxes, which show no letters. `m` takes its points to the page, and `clips` are the paths it is
+/// clipped by, `.None` if they aren't known: they can have the shape of letters. `is_only_filled` has outlines closed that
+/// the path leaves open.
+fn is_lines_and_boxes(points: [Segment], m: Matrix, is_only_filled: bool, clips: Option<Vec<Vec<Segment>>>) -> bool {
+    if !has_plain_clips(clips) { return false }
+    let first: u64 = 0
+    for i in 1..points.len() + 1 {
+        if i < points.len() && points[i].kind != SEG_MOVE { continue }
+        if !is_line_or_box(points[first..i], m, is_only_filled) { return false }
+        first = i
+    }
+    true
+}
+
+fn has_plain_clips(clips: Option<Vec<Vec<Segment>>>) -> bool {
+    let .Some(paths) = clips else { return false }
+    narrowed(.None, paths, Matrix {}).is_some()
+}
+
+priv fn is_line_or_box(outline: [Segment], m: Matrix, is_only_filled: bool) -> bool {
+    let n = outline.len()
+    if n < 2 { return true }
+    if n > 5 || (outline.any { s => s.kind == SEG_CURVE }) { return false }
+    let points = Vec.from_fn(n) { i => m.apply(outline[i].x, outline[i].y) }
+    let joined = outline[n - 1].close
+    if n > 2 && meet(points[0], points[n - 1]) {
+        n -= 1
+        joined = true
+    }
+    // four corners that aren't joined can be a U
+    if !(if n == 4 { (is_only_filled || joined) && is_box(points) } else { n == 2 && is_straight(points[0], points[1]) }) { return false }
+    let far = points[n / 2]
+    (far.0 - points[0].0).abs().max((far.1 - points[0].1).abs()) >= PICTURE_DOT
+}
+
+/// Those of a page loaded by PDFium. `own_letter_pictures` is its counterpart.
+fn letter_pictures(page: ListedPage) -> LetterPictures needs { Pdfium } {
+    let out = LetterPictures {}
+    for o in page.objects { add_letter_pictures(mut out, o, Matrix {}, 0) }
+    out
+}
+
+priv fn add_letter_pictures(mut out: LetterPictures, obj: ObjH, parent: Matrix, depth: u64) needs { Pdfium } {
+    let kind = Pdfium.object_type(obj)
+    if kind == OBJ_TEXT { return }
+    let own = compose(parent, object_matrix(obj) ?? Matrix {})
+    if kind == OBJ_FORM && depth < MAX_FORM_DEPTH && has_plain_clips(object_clip_paths(obj)) {
+        for child in form_objects(obj) { add_letter_pictures(mut out, child, own, depth + 1) }
+        return
+    }
+    if kind == OBJ_PATH {
+        let (fill, stroke) = (0i32, 0i32)
+        if Pdfium.path_mode(obj, mut fill, mut stroke) != 0 {
+            if fill == 0 && stroke == 0 { return }
+            if !(fill != 0 && has_pattern_grey(obj)) && path_points(obj) is .Some(points) && is_lines_and_boxes(points, own, fill != 0 && stroke == 0, object_clip_paths(obj)) { return }
+        }
+    }
+    out.add(if object_bounds(obj) is .Some(b) { page_box(parent, b) } else { WHOLE_PAGE })
+}
+
+priv fn has_pattern_grey(obj: ObjH) -> bool needs { Pdfium } {
+    let (red, green, blue, alpha) = (0u32, 0u32, 0u32, 0u32)
+    Pdfium.object_fill(obj, mut red, mut green, mut blue, mut alpha) == 0 || (red << 16 | green << 8 | blue) == PATTERN_GREY
+}
+
+priv fn path_points(obj: ObjH) -> Option<Vec<Segment>> needs { Pdfium } {
+    let out: Vec<Segment> = []
+    for i in 0..Pdfium.path_count(obj) { out.push(read_segment(Pdfium.path_segment(obj, i)?)?) }
+    .Some(out)
+}

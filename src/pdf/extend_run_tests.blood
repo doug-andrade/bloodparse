@@ -73,15 +73,15 @@ priv fn read_both_ways(data: Vec<u8>, split_scripts: bool) -> Vec<str> needs { P
     defer Pdfium.close_text(text)
     let g = read_geometry(page)
     let out: Vec<str> = []
-    let overhang: Vec<Rect> = []
+    let notes = TextNotes {}
     for emit_word_boxes in [false, true] {
         for text_metadata in [false, true] {
             let options = ExtractOptions { split_scripts, emit_word_boxes, text_metadata }
             let long = ExtractOptions { letter_by_letter: true, ..options }
-            let items = page_text_items(.Pdfium(ListedPage.of(page), text), g, false, .Some([]), options, mut overhang)
-            assert std.json.encode(items) == std.json.encode(page_text_items(.Pdfium(ListedPage.of(page), text), g, false, .Some([]), long, mut overhang))
-            let own = page_text_items(.Own(own_letters(page, text)), g, false, .Some([]), options, mut overhang)
-            assert std.json.encode(own) == std.json.encode(page_text_items(.Own(own_letters(page, text)), g, false, .Some([]), long, mut overhang))
+            let items = page_text_items(.Pdfium(ListedPage.of(page), text), g, false, .Some([]), options, mut notes)
+            assert std.json.encode(items) == std.json.encode(page_text_items(.Pdfium(ListedPage.of(page), text), g, false, .Some([]), long, mut notes))
+            let own = page_text_items(.Own(own_letters(page, text)), g, false, .Some([]), options, mut notes)
+            assert std.json.encode(own) == std.json.encode(page_text_items(.Own(own_letters(page, text)), g, false, .Some([]), long, mut notes))
             if !text_metadata { out = texts_of(items) }
         }
     }

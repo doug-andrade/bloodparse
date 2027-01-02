@@ -189,10 +189,11 @@ priv fn OwnWorker.read_page(mut w: OwnWorker, doc: OwnDocument, index: u64, opti
     let own = w.fonts.own_letters(drawn, move letters, g.view)?
     own.image_rules = own_image_rules(drawn, view)
     own.under_picture = own_picture_covers_text(drawn, view)
-    let overhang: Vec<Rect> = []
+    if seen_letters(own.letters.chars).may_be_unseen() { own.pictures = own_letter_pictures(drawn)? }
+    let notes = TextNotes {}
     let right_to_left = doc.right_to_left?
     let asked = std.sync.Atomic.new(false)
-    let items = own_text_items(move own, g, right_to_left, move paths.rules, text, mut overhang, asked)
+    let items = own_text_items(move own, g, right_to_left, move paths.rules, text, mut notes, asked)
     if asked.load(.Relaxed) { fail .Extras }
     finish_items(mut items, links, graphics, extra_words)
 
@@ -207,19 +208,19 @@ priv fn OwnWorker.read_page(mut w: OwnWorker, doc: OwnDocument, index: u64, opti
         page_width: g.width
         page_height: g.height
         text_items: items
-        formula_overhang: overhang
+        formula_overhang: notes.overhang
         graphics
         struct_nodes
         image_refs
     }
     let complexity: Option<PageComplexity> = .None
     if with_complexity { complexity = .Some(own_complexity(mut w.file, from, drawn, view, counts, page)?) }
-    (ExtractedPage { page, flattened: false, geometry: g }, complexity)
+    (ExtractedPage { page, flattened: false, has_unseen: notes.has_unseen, geometry: g }, complexity)
 }
 
 /// `page_text_items` without PDFium. `asked` is set if something was still asked of it.
-priv fn own_text_items(move own: OwnLetters, g: PageGeometry, right_to_left: bool, move rules: Vec<TexRule>, options: ExtractOptions, mut overhang: Vec<Rect>, asked: std.sync.Atomic<bool>) -> Vec<TextItem> {
+priv fn own_text_items(move own: OwnLetters, g: PageGeometry, right_to_left: bool, move rules: Vec<TexRule>, options: ExtractOptions, mut notes: TextNotes, asked: std.sync.Atomic<bool>) -> Vec<TextItem> {
     provide { PdfiumText.Nobody(asked), GlyphShapes.Unknown } {
-        page_text_items(.Own(move own), g, right_to_left, .Some(rules), options, mut overhang)
+        page_text_items(.Own(move own), g, right_to_left, .Some(rules), options, mut notes)
     }
 }

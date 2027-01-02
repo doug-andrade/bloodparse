@@ -58,6 +58,8 @@ fn answer_differences(mut r: OwnWorker, i: u64, drawn: DrawnPage, ours: PageLett
     let own = provide { SystemAngle.Of(system_angle_way()) } { r.fonts.own_letters(drawn, ours.clone(), g.view)? }
     own.image_rules = own_image_rules(drawn, view)
     own.under_picture = own_picture_covers_text(drawn, view)
+    // a parse leaves a page with a color that isn't known to PDFium
+    own.pictures = own_letter_pictures(drawn) catch { Refusal.Color => letter_pictures(page), e => fail e }
     let a: LetterSource = .Own(move own)
     let b: LetterSource = .Pdfium(page.clone(), text)
     let c = AnswerCheck {}
@@ -147,10 +149,14 @@ fn answer_differences(mut r: OwnWorker, i: u64, drawn: DrawnPage, ours: PageLett
     read_dropped_spaces(mut its_spaces, page, g.view)
     c.index = 0
     c.same("dropped_spaces", spaces_text(spaces), spaces_text(its_spaces))
+    let (pictures, its_pictures) = (a.letter_pictures().boxes, b.letter_pictures().boxes)
+    c.same("letter_pictures", "${pictures.len()}", "${its_pictures.len()}")
+    for k in 0..std.num.min(pictures.len(), its_pictures.len()) { c.same("letter_picture", "${pictures[k]}", "${its_pictures[k]}") }
     let is_right_to_left = drawn.right_to_left
-    let (overhang, its_overhang): (Vec<Rect>, Vec<Rect>) = ([], [])
-    let items = page_text_items(move a, g, is_right_to_left, .Some([]), ExtractOptions {}, mut overhang)
-    let its_items = page_text_items(move b, g, is_right_to_left, .Some([]), ExtractOptions {}, mut its_overhang)
+    let (notes, its_notes) = (TextNotes {}, TextNotes {})
+    let items = page_text_items(move a, g, is_right_to_left, .Some([]), ExtractOptions {}, mut notes)
+    let its_items = page_text_items(move b, g, is_right_to_left, .Some([]), ExtractOptions {}, mut its_notes)
+    c.same("has_unseen", "${notes.has_unseen}", "${its_notes.has_unseen}")
     c.same("items", "${items.len()}", "${its_items.len()}")
     for k in 0..std.num.min(items.len(), its_items.len()) {
         c.index = k

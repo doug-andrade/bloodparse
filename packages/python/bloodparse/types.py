@@ -388,7 +388,8 @@ class PageError:
 
 @dataclass
 class ParseWarning:
-    """Something that may be missing or wrong: the PDF is damaged or longer than ``max_pages``, or OCR read a page badly."""
+    """Something that may be missing or wrong: the PDF is damaged or longer than ``max_pages``, invisible text was
+    left out, or OCR read a page badly."""
     message: str
     #: ``None`` where it is about the whole document.
     page_num: Optional[int] = None

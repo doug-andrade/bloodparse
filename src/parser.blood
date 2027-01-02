@@ -15,7 +15,7 @@ pub struct ParseResult {
     markdown: str = ""
     /// Pages that failed, when the configuration says to go on after one.
     page_errors: Vec<PageError> = []
-    /// What may be missing or wrong, because the PDF is damaged or longer than what is read, or OCR read a page badly.
+    /// What may be missing or wrong, because the PDF is damaged or longer than what is read, invisible text was left out, or OCR read a page badly.
     warnings: Vec<ParseWarning> = []
     /// What an Office file has that was left out, such as hidden sheets, in the words of the notes on stderr.
     notes: Vec<str> = []
@@ -392,6 +392,10 @@ priv fn parse_pages(input: PdfInput, original: PdfInput, repaired: bool, config:
         .Some(d) => move d
         .None => read_document(input, original, repaired, config, net, range, report.lost, mut open)?
     }
+    for p in document.read.pages {
+        let number = p.page_number.to_u32()
+        if document.read.has_unseen.contains(number) { report.warnings.push(ParseWarning { page_number: .Some(number), message: LEFT_UNSEEN.clone() }) }
+    }
     let inputs = std.mem.take(mut document.read.table_inputs)
     log_reading(document.read, inputs, config)
     let start_ocr = std.sys.Clock.now()
@@ -632,6 +636,8 @@ priv struct ReadPages {
     pages: Vec<Page> = []
     /// The numbers of the pages whose form fields were made part of them.
     flattened: Set<u32> = Set.new()
+    /// The numbers of the pages of which invisible text was left out, see unseen_text.blood.
+    has_unseen: Set<u32> = Set.new()
     /// Of `pages`, by their numbers.
     geometries: Map<u64, PageGeometry> = Map.new()
     /// In the order of `pages`, when the configuration asks for it.
@@ -667,6 +673,7 @@ priv fn ReadPages.add_own_pages(mut r: ReadPages, move pages: Vec<ExtractedPage>
     if pages.is_empty() { return }
     for p in move pages {
         r.geometries.insert(p.page.page_number, p.geometry)
+        if p.has_unseen { let _ = r.has_unseen.insert(p.page.page_number.to_u32()) }
         r.pages.push(p.page)
     }
     r.pages.sort_by { a, b => a.page_number.cmp(b.page_number) }
@@ -809,6 +816,7 @@ priv fn read_page_groups(doc: Doc, input: PdfInput, groups: Vec<Vec<u32>>, confi
                 if page_or_error(number, move read, config.continue_on_page_error, mut out.page_errors)? is .Some(p) {
                     out.geometries.insert(number.to_u64(), p.geometry)
                     if p.flattened { let _ = out.flattened.insert(number) }
+                    if p.has_unseen { let _ = out.has_unseen.insert(number) }
                     if p.page.auto_upright_turns != 0 { turned = true }
                     out.image_error_count += p.image_errors
                     out.images.append_move(move p.images)

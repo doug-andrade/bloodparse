@@ -29,6 +29,7 @@ pub service PdfiumText {
     fn path_rules(page: ListedPage, g: PageGeometry) -> Vec<TexRule>;
     fn image_rules(page: ListedPage, page_h: f32) -> Vec<TexRule>;
     fn is_under_picture(page: ListedPage, g: PageGeometry) -> bool;
+    fn letter_pictures(page: ListedPage) -> LetterPictures;
 }
 
 pub layer PdfiumText.Live: PdfiumText needs { Pdfium } {
@@ -62,6 +63,7 @@ pub layer PdfiumText.Live: PdfiumText needs { Pdfium } {
     fn path_rules(page: ListedPage, g: PageGeometry) -> Vec<TexRule> { page_paths(page, g, true).rules }
     fn image_rules(page: ListedPage, page_h: f32) -> Vec<TexRule> { image_rules(page, page_h) }
     fn is_under_picture(page: ListedPage, g: PageGeometry) -> bool { is_under_picture(page, g) }
+    fn letter_pictures(page: ListedPage) -> LetterPictures { letter_pictures(page) }
 }
 
 /// For letters of our own reader, which never ask. If they did, the answer would be wrong, so `asked` is set and the page is
@@ -89,6 +91,7 @@ pub layer PdfiumText.Nobody(asked: std.sync.Atomic<bool>): PdfiumText {
     fn path_rules(_page: ListedPage, _g: PageGeometry) -> Vec<TexRule> { note_asked(asked); [] }
     fn image_rules(_page: ListedPage, _page_h: f32) -> Vec<TexRule> { note_asked(asked); [] }
     fn is_under_picture(_page: ListedPage, _g: PageGeometry) -> bool { note_asked(asked); false }
+    fn letter_pictures(_page: ListedPage) -> LetterPictures { note_asked(asked); LetterPictures {} }
 }
 
 priv fn note_asked(asked: std.sync.Atomic<bool>) { asked.store(true, .Relaxed) }

@@ -43,6 +43,8 @@ pub struct OwnLetters {
     image_rules: Vec<TexRule> = []
     /// A picture of the whole page is drawn over all of the text.
     under_picture: bool = false
+    /// Only looked for where `SeenLetters.may_be_unseen`.
+    pictures: LetterPictures = LetterPictures {}
 }
 
 pub enum LetterSource {
@@ -164,6 +166,14 @@ fn LetterSource.is_under_picture(s: LetterSource, g: PageGeometry) -> bool needs
     match s {
         .Pdfium(page, _) => PdfiumText.is_under_picture(page, g)
         .Own(o) => o.under_picture
+    }
+}
+
+/// Where the page may show letters that aren't text.
+fn LetterSource.letter_pictures(s: LetterSource) -> LetterPictures needs { PdfiumText } {
+    match s {
+        .Pdfium(page, _) => PdfiumText.letter_pictures(page)
+        .Own(o) => o.pictures.clone()
     }
 }
 

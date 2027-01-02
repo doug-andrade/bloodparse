@@ -1,0 +1,111 @@
+/// Which invisible text stays, as PDFium and our own reader read the page.
+namespace bloodparse;
+
+priv const SEEN: str = "BT /F1 12 Tf 50 700 Td (TOTAL 123 USD) Tj ET"
+priv const UNSEEN: str = "BT /F1 12 Tf 3 Tr 50 600 Td (TOTAL 999 USD) Tj ET"
+
+/// A form that `inner` draws, 500 points up the page.
+priv fn raised_form(inner: str) -> str {
+    "<< /Type /XObject /Subtype /Form /BBox [0 0 300 300] /Matrix [1 0 0 1 0 500] /Resources << /XObject << /I 6 0 R >> >> /Length ${inner.len()} >>\nstream\n$inner\nendstream"
+}
+
+/// A page with `content`, an image /I, a form /X that draws that image where the invisible text is, and one, /L, that is only lines.
+/// /T is a font of drawings.
+priv fn unseen_page(content: str) -> Vec<u8> {
+    let image = "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n0\nendstream"
+    pdf_of([
+        "<< /Type /Catalog /Pages 2 0 R >>"
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /T 9 0 R >> /XObject << /I 6 0 R /X 7 0 R /L 8 0 R >> >> /Contents 5 0 R >>"
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        stream_of(content)
+        image
+        raised_form("q 200 0 0 30 40 90 cm /I Do Q")
+        raised_form("40 90 200 30 re S")
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [.001 0 0 .001 0 0] /FirstChar 65 /LastChar 65 /Widths [600] /Encoding << /Differences [65 /A] >> /CharProcs << /A 10 0 R >> >>"
+        stream_of("600 0 d0 0 0 500 700 re f")
+    ])
+}
+
+/// The page's text as PDFium has it read, and as our own reader does.
+priv fn both_texts(content: str) -> (str, str) needs { Pdfium, GlyphShapes, SystemAngle, std.sys.Fs, std.sys.Clock } {
+    let data = unseen_page(content)
+    let by_pdfium = read_pages(data) catch { e => { assert "$e" == ""; return ("", "") } }
+    let (own, _) = try {
+        let doc = OwnDocument.open(unseen_page(content), .None)?
+        let reader = doc.worker()
+        reader.page(doc, 0, PageOptions {}, false)?
+    } catch { e => { assert "$content $e" == ""; return ("", "") } }
+    (joined_items(by_pdfium[0].text_items), joined_items(own.page.text_items))
+}
+
+priv fn joined_items(items: [TextItem]) -> str {
+    let all: Vec<str> = []
+    for it in items { all.push(it.text.clone()) }
+    std.text.join(all, " ")
+}
+
+test "invisible text stays only where the page may show it" {
+    provide { std.sys.Host, Pdfium, GlyphShapes.Unknown, SystemAngle.Of(.Exact) } {
+        // what is drawn, and whether the invisible text stays
+        let drawn: Vec<(str, bool)> = [
+            ("", false)
+            // an image, in a form too, and one elsewhere
+            ("q 200 0 0 30 40 590 cm /I Do Q", true)
+            ("/X Do", true)
+            ("q 200 0 0 30 40 300 cm /I Do Q", false)
+            // lines and boxes, in one path or a form, filled or not
+            ("40 590 200 30 re f 40 590 m 240 590 l S", false)
+            ("40 590 100 30 re 140 590 100 30 re S", false)
+            ("/L Do", false)
+            // letters as shapes, dots of a picture, or a clip in the shape of a letter
+            ("50 600 m 55 610 l 60 600 l f", true)
+            ("50 600 m 50 610 60 610 60 600 c S", true)
+            // L, U and a triangle have few points too
+            ("50 612 m 50 600 l 58 600 l S", true)
+            ("50 612 m 50 600 l 58 600 l 58 612 l S", true)
+            ("1 g 50 612 m 50 600 l 58 600 l 58 612 l B 0 g", true)
+            ("50 600 m 50 610 l 60 610 l f", true)
+            ("40 590 m 40 620 l 240 620 l 240 590 l f", false)
+            ("52 602 1 1 re f", true)
+            ("q 50 600 m 55 610 l 60 600 l h W n 40 590 200 30 re f Q", true)
+        ]
+        for (d, stays) in drawn {
+            let want = if stays { "TOTAL 123 USD TOTAL 999 USD" } else { "TOTAL 123 USD" }
+            let (by_pdfium, own) = both_texts("$d $SEEN $UNSEEN")
+            assert "$d: $by_pdfium" == "$d: $want"
+            assert "$d: $own" == "$d: $want"
+        }
+    }
+}
+
+test "text that is all invisible, nearly so, or in a font of drawings stays" {
+    provide { std.sys.Host, Pdfium, GlyphShapes.Unknown, SystemAngle.Of(.Exact) } {
+        assert both_texts(UNSEEN) == ("TOTAL 999 USD", "TOTAL 999 USD")
+        let nearly = "BT /F1 12 Tf 50 700 Td (1) Tj ET $UNSEEN"
+        assert both_texts(nearly) == ("1 TOTAL 999 USD", "1 TOTAL 999 USD")
+        let (by_pdfium, own) = both_texts("$SEEN BT /T 12 Tf 3 Tr 50 600 Td (AAAAAAAAAAAA) Tj ET")
+        assert by_pdfium.contains("AAAA") && own == by_pdfium
+    }
+}
+
+test "invisible text stays beside glyphs without a Unicode, which it may explain" {
+    let table = FontTable {}
+    let chars = Vec.from_fn(9) { _ => RawChar { unicode: 'a', render_mode: 0 } }
+    assert LetterPictures {}.show_none_of(chars, Vec.filled(9, Option<u64>.None), table)
+    chars.push(RawChar { unicode: 0, render_mode: 0 })
+    assert !LetterPictures {}.show_none_of(chars, Vec.filled(10, Option<u64>.None), table)
+}
+
+test "a warning names the pages of which invisible text was left out, and no others" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Stub(no_server()), Pdfium, Tesseract, OnnxRuntime.Missing, PageDrawing.Unwatched, GlyphShapes.Unknown } {
+        let warned = ParseWarning { page_number: .Some(1), message: LEFT_UNSEEN }
+        for pdf_reader in [PdfReader.Pdfium, PdfReader.Blood] {
+            let c = LiteParseConfig { pdf_reader, ocr_enabled: false, quiet: true }
+            assert parse_bytes(unseen_page("$SEEN $UNSEEN"), c)?.warnings == [warned.clone()]
+            // it stays, or there is too little of it for the new rule
+            assert parse_bytes(unseen_page("/X Do $SEEN $UNSEEN"), c)?.warnings.is_empty()
+            assert parse_bytes(unseen_page("$SEEN BT /F1 12 Tf 50 500 Td (and two more lines of text) Tj ET $UNSEEN"), c)?.warnings.is_empty()
+        }
+    }
+}

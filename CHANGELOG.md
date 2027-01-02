@@ -54,6 +54,9 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   all labels before all values, or a value in the middle of its label
 - A program that was built on an older Linux (binutils 2.38 or before, such as Ubuntu 20.04 and 22.04) crashed on the first page that needed
   the built-in OCR. The packages were never affected
+- Invisible text that the page can't show, such as a second total of an invoice, is left out also where it is three tenths of the
+  page's letters or more, and a warning names the page. Text over a scan or another drawing stays, as does that of a page where nine
+  tenths or all of it are invisible
 
 ### Speed
 - A few pages of a large PDF (`--target-pages`, or `--max-pages` under 100) come much sooner and take less memory: one page of a 32 MB yearbook

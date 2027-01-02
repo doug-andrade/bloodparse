@@ -74,6 +74,8 @@ more for a page in another language or 11 MB for a poor copy, to see which scrip
   against a screenshot, or say that they come from OCR.
 - A warning on stderr, or in `warnings` of the JSON, names pages that OCR was unsure of or could hardly read, which versions up to 0.2.0
   don't give. Look at a screenshot of those pages before you use their text. A page without a warning can still have mistakes.
+- A warning that invisible text was left out names pages of a PDF that hold text which nobody sees on them. The output has only what the
+  page shows. Versions up to 0.2.0 mostly give both alike, without a warning.
 - `--dpi 300` can help with small print. It also makes other mistakes, so check again.
 
 To see which pages may need OCR, and why:

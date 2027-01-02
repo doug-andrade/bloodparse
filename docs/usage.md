@@ -370,6 +370,15 @@ looks for what a damaged file has lost, with each setting. An installed table mo
 Some fonts hide what their glyphs mean. If `LITEPARSE_FONT_DB_DIR` names a folder with a database of glyph shapes in
 LiteParse's format, such glyphs are looked up there. No database comes with this.
 
+## Invisible text
+A PDF can hold text that no reader of the page sees, such as another total than the one an invoice shows. bloodparse leaves it out where
+nothing on the page shows it. Where that is three tenths of the page's letters or more, a warning names the page, on stderr, in the
+list `warnings` of the JSON output and in the packages' results, as for [damaged files](#damaged-files): "invisible text was left out, as
+nothing on the page shows it".
+
+Invisible text over a picture stays, as it is mostly what an OCR program read there, and so does all of it on a page where nine tenths or
+more of the letters are invisible.
+
 ## Damaged files
 A download that stopped halfway, or a disk that lost some bytes, leaves a PDF that opens only in part, or not at all. bloodparse
 looks for that in every PDF, and reads what is left:
@@ -381,7 +390,7 @@ looks for that in every PDF, and reads what is left:
   output has it, and a warning says so.
 
 A warning on stderr says which pages may lack text or have wrong letters. `--quiet` doesn't turn it off, and the exit code stays
-0. With `--format json` the warnings are in the output too, in a list that a sound file has only if it is [too long](#using-bloodparse):
+0. With `--format json` the warnings are in the output too, in a list that a sound file has only if it is [too long](#using-bloodparse), has [invisible text](#invisible-text) or [was read badly by OCR](#pages-that-ocr-read-badly):
 
 ```json
 "warnings": [
@@ -392,7 +401,7 @@ A warning on stderr says which pages may lack text or have wrong letters. `--qui
 ```
 
 One without a page is about the whole file. In Python, Node and the browser the result has them as `warnings`, which is
-empty for a sound file. With `--target-pages`, or `--max-pages` under 100, only what those pages use is checked. If that is damaged, or
+empty for most sound files. With `--target-pages`, or `--max-pages` under 100, only what those pages use is checked. If that is damaged, or
 the end or the table of contents of the file, the whole file is. A warning means that something in the file is damaged, not that text is surely lost: the damage may be
 in a part that doesn't show. Some damage isn't noticed: within the text of an encrypted file, and wrong letters or fewer than 64
 zeros within text that isn't compressed, and zeros within a table of contents that is an uncompressed stream, which is rare. An encrypted file that lost the key at its end can't be read. If nothing at all can be read, the
